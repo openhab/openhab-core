@@ -13,8 +13,12 @@
 package org.openhab.core.io.rest.auth.internal;
 
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import jakarta.annotation.security.RolesAllowed;
@@ -26,6 +30,7 @@ import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -33,10 +38,14 @@ import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.SecurityContext;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.auth.AuthenticatedUser;
 import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.User;
+import org.openhab.core.auth.UserApiToken;
 import org.openhab.core.auth.UserRegistry;
+import org.openhab.core.auth.UserSession;
 import org.openhab.core.io.rest.JSONResponse;
 import org.openhab.core.io.rest.RESTConstants;
 import org.openhab.core.io.rest.RESTResource;
@@ -53,6 +62,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -74,6 +84,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
  * <li>Update a user's role assignments</li>
  * <li>Change a user's password</li>
  * <li>Delete a user (with self-deletion protection)</li>
+ * <li>List and revoke sessions per user or across all users</li>
+ * <li>List and revoke API tokens per user or across all users</li>
  * </ul>
  *
  * @author Gabor Bicskei - Initial contribution
@@ -104,6 +116,8 @@ public class UserResource implements RESTResource {
     public UserResource(final @Reference UserRegistry userRegistry) {
         this.userRegistry = userRegistry;
     }
+
+    // --- User CRUD endpoints ---
 
     /**
      * Returns all registered users as a JSON array.
@@ -283,5 +297,262 @@ public class UserResource implements RESTResource {
         userRegistry.remove(userId);
         logger.info("Deleted user '{}'", userId);
         return Response.ok().build();
+    }
+
+    // --- Session management endpoints ---
+
+    /**
+     * Returns all sessions across all users.
+     * <p>
+     * Supports optional filtering by username, sorting, and pagination.
+     * When {@code pagelength} is 0 (default), all matching sessions are returned.
+     *
+     * @param user optional username filter
+     * @param page the page number (0-based)
+     * @param pagelength the number of entries per page (0 = no paging, returns all)
+     * @param orderby field to sort by: user, createdTime, lastRefreshTime (default lastRefreshTime)
+     * @param order sort direction: asc or desc (default desc)
+     * @return a {@link Response} containing a JSON array of {@link AdminUserSessionDTO} objects
+     */
+    @GET
+    @Path("/sessions")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(operationId = "getAllUserSessions", summary = "Get all sessions across all users.", responses = {
+            @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = AdminUserSessionDTO.class)))) })
+    public Response getAllSessions(
+            @Parameter(description = "Filter by username.") @QueryParam("user") @Nullable String user,
+            @Parameter(description = "Page number of data to return. This parameter will enable paging.") @QueryParam("page") int page,
+            @Parameter(description = "The length of each page.") @QueryParam("pagelength") int pagelength,
+            @Parameter(description = "Order by field: user, createdTime, lastRefreshTime.") @QueryParam("orderby") @Nullable String orderby,
+            @Parameter(description = "Sort direction: asc or desc.") @QueryParam("order") @Nullable String order) {
+        Stream<AdminUserSessionDTO> sessions = userRegistry.getAll().stream()
+                .filter(AuthenticatedUser.class::isInstance).map(AuthenticatedUser.class::cast)
+                .flatMap(u -> u.getSessions().stream().map(s -> toAdminSessionDTO(u.getName(), s)));
+
+        // Filter by user
+        if (user != null && !user.isEmpty()) {
+            sessions = sessions.filter(s -> s.user.equals(user));
+        }
+
+        // Sort
+        String sortField = (orderby != null) ? orderby : "lastRefreshTime";
+        boolean ascending = "asc".equalsIgnoreCase(order);
+        Comparator<AdminUserSessionDTO> comparator = switch (sortField) {
+            case "user" -> Comparator.comparing(s -> s.user);
+            case "createdTime" -> Comparator.comparing(s -> s.createdTime);
+            default -> Comparator.comparing(s -> s.lastRefreshTime);
+        };
+        if (!ascending) {
+            comparator = comparator.reversed();
+        }
+        List<AdminUserSessionDTO> sorted = sessions.sorted(comparator).collect(Collectors.toList());
+
+        // Paginate
+        Stream<AdminUserSessionDTO> result = sorted.stream();
+        if (pagelength > 0) {
+            result = result.skip((long) page * pagelength).limit(pagelength);
+        }
+
+        return Response.ok(new Stream2JSONInputStream(result)).build();
+    }
+
+    /**
+     * Returns all sessions for a specific user.
+     *
+     * @param userId the username to look up
+     * @return a {@link Response} containing a JSON array of {@link UserSessionDTO} objects
+     */
+    @GET
+    @Path("/{userId}/sessions")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(operationId = "getUserSessions", summary = "Get all sessions for a specific user.", responses = {
+            @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = UserSessionDTO.class)))),
+            @ApiResponse(responseCode = "400", description = "User authentication is not managed by openHAB"),
+            @ApiResponse(responseCode = "404", description = "User not found") })
+    public Response getUserSessions(@PathParam("userId") String userId) {
+        User user = userRegistry.get(userId);
+        if (user == null) {
+            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "User not found: " + userId);
+        }
+        if (!(user instanceof AuthenticatedUser authenticatedUser)) {
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST,
+                    "User authentication is not managed by openHAB");
+        }
+
+        Stream<UserSessionDTO> sessions = authenticatedUser.getSessions().stream().map(this::toSessionDTO);
+        return Response.ok(new Stream2JSONInputStream(sessions)).build();
+    }
+
+    /**
+     * Revokes a specific session for a user.
+     * <p>
+     * The session is identified by its ID prefix (the part before the first dash),
+     * matching the security pattern used in {@link TokenResource}.
+     *
+     * @param userId the username of the session owner
+     * @param sessionId the session ID prefix
+     * @return a {@link Response} with status 200 on success, or an error response
+     */
+    @DELETE
+    @Path("/{userId}/sessions/{sessionId}")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(operationId = "revokeUserSession", summary = "Revoke a specific session for a user.", responses = {
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "404", description = "User or session not found") })
+    public Response revokeUserSession(@PathParam("userId") String userId, @PathParam("sessionId") String sessionId) {
+        User user = userRegistry.get(userId);
+        if (user == null) {
+            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "User not found: " + userId);
+        }
+        if (!(user instanceof AuthenticatedUser authenticatedUser)) {
+            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "User not found: " + userId);
+        }
+
+        Optional<UserSession> session = authenticatedUser.getSessions().stream()
+                .filter(s -> s.getSessionId().startsWith(sessionId + "-")).findAny();
+        if (session.isEmpty()) {
+            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "Session not found: " + sessionId);
+        }
+
+        userRegistry.removeUserSession(user, session.get());
+        logger.info("Revoked session '{}' for user '{}'", sessionId, userId);
+        return Response.ok().build();
+    }
+
+    // --- API token management endpoints ---
+
+    /**
+     * Returns all API tokens across all users.
+     * <p>
+     * Supports optional filtering by username, sorting, and pagination.
+     * When {@code pagelength} is 0 (default), all matching tokens are returned.
+     *
+     * @param user optional username filter
+     * @param page the page number (0-based)
+     * @param pagelength the number of entries per page (0 = no paging, returns all)
+     * @param orderby field to sort by: user, name, createdTime (default createdTime)
+     * @param order sort direction: asc or desc (default desc)
+     * @return a {@link Response} containing a JSON array of {@link AdminUserApiTokenDTO} objects
+     */
+    @GET
+    @Path("/apitokens")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(operationId = "getAllUserApiTokens", summary = "Get all API tokens across all users.", responses = {
+            @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = AdminUserApiTokenDTO.class)))) })
+    public Response getAllApiTokens(
+            @Parameter(description = "Filter by username.") @QueryParam("user") @Nullable String user,
+            @Parameter(description = "Page number of data to return. This parameter will enable paging.") @QueryParam("page") int page,
+            @Parameter(description = "The length of each page.") @QueryParam("pagelength") int pagelength,
+            @Parameter(description = "Order by field: user, name, createdTime.") @QueryParam("orderby") @Nullable String orderby,
+            @Parameter(description = "Sort direction: asc or desc.") @QueryParam("order") @Nullable String order) {
+        Stream<AdminUserApiTokenDTO> tokens = userRegistry.getAll().stream().filter(AuthenticatedUser.class::isInstance)
+                .map(AuthenticatedUser.class::cast)
+                .flatMap(u -> u.getApiTokens().stream().map(t -> toAdminApiTokenDTO(u.getName(), t)));
+
+        // Filter by user
+        if (user != null && !user.isEmpty()) {
+            tokens = tokens.filter(t -> t.user.equals(user));
+        }
+
+        // Sort
+        String sortField = (orderby != null) ? orderby : "createdTime";
+        boolean ascending = "asc".equalsIgnoreCase(order);
+        Comparator<AdminUserApiTokenDTO> comparator = switch (sortField) {
+            case "user" -> Comparator.comparing(t -> t.user);
+            case "name" -> Comparator.comparing(t -> t.name);
+            default -> Comparator.comparing(t -> t.createdTime);
+        };
+        if (!ascending) {
+            comparator = comparator.reversed();
+        }
+        List<AdminUserApiTokenDTO> sorted = tokens.sorted(comparator).collect(Collectors.toList());
+
+        // Paginate
+        Stream<AdminUserApiTokenDTO> result = sorted.stream();
+        if (pagelength > 0) {
+            result = result.skip((long) page * pagelength).limit(pagelength);
+        }
+
+        return Response.ok(new Stream2JSONInputStream(result)).build();
+    }
+
+    /**
+     * Returns all API tokens for a specific user.
+     *
+     * @param userId the username to look up
+     * @return a {@link Response} containing a JSON array of {@link UserApiTokenDTO} objects
+     */
+    @GET
+    @Path("/{userId}/apitokens")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(operationId = "getUserApiTokens", summary = "Get all API tokens for a specific user.", responses = {
+            @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = UserApiTokenDTO.class)))),
+            @ApiResponse(responseCode = "400", description = "User authentication is not managed by openHAB"),
+            @ApiResponse(responseCode = "404", description = "User not found") })
+    public Response getUserApiTokens(@PathParam("userId") String userId) {
+        User user = userRegistry.get(userId);
+        if (user == null) {
+            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "User not found: " + userId);
+        }
+        if (!(user instanceof AuthenticatedUser authenticatedUser)) {
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST,
+                    "User authentication is not managed by openHAB");
+        }
+
+        Stream<UserApiTokenDTO> tokens = authenticatedUser.getApiTokens().stream().map(this::toApiTokenDTO);
+        return Response.ok(new Stream2JSONInputStream(tokens)).build();
+    }
+
+    /**
+     * Revokes a specific API token for a user.
+     *
+     * @param userId the username of the token owner
+     * @param tokenName the name of the API token to revoke
+     * @return a {@link Response} with status 200 on success, or an error response
+     */
+    @DELETE
+    @Path("/{userId}/apitokens/{tokenName}")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(operationId = "revokeUserApiToken", summary = "Revoke a specific API token for a user.", responses = {
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "404", description = "User or API token not found") })
+    public Response revokeUserApiToken(@PathParam("userId") String userId, @PathParam("tokenName") String tokenName) {
+        User user = userRegistry.get(userId);
+        if (user == null) {
+            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "User not found: " + userId);
+        }
+        if (!(user instanceof AuthenticatedUser authenticatedUser)) {
+            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "User not found: " + userId);
+        }
+
+        Optional<UserApiToken> apiToken = authenticatedUser.getApiTokens().stream()
+                .filter(t -> t.getName().equals(tokenName)).findAny();
+        if (apiToken.isEmpty()) {
+            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "API token not found: " + tokenName);
+        }
+
+        userRegistry.removeUserApiToken(user, apiToken.get());
+        logger.info("Revoked API token '{}' for user '{}'", tokenName, userId);
+        return Response.ok().build();
+    }
+
+    // --- DTO conversion helpers ---
+
+    private UserSessionDTO toSessionDTO(UserSession session) {
+        return new UserSessionDTO(session.getSessionId().split("-")[0], session.getCreatedTime(),
+                session.getLastRefreshTime(), session.getClientId(), session.getScope());
+    }
+
+    private AdminUserSessionDTO toAdminSessionDTO(String userName, UserSession session) {
+        return new AdminUserSessionDTO(userName, session.getSessionId().split("-")[0], session.getCreatedTime(),
+                session.getLastRefreshTime(), session.getClientId(), session.getScope());
+    }
+
+    private UserApiTokenDTO toApiTokenDTO(UserApiToken apiToken) {
+        return new UserApiTokenDTO(apiToken.getName(), apiToken.getCreatedTime(), apiToken.getScope());
+    }
+
+    private AdminUserApiTokenDTO toAdminApiTokenDTO(String userName, UserApiToken apiToken) {
+        return new AdminUserApiTokenDTO(userName, apiToken.getName(), apiToken.getCreatedTime(), apiToken.getScope());
     }
 }
