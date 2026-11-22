@@ -15,11 +15,14 @@ package org.openhab.core.model.core.types;
 import static org.hamcrest.CoreMatchers.*;
 import static org.hamcrest.MatcherAssert.assertThat;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.resource.impl.ResourceFactoryRegistryImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -114,11 +117,14 @@ public class DisposableTypeProviderFactoryTest {
     }
 
     @Test
-    public void newTypeProviderIsCreatedAfterDispose() {
+    public void newFactoryCreatesNewTypeProviderAfterDispose() {
         IJvmTypeProvider typeProvider = factory.findOrCreateTypeProvider(resourceSet);
 
         factory.dispose();
-        IJvmTypeProvider newTypeProvider = factory.findOrCreateTypeProvider(resourceSet);
+
+        // a refreshed language bundle creates a new injector with a new factory
+        DisposableTypeProviderFactory newFactory = createInjector().getInstance(DisposableTypeProviderFactory.class);
+        IJvmTypeProvider newTypeProvider = newFactory.findOrCreateTypeProvider(resourceSet);
 
         assertThat(newTypeProvider, is(not(sameInstance(typeProvider))));
         assertThat(registeredTypeProvider(), is(sameInstance(newTypeProvider)));
@@ -132,5 +138,45 @@ public class DisposableTypeProviderFactoryTest {
     @Test
     public void factoryIsSingletonPerInjector() {
         assertThat(injector.getInstance(DisposableTypeProviderFactory.class), is(sameInstance(factory)));
+    }
+
+    @Test
+    public void disposedFactoryDoesNotKeepNewTypeProviders() {
+        factory.dispose();
+
+        IJvmTypeProvider typeProvider = factory.findOrCreateTypeProvider(resourceSet);
+
+        assertThat(typeProvider, is(notNullValue()));
+        assertThat(registeredTypeProvider(), is(nullValue()));
+    }
+
+    @Test
+    public void typeProviderRegisteredWhileDisposingIsNotKept() {
+        Map<String, Object> protocols = new HashMap<>() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            @NonNullByDefault({})
+            public Object put(String key, Object value) {
+                Object previous = super.put(key, value);
+                if (URIHelperConstants.PROTOCOL.equals(key)) {
+                    // between the registration in the resource set and the tracking in the factory
+                    factory.dispose();
+                }
+                return previous;
+            }
+        };
+
+        resourceSet.setResourceFactoryRegistry(new ResourceFactoryRegistryImpl() {
+            @Override
+            @NonNullByDefault({})
+            public Map<String, Object> getProtocolToFactoryMap() {
+                return protocols;
+            }
+        });
+
+        factory.createTypeProvider(resourceSet);
+
+        assertThat(registeredTypeProvider(), is(nullValue()));
     }
 }

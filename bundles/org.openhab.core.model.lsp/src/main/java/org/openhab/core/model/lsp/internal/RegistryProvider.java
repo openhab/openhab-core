@@ -12,6 +12,8 @@
  */
 package org.openhab.core.model.lsp.internal;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 import org.eclipse.emf.ecore.EPackage;
@@ -26,6 +28,7 @@ import org.eclipse.xtext.resource.IResourceFactory;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.resource.impl.BinaryGrammarResourceFactoryImpl;
 import org.eclipse.xtext.resource.impl.ResourceServiceProviderRegistryImpl;
+import org.openhab.core.model.core.types.DisposableTypeProviderFactory;
 import org.openhab.core.model.ide.ItemsIdeSetup;
 import org.openhab.core.model.persistence.ide.PersistenceIdeSetup;
 import org.openhab.core.model.rule.ide.RulesIdeSetup;
@@ -51,6 +54,7 @@ import com.google.inject.Singleton;
 public class RegistryProvider implements Provider<IResourceServiceProvider.Registry> {
 
     private IResourceServiceProvider.@Nullable Registry registry;
+    private final List<DisposableTypeProviderFactory> typeProviderFactories = new ArrayList<>();
     private final ScriptServiceUtil scriptServiceUtil;
     private final ScriptEngine scriptEngine;
 
@@ -61,9 +65,22 @@ public class RegistryProvider implements Provider<IResourceServiceProvider.Regis
 
     @Override
     public synchronized IResourceServiceProvider.Registry get() {
-        IResourceServiceProvider.Registry registry = Objects.requireNonNullElse(this.registry, createRegistry());
-        this.registry = registry;
-        return registry;
+        IResourceServiceProvider.Registry locRegistry = registry;
+        if (locRegistry == null) {
+            locRegistry = createRegistry();
+            registry = locRegistry;
+        }
+        return locRegistry;
+    }
+
+    /**
+     * Removes the type providers of the rule and script injectors from the resource sets. They hold the class loaders
+     * of the model bundles, which are replaced when these bundles are refreshed.
+     */
+    public synchronized void dispose() {
+        typeProviderFactories.forEach(DisposableTypeProviderFactory::dispose);
+        typeProviderFactories.clear();
+        registry = null;
     }
 
     private IResourceServiceProvider.Registry createRegistry() {
@@ -72,10 +89,14 @@ public class RegistryProvider implements Provider<IResourceServiceProvider.Regis
         IResourceServiceProvider.Registry registry = new ResourceServiceProviderRegistryImpl();
         register(registry, new ItemsIdeSetup().createInjector());
         register(registry, new PersistenceIdeSetup().createInjector());
-        register(registry, new RulesIdeSetup().setScriptServiceUtil(scriptServiceUtil).setScriptEngine(scriptEngine)
-                .createInjector());
-        register(registry, new ScriptIdeSetup().setScriptServiceUtil(scriptServiceUtil).setScriptEngine(scriptEngine)
-                .createInjector());
+        Injector rulesInjector = new RulesIdeSetup().setScriptServiceUtil(scriptServiceUtil)
+                .setScriptEngine(scriptEngine).createInjector();
+        register(registry, rulesInjector);
+        Injector scriptInjector = new ScriptIdeSetup().setScriptServiceUtil(scriptServiceUtil)
+                .setScriptEngine(scriptEngine).createInjector();
+        register(registry, scriptInjector);
+        typeProviderFactories.add(rulesInjector.getInstance(DisposableTypeProviderFactory.class));
+        typeProviderFactories.add(scriptInjector.getInstance(DisposableTypeProviderFactory.class));
         register(registry, new SitemapIdeSetup().createInjector());
         register(registry, new ThingIdeSetup().createInjector());
         return registry;

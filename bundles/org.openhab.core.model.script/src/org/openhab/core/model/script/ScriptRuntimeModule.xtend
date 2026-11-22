@@ -16,9 +16,9 @@ package
  */
 org.openhab.core.model.script
 
+import org.openhab.core.model.core.types.DisposableTypeProviderFactory
 import org.openhab.core.model.script.interpreter.ScriptInterpreter
 import org.openhab.core.model.script.scoping.ActionClassLoader
-import org.openhab.core.model.core.types.DisposableTypeProviderFactory
 import org.openhab.core.model.script.scoping.ScriptImplicitlyImportedTypes
 import org.openhab.core.model.script.scoping.ScriptImportSectionNamespaceScopeProvider
 import org.eclipse.xtext.common.types.access.IJvmTypeProvider

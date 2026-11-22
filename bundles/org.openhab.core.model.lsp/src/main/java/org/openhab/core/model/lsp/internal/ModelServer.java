@@ -64,11 +64,13 @@ public class ModelServer {
     private @Nullable ServerSocket socket;
 
     private final Injector injector;
+    private final RuntimeServerModule module;
 
     @Activate
     public ModelServer(final @Reference ScriptServiceUtil scriptServiceUtil,
             final @Reference ScriptEngine scriptEngine) {
-        this.injector = Guice.createInjector(new RuntimeServerModule(scriptServiceUtil, scriptEngine));
+        this.module = new RuntimeServerModule(scriptServiceUtil, scriptEngine);
+        this.injector = Guice.createInjector(module);
     }
 
     @Activate
@@ -93,6 +95,9 @@ public class ModelServer {
         } catch (IOException e) {
             logger.error("Error shutting down the Language Server", e);
         }
+
+        // the language server injectors hold the class loaders of the model bundles
+        module.getRegistryProvider().dispose();
     }
 
     private void listen(int port) {

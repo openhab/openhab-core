@@ -12,6 +12,7 @@
  */
 package org.openhab.core.model.core.types;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -40,45 +41,67 @@ import com.google.inject.Singleton;
 @NonNullByDefault
 public class DisposableTypeProviderFactory extends ReflectionTypeProviderFactory {
 
-    private final Map<ResourceSet, ReflectionTypeProvider> typeProviders = new WeakHashMap<>();
+    private final Map<ResourceSet, WeakReference<ReflectionTypeProvider>> typeProviders = new WeakHashMap<>();
+    private boolean disposed;
 
     @Inject
     public DisposableTypeProviderFactory(ClassLoader classLoader, TypeResourceServices services) {
         super(classLoader, services);
     }
 
+    /**
+     * Creates a type provider, which registers itself in the resource set. A disposed factory removes it again right
+     * away, so the caller can use it once but later models do not reuse it.
+     */
     @Override
     @NonNullByDefault({})
     public ReflectionTypeProvider createTypeProvider(ResourceSet resourceSet) {
-        ReflectionTypeProvider typeProvider = super.createTypeProvider(resourceSet);
+        // Lock the resource set like ModelRepositoryImpl does while loading models. It is locked before
+        // typeProviders, and dispose() never holds both locks.
+        synchronized (resourceSet) {
+            ReflectionTypeProvider typeProvider = super.createTypeProvider(resourceSet);
 
-        synchronized (typeProviders) {
-            typeProviders.put(resourceSet, typeProvider);
+            synchronized (typeProviders) {
+                if (!disposed) {
+                    typeProviders.put(resourceSet, new WeakReference<>(typeProvider));
+                    return typeProvider;
+                }
+            }
+
+            unregister(resourceSet, typeProvider);
+            return typeProvider;
         }
-
-        return typeProvider;
     }
 
     /**
-     * Removes the type providers created by this factory and the type resources loaded through them.
+     * Removes the type providers created by this factory and the type resources loaded through them. Type providers
+     * created afterwards are not kept in the resource sets.
      */
     public void dispose() {
-        Map<ResourceSet, ReflectionTypeProvider> providers;
-
+        Map<ResourceSet, WeakReference<ReflectionTypeProvider>> providers;
         synchronized (typeProviders) {
+            disposed = true;
             providers = new HashMap<>(typeProviders);
             typeProviders.clear();
         }
 
-        providers.forEach((resourceSet, typeProvider) -> {
-            synchronized (resourceSet) {
-                Map<String, Object> factories = resourceSet.getResourceFactoryRegistry().getProtocolToFactoryMap();
-                // only if the registered type provider is still the one of this factory
-                if (factories.remove(URIHelperConstants.PROTOCOL, typeProvider)) {
-                    resourceSet.getResources()
-                            .removeIf(resource -> URIHelperConstants.PROTOCOL.equals(resource.getURI().scheme()));
-                }
+        providers.forEach((resourceSet, reference) -> {
+            ReflectionTypeProvider typeProvider = reference.get();
+            if (typeProvider != null) {
+                unregister(resourceSet, typeProvider);
             }
         });
+    }
+
+    private static void unregister(ResourceSet resourceSet, ReflectionTypeProvider typeProvider) {
+        synchronized (resourceSet) {
+            Map<String, Object> factories = resourceSet.getResourceFactoryRegistry().getProtocolToFactoryMap();
+
+            // only if the registered type provider is still this one
+            if (factories.remove(URIHelperConstants.PROTOCOL, typeProvider)) {
+                resourceSet.getResources()
+                        .removeIf(resource -> URIHelperConstants.PROTOCOL.equals(resource.getURI().scheme()));
+            }
+        }
     }
 }
