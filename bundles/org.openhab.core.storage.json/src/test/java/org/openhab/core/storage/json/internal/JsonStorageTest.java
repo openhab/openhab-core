@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
@@ -69,6 +70,13 @@ public class JsonStorageTest extends JavaTest {
         Files.createDirectory(tmpDir.resolve("backup"));
         tmpFile = Files.createFile(tmpDir.resolve("storage-debug.json")).toFile();
         objectStorage = new JsonStorage<>(tmpFile, this.getClass().getClassLoader(), 0, 0, 0, List.of());
+    }
+
+    @AfterEach
+    public void tearDown() {
+        // put() schedules an asynchronous commit, which must not write into the temporary directory while JUnit
+        // deletes it
+        objectStorage.flush();
     }
 
     private void persistAndReadAgain() {
