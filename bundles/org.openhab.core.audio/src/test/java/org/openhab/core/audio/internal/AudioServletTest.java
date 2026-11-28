@@ -241,11 +241,13 @@ public class AudioServletTest extends AbstractAudioServletTest {
 
         });
 
-        verify(audioStream).close();
+        // the periodic cleaner removes the expired stream before closing it, and a request that was still being
+        // served closes its clone after the response has been sent
+        verify(audioStream, timeout(5000)).close();
         assertThat(audioServlet.getServedStreams().values().stream().map(StreamServed::audioStream).toList(),
                 not(contains(audioStream)));
 
-        verify(clonedStream, times(cloneCounter.get())).close();
+        verify(clonedStream, timeout(5000).times(cloneCounter.get())).close();
     }
 
     @Test
