@@ -20,6 +20,7 @@ import org.openhab.core.thing.profiles.ProfileTypeUID;
 import org.openhab.core.thing.profiles.StateProfile;
 import org.openhab.core.thing.profiles.SystemProfiles;
 import org.openhab.core.types.Command;
+import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.State;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,6 +71,13 @@ public class TimestampChangeProfile implements StateProfile {
 
     @Override
     public void onCommandFromHandler(Command command) {
-        // no-op
+        // channels that hand their values over as commands never send a state update
+        if (command instanceof State state) {
+            onStateUpdateFromHandler(state);
+        } else if (!(command instanceof RefreshType)) {
+            // a command without a value to compare, like INCREASE or STOP
+            logger.debug("Received command from Handler, sending timestamp to callback");
+            callback.sendUpdate(new DateTimeType());
+        }
     }
 }
