@@ -24,6 +24,8 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -204,13 +206,15 @@ public class NetUtilTest {
     }
 
     @Test
-    public void primaryAndBroadcastAddressResolvedOnceAnIpv4AddressAppears() {
+    public void primaryAndBroadcastAddressResolvedOnceAnIpv4AddressAppears() throws InterruptedException {
         SafeCallerImpl safeCaller = new SafeCallerImpl(null);
         LateAddressNetUtil netUtil = new LateAddressNetUtil(safeCaller);
         NetworkAddressChangeListener listener = mock(NetworkAddressChangeListener.class);
         netUtil.addNetworkAddressChangeListener(listener);
+        CountDownLatch listenerDone = new CountDownLatch(1);
         doAnswer(invocation -> {
             netUtil.broadcastSeenByListener = netUtil.getConfiguredBroadcastAddress();
+            listenerDone.countDown();
             return null;
         }).when(listener).onPrimaryAddressChanged(any(), any());
         try {
@@ -222,6 +226,8 @@ public class NetUtilTest {
             verify(listener, timeout(5000)).onPrimaryAddressChanged(null, "192.168.1.18");
             assertEquals("192.168.1.18", netUtil.getPrimaryIpv4HostAddress());
             assertEquals("192.168.1.255", netUtil.getConfiguredBroadcastAddress());
+            // the mock counts the call before it runs the answer
+            assertTrue(listenerDone.await(5, TimeUnit.SECONDS));
             assertEquals("192.168.1.255", netUtil.broadcastSeenByListener);
         } finally {
             netUtil.deactivate();
