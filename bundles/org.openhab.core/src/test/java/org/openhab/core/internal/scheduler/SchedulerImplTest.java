@@ -135,7 +135,8 @@ public class SchedulerImplTest extends JavaTest {
         ScheduledCompletableFuture<Void> after = scheduler.after(() -> {
             throw new CancellationException("job cancelled");
         }, Duration.ofMillis(100));
-        Thread.sleep(500);
+
+        assertThrows(CancellationException.class, () -> after.get(5, TimeUnit.SECONDS));
 
         logger.detachAppender(listAppender);
 
