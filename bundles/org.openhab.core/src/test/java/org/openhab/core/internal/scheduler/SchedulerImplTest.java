@@ -125,18 +125,27 @@ public class SchedulerImplTest extends JavaTest {
 
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
-    public void testAfterWithCyclicExceptionCause() throws InterruptedException {
-        RuntimeException first = new RuntimeException("first");
-        RuntimeException second = new RuntimeException("second");
-        first.initCause(second);
-        second.initCause(first);
+    public void testAfterCancelledWithException() throws InterruptedException {
+        Logger logger = (Logger) LoggerFactory.getLogger(SchedulerImpl.class);
+        logger.setLevel(Level.DEBUG);
+        ListAppender<ILoggingEvent> listAppender = new ListAppender<>();
+        listAppender.start();
+        logger.addAppender(listAppender);
 
         ScheduledCompletableFuture<Void> after = scheduler.after(() -> {
-            throw first;
+            throw new CancellationException("job cancelled");
         }, Duration.ofMillis(100));
+        Thread.sleep(500);
 
-        ExecutionException exception = assertThrows(ExecutionException.class, () -> after.get());
-        assertSame(first, exception.getCause());
+        logger.detachAppender(listAppender);
+
+        assertTrue(after.isDone(), "Scheduled job should be done");
+        assertTrue(after.getPromise().isCompletedExceptionally(),
+                "After CompletableFuture should have completed with an exception");
+        assertEquals(1, listAppender.list.size());
+        ILoggingEvent loggingEvent = listAppender.list.getFirst();
+        assertEquals(Level.DEBUG, loggingEvent.getLevel());
+        assertEquals("Scheduled job '<unknown>' was cancelled", loggingEvent.getFormattedMessage());
     }
 
     @Test
