@@ -214,7 +214,7 @@ public class NetUtilTest {
             return null;
         }).when(listener).onPrimaryAddressChanged(any(), any());
         try {
-            netUtil.activate(Map.of());
+            netUtil.activate(Map.of("pollInterval", 1));
             assertNull(netUtil.getPrimaryIpv4HostAddress());
             assertNull(netUtil.getConfiguredBroadcastAddress());
 
@@ -236,7 +236,7 @@ public class NetUtilTest {
         NetworkAddressChangeListener listener = mock(NetworkAddressChangeListener.class);
         netUtil.addNetworkAddressChangeListener(listener);
         try {
-            netUtil.activate(Map.of("broadcastAddress", "10.0.0.255"));
+            netUtil.activate(Map.of("broadcastAddress", "10.0.0.255", "pollInterval", 1));
 
             netUtil.localAddress = "192.168.1.18";
             verify(listener, timeout(5000)).onPrimaryAddressChanged(null, "192.168.1.18");
