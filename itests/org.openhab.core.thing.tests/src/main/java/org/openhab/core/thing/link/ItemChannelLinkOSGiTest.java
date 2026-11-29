@@ -75,6 +75,9 @@ public class ItemChannelLinkOSGiTest extends JavaOSGiTest {
         managedItemProvider = getService(ManagedItemProvider.class);
 
         itemChannelLinkRegistry = getService(ItemChannelLinkRegistry.class);
+        // the registry is reactivated with the managed provider of the new storage service and starts tracking its
+        // providers asynchronously, links added before that has completed can get lost
+        itemChannelLinkRegistry.waitForCompletedAsyncActivationTasks();
         managedItemChannelLinkProvider = getService(ManagedItemChannelLinkProvider.class);
         assertNotNull(managedItemChannelLinkProvider);
     }
