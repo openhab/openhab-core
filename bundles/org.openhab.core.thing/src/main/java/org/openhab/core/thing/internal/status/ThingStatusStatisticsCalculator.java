@@ -45,7 +45,17 @@ final class ThingStatusStatisticsCalculator {
     record Interval(Instant start, Instant end) {
     }
 
-    record Result(List<ThingStatusOutage> outages, Duration onlineDuration, int onlinePeriods) {
+    /**
+     * An outage as reported, together with the time the Thing actually left ONLINE. The reported start may be later
+     * when the outage began in a maintenance window.
+     */
+    record CountedOutage(ThingStatusOutage outage, Instant departure) {
+    }
+
+    record Result(List<CountedOutage> countedOutages, Duration onlineDuration, int onlinePeriods) {
+        List<ThingStatusOutage> outages() {
+            return countedOutages.stream().map(CountedOutage::outage).toList();
+        }
     }
 
     private ThingStatusStatisticsCalculator() {
@@ -77,8 +87,9 @@ final class ThingStatusStatisticsCalculator {
      * @param transitions recorded transitions, oldest first
      * @param sessions periods in which openHAB was running, oldest first; the last one is the running session, whose
      *            end is ignored. If empty, openHAB is assumed to have been running all the time.
-     * @param maintenance maintenance windows, ordered by start
-     * @param windowStart only outages starting at or after this instant are returned, and online time before it is
+     * @param maintenance maintenance windows, ordered by start; they should cover all transitions, as an outage that
+     *            started before {@code windowStart} is returned when a maintenance window moves its start into it
+     * @param windowStart only outages (re)starting at or after this instant are returned, and online time before it is
      *            not counted
      * @param now the current time
      */
@@ -118,19 +129,19 @@ final class ThingStatusStatisticsCalculator {
             state.apply(transitions.get(index++));
         }
         state.finish(now);
-        return new Result(excludeMaintenance(state.outages, maintenance, now), state.online, state.onlinePeriods);
+        // maintenance windows can move the start of an outage, so the retention window is applied afterwards
+        List<CountedOutage> counted = excludeMaintenance(state.outages, maintenance, now).stream()
+                .filter(c -> !c.outage().start().isBefore(windowStart)).toList();
+        return new Result(counted, state.online, state.onlinePeriods);
     }
 
     /**
      * Drops outages that start in a maintenance window and end within it, and moves the start of outages that last
      * beyond the window to its end.
      */
-    static List<ThingStatusOutage> excludeMaintenance(List<ThingStatusOutage> outages, List<Interval> maintenance,
+    static List<CountedOutage> excludeMaintenance(List<ThingStatusOutage> outages, List<Interval> maintenance,
             Instant now) {
-        if (maintenance.isEmpty()) {
-            return List.copyOf(outages);
-        }
-        List<ThingStatusOutage> result = new ArrayList<>(outages.size());
+        List<CountedOutage> result = new ArrayList<>(outages.size());
         for (ThingStatusOutage outage : outages) {
             Instant start = outage.start();
             // windows may overlap or follow each other, so keep moving the start until it is outside all of them
@@ -139,13 +150,15 @@ final class ThingStatusStatisticsCalculator {
                 start = window.end();
             }
             if (start.equals(outage.start())) {
-                result.add(outage);
+                result.add(new CountedOutage(outage, outage.start()));
                 continue;
             }
             Instant outageEnd = outage.end();
             Instant end = outageEnd != null ? outageEnd : now;
             if (start.isBefore(end)) {
-                result.add(new ThingStatusOutage(start, outageEnd, outage.cause(), Duration.between(start, end)));
+                result.add(new CountedOutage(
+                        new ThingStatusOutage(start, outageEnd, outage.cause(), Duration.between(start, end)),
+                        outage.start()));
             }
         }
         return List.copyOf(result);
@@ -222,7 +235,7 @@ final class ThingStatusStatisticsCalculator {
         void finish(Instant now) {
             closeOnline(now);
             Instant outage = outageStart;
-            if (outage != null && !outage.isBefore(windowStart)) {
+            if (outage != null) {
                 outages.add(new ThingStatusOutage(outage, null, outageCause, Duration.between(outage, now)));
             }
             outageStart = null;
@@ -243,9 +256,7 @@ final class ThingStatusStatisticsCalculator {
         private void closeOutage(Instant at) {
             Instant start = outageStart;
             if (start != null) {
-                if (!start.isBefore(windowStart)) {
-                    outages.add(new ThingStatusOutage(start, at, outageCause, Duration.between(start, at)));
-                }
+                outages.add(new ThingStatusOutage(start, at, outageCause, Duration.between(start, at)));
                 outageStart = null;
             }
         }

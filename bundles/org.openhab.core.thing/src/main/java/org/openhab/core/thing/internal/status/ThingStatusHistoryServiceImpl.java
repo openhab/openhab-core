@@ -52,6 +52,7 @@ import org.openhab.core.thing.events.ThingStatusInfoChangedEvent;
 import org.openhab.core.thing.i18n.ThingStatusInfoI18nLocalizationService;
 import org.openhab.core.thing.internal.status.HistoryMetaEntity.SessionEntity;
 import org.openhab.core.thing.internal.status.ThingHistoryEntity.TransitionEntity;
+import org.openhab.core.thing.internal.status.ThingStatusStatisticsCalculator.CountedOutage;
 import org.openhab.core.thing.internal.status.ThingStatusStatisticsCalculator.Interval;
 import org.openhab.core.thing.internal.status.ThingStatusStatisticsCalculator.Result;
 import org.openhab.core.thing.status.ThingStatusHistoryService;
@@ -156,17 +157,6 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             if (stored == null) {
                 meta.trackingStart = now;
             }
-            Long previousStart = meta.currentSessionStart;
-            if (previousStart != null) {
-                // openHAB was not shut down cleanly; the session ended some time after the last heartbeat
-                Long heartbeat = meta.heartbeat;
-                meta.sessions.add(new SessionEntity(previousStart,
-                        heartbeat != null ? Math.max(previousStart, heartbeat) : previousStart));
-            }
-            meta.currentSessionStart = now;
-            meta.heartbeat = now;
-            metaStorage.put(META_KEY, meta);
-
             entities.clear();
             for (String key : storage.getKeys()) {
                 ThingHistoryEntity entity = storage.get(key);
@@ -174,6 +164,26 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
                     entities.put(key, entity);
                 }
             }
+
+            Long previousStart = meta.currentSessionStart;
+            if (previousStart != null) {
+                // openHAB was not shut down cleanly; the session ended some time after the last heartbeat, but not
+                // before the last status change that was recorded in it, for any Thing
+                long end = previousStart;
+                Long heartbeat = meta.heartbeat;
+                if (heartbeat != null) {
+                    end = Math.max(end, heartbeat);
+                }
+                for (ThingHistoryEntity entity : entities.values()) {
+                    if (!entity.transitions.isEmpty()) {
+                        end = Math.max(end, Math.min(now, entity.transitions.getLast().timestamp));
+                    }
+                }
+                meta.sessions.add(new SessionEntity(previousStart, end));
+            }
+            meta.currentSessionStart = now;
+            meta.heartbeat = now;
+            metaStorage.put(META_KEY, meta);
             maintenanceWindows.clear();
             for (String id : maintenanceStorage.getKeys()) {
                 MaintenanceWindowEntity entity = maintenanceStorage.get(id);
@@ -456,7 +466,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             Instant now = clock.instant();
             Instant windowStart = windowStartLocked(transitions, now);
             return ThingStatusStatisticsCalculator.calculate(transitions, sessionsLocked(now),
-                    maintenanceIntervalsLocked(windowStart, now), windowStart, now).outages();
+                    maintenanceIntervalsLocked(transitions, windowStart, now), windowStart, now).outages();
         }
     }
 
@@ -512,6 +522,17 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
                 .sorted(Comparator.comparing(Occurrence::start)).toList();
     }
 
+    /**
+     * Maintenance windows from the first recorded transition on: a window that covers the start of an outage before
+     * the retention window can move its start into the retention window.
+     */
+    private List<Interval> maintenanceIntervalsLocked(List<ThingStatusTransition> transitions, Instant windowStart,
+            Instant to) {
+        Instant from = transitions.isEmpty() || windowStart.isBefore(transitions.getFirst().timestamp()) ? windowStart
+                : transitions.getFirst().timestamp();
+        return maintenanceIntervalsLocked(from, to);
+    }
+
     private List<Interval> maintenanceIntervalsLocked(Instant from, Instant to) {
         return occurrencesLocked(from, to).stream()
                 .map(occurrence -> new Interval(occurrence.start(), occurrence.end())).toList();
@@ -541,7 +562,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
         }
         Instant windowStart = windowStartLocked(transitions, now);
         Result result = ThingStatusStatisticsCalculator.calculate(transitions, sessionsLocked(now),
-                maintenanceIntervalsLocked(windowStart, now), windowStart, now);
+                maintenanceIntervalsLocked(transitions, windowStart, now), windowStart, now);
         List<ThingStatusOutage> outages = result.outages();
 
         int own = 0;
@@ -551,8 +572,10 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
         Duration outageDuration = Duration.ZERO;
         Long dismissedMillis = entity.dismissedAt;
         Instant dismissedAt = dismissedMillis != null ? Instant.ofEpochMilli(dismissedMillis) : null;
-        for (ThingStatusOutage outage : outages) {
-            boolean unacknowledged = dismissedAt == null || outage.start().isAfter(dismissedAt);
+        for (CountedOutage counted : result.countedOutages()) {
+            ThingStatusOutage outage = counted.outage();
+            // dismissal acknowledges what happened up to then, even if a maintenance window moved the reported start
+            boolean unacknowledged = dismissedAt == null || counted.departure().isAfter(dismissedAt);
             if (outage.cause() == Cause.OWN) {
                 own++;
                 unacknowledgedOwn += unacknowledged ? 1 : 0;

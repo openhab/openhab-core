@@ -17,6 +17,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -27,6 +28,7 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -244,6 +246,28 @@ public class ThingStatusHistoryServiceImplTest {
         service = startService(Map.of());
 
         assertThat(statistics(thing).onlineDuration(), is(Duration.ofMinutes(20)));
+    }
+
+    @Test
+    public void sessionAfterCrashEndsAtLastRecordedStatusChange() {
+        ArgumentCaptor<Runnable> jobs = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler, times(2)).scheduleWithFixedDelay(jobs.capture(), anyLong(), anyLong(), any(TimeUnit.class));
+        Runnable heartbeat = jobs.getAllValues().getFirst();
+        Thing other = addThing("other", null, ONLINE);
+        service.added(other);
+
+        clock.advance(Duration.ofMinutes(20));
+        heartbeat.run();
+        clock.advance(Duration.ofMinutes(4));
+        // a status change of another Thing shows that openHAB was still running after the last heartbeat
+        changeStatus(other, OFFLINE);
+        clock.advance(Duration.ofHours(1));
+
+        // no deactivation: openHAB crashed
+        thing.setStatusInfo(UNINITIALIZED);
+        service = startService(Map.of());
+
+        assertThat(statistics(thing).onlineDuration(), is(Duration.ofMinutes(24)));
     }
 
     @Test
@@ -489,6 +513,79 @@ public class ThingStatusHistoryServiceImplTest {
 
     private void sendEvent(Thing target, ThingStatusInfo old, ThingStatusInfo status) {
         service.receive(ThingEventFactory.createStatusInfoChangedEvent(target.getUID(), status, old));
+    }
+
+    @Test
+    public void dismissedOutageStaysAcknowledgedWhenWindowMovesItsStart() {
+        clock.advance(Duration.ofHours(3).plusMinutes(6));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(4));
+        service.dismiss(thing.getUID());
+        clock.advance(Duration.ofMinutes(20));
+        changeStatus(thing, ONLINE);
+        assertThat(statistics(thing).unacknowledgedOwnOutages(), is(0));
+
+        service.saveMaintenanceWindow(new ThingStatusMaintenanceWindow("upstream", "Upstream", Type.ONCE,
+                Instant.parse("2026-01-01T03:00:00Z"), Instant.parse("2026-01-01T03:15:00Z"), Set.of(), null, null));
+
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.ownOutages(), is(1));
+        assertThat(Objects.requireNonNull(statistics.lastOutage()).start(), is(Instant.parse("2026-01-01T03:15:00Z")));
+        assertThat(statistics.unacknowledgedOwnOutages(), is(0));
+    }
+
+    @Test
+    public void outageBeforeRetentionIsReportedFromTheEndOfItsMaintenanceWindow() {
+        service.modified(Map.of(ThingStatusHistoryServiceImpl.CONFIG_RETENTION_DAYS, 1));
+        service.saveMaintenanceWindow(new ThingStatusMaintenanceWindow("upstream", "Upstream", Type.ONCE,
+                Instant.parse("2026-01-01T22:00:00Z"), Instant.parse("2026-01-02T01:00:00Z"), Set.of(), null, null));
+        clock.advance(Duration.ofHours(23));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofHours(3));
+        changeStatus(thing, ONLINE);
+        // the retention window now starts at 2026-01-02T00:30, after the outage started but before the window ended
+        clock.advance(Duration.ofHours(22).plusMinutes(30));
+
+        List<ThingStatusOutage> outages = service.getOutages(thing.getUID());
+        assertThat(outages, hasSize(1));
+        assertThat(outages.getFirst().start(), is(Instant.parse("2026-01-02T01:00:00Z")));
+        assertThat(outages.getFirst().duration(), is(Duration.ofHours(1)));
+    }
+
+    @Test
+    public void maintenanceWindowsAreKeptWithMillisecondPrecision() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ThingStatusMaintenanceWindow("tiny", "Tiny", Type.ONCE,
+                        Instant.parse("2026-01-01T03:00:00.000100Z"), Instant.parse("2026-01-01T03:00:00.000900Z"),
+                        Set.of(), null, null));
+        assertThrows(IllegalArgumentException.class, () -> new ThingStatusMaintenanceWindow("tiny", "Tiny",
+                Type.RECURRING, null, null, Set.of(), LocalTime.of(3, 0), Duration.ofNanos(500_000)));
+
+        ThingStatusMaintenanceWindow window = new ThingStatusMaintenanceWindow("upstream", "Upstream", Type.ONCE,
+                Instant.parse("2026-01-01T03:00:00.000123Z"), Instant.parse("2026-01-01T04:00:00.500900Z"), Set.of(),
+                null, null);
+        assertThat(window.start(), is(Instant.parse("2026-01-01T03:00:00Z")));
+        assertThat(window.end(), is(Instant.parse("2026-01-01T04:00:00.500Z")));
+
+        service.saveMaintenanceWindow(window);
+        service.deactivate();
+        service = startService(Map.of());
+        assertThat(service.getMaintenanceWindows(), is(List.of(window)));
+    }
+
+    @Test
+    public void recurringWindowOverlapsAcrossSpringClockChange() {
+        ZoneId berlin = ZoneId.of("Europe/Berlin");
+        // Saturday 2026-03-28 23:30 for 24 hours ends on Monday 00:30, as the clocks go forward on Sunday
+        ThingStatusMaintenanceWindow window = new ThingStatusMaintenanceWindow("weekly", "Weekly", Type.RECURRING, null,
+                null, Set.of(DayOfWeek.SATURDAY), LocalTime.of(23, 30), Duration.ofDays(1));
+        Instant from = ZonedDateTime.of(2026, 3, 30, 0, 0, 0, 0, berlin).toInstant();
+
+        List<ThingStatusMaintenanceWindow.Occurrence> occurrences = window.occurrences(from,
+                from.plus(Duration.ofMinutes(15)), berlin);
+
+        assertThat(occurrences, hasSize(1));
+        assertThat(occurrences.getFirst().start(), is(ZonedDateTime.of(2026, 3, 28, 23, 30, 0, 0, berlin).toInstant()));
     }
 
     private static ThingStatusMaintenanceWindow recurring(String id, LocalTime time, Duration duration) {

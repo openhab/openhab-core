@@ -39,8 +39,11 @@ import org.openhab.core.thing.ThingUID;
  * @param averageOutageDuration average length of an outage in the window, or {@code null} if there was none
  * @param lastOutage the most recent outage in the window, or {@code null}
  * @param longestOutage the longest outage in the window, or {@code null}
- * @param ownOutagesTotal number of outages caused by the thing itself since tracking started (not pruned)
- * @param bridgeOutagesTotal number of outages caused by the bridge since tracking started (not pruned)
+ * @param ownOutagesTotal number of outages caused by the thing itself since tracking started (not pruned). Counted
+ *            when an outage starts, skipping outages that start in a maintenance window at that time. Unlike
+ *            {@code ownOutages}, it does not follow maintenance windows that are added, changed or removed later.
+ * @param bridgeOutagesTotal number of outages caused by the bridge since tracking started (not pruned), counted like
+ *            {@code ownOutagesTotal}
  * @param dismissedAt when the issues of the thing were last dismissed, or {@code null}
  * @param unacknowledgedOwnOutages own outages in the window that started after {@code dismissedAt}
  * @param unacknowledgedBridgeOutages bridge outages in the window that started after {@code dismissedAt}

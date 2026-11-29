@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -34,6 +35,8 @@ import org.eclipse.jdt.annotation.Nullable;
  * A window either happens {@link Type#ONCE once}, from {@link #start()} to {@link #end()}, or is
  * {@link Type#RECURRING recurring}: it then starts at {@link #time()} in the system time zone on each of the
  * {@link #days()} (every day if empty), and lasts for {@link #duration()}.
+ * <p>
+ * Windows are stored with millisecond precision, so start, end and duration are truncated to milliseconds.
  *
  * @param id unique identifier
  * @param label name shown to the user
@@ -70,6 +73,9 @@ public record ThingStatusMaintenanceWindow(String id, String label, Type type, @
             throw new IllegalArgumentException("id must not be blank");
         }
         days = Set.copyOf(days);
+        start = start != null ? start.truncatedTo(ChronoUnit.MILLIS) : null;
+        end = end != null ? end.truncatedTo(ChronoUnit.MILLIS) : null;
+        duration = duration != null ? duration.truncatedTo(ChronoUnit.MILLIS) : null;
         if (type == Type.ONCE) {
             if (start == null || end == null || !end.isAfter(start)) {
                 throw new IllegalArgumentException("a window that happens once needs a start before its end");
@@ -100,9 +106,10 @@ public record ThingStatusMaintenanceWindow(String id, String label, Type type, @
                 result.add(new Occurrence(onceStart, onceEnd, label));
             }
         } else if (type == Type.RECURRING && startTime != null && length != null) {
-            // an occurrence that started the day before may still be running at the start of the period
+            // an occurrence that started earlier may still be running at the start of the period; a window of at most
+            // one day can span two calendar days when the clocks are changed
             LocalDate last = to.atZone(zone).toLocalDate();
-            for (LocalDate date = from.atZone(zone).toLocalDate().minusDays(1); !date.isAfter(last); date = date
+            for (LocalDate date = from.atZone(zone).toLocalDate().minusDays(2); !date.isAfter(last); date = date
                     .plusDays(1)) {
                 if (!days.isEmpty() && !days.contains(date.getDayOfWeek())) {
                     continue;
