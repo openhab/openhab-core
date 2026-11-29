@@ -467,6 +467,10 @@ public class FeatureInstaller implements ConfigurationListener {
             }
         }
         for (String addon : addons) {
+            if (scheduler.isShutdown()) {
+                // deactivated, do not start further deployments while the framework is shutting down
+                return;
+            }
             try {
                 installAndCheck(Set.of(addon));
             } catch (Exception e) {
