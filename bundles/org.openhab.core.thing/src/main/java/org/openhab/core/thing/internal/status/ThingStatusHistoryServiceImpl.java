@@ -100,6 +100,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
     static final String MAINTENANCE_STORAGE_NAME = STORAGE_NAME + ".maintenance";
     private static final String META_KEY = "meta";
     private static final Duration HEARTBEAT_INTERVAL = Duration.ofMinutes(5);
+    private static final String ONLINE = ThingStatus.ONLINE.name();
 
     private final Logger logger = LoggerFactory.getLogger(ThingStatusHistoryServiceImpl.class);
 
@@ -392,8 +393,15 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             while (firstInWindow < transitions.size() && transitions.get(firstInWindow).timestamp < cutoff) {
                 firstInWindow++;
             }
-            if (firstInWindow > 1) {
-                transitions.subList(0, firstInWindow - 1).clear();
+            int keepFrom = firstInWindow - 1;
+            // during an outage, also keep the transition where it started: a maintenance window that ends after the
+            // cutoff moves the start of the outage into the window, which can only be calculated from there
+            while (keepFrom > 0 && !ONLINE.equals(transitions.get(keepFrom).toStatus)
+                    && !ONLINE.equals(transitions.get(keepFrom).fromStatus)) {
+                keepFrom--;
+            }
+            if (keepFrom > 0) {
+                transitions.subList(0, keepFrom).clear();
             }
             while (transitions.size() > maxTransitions) {
                 transitions.removeFirst();

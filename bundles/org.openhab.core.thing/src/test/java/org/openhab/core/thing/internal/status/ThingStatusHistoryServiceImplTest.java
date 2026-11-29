@@ -553,6 +553,29 @@ public class ThingStatusHistoryServiceImplTest {
     }
 
     @Test
+    public void prunedOutageIsReportedFromTheEndOfItsMaintenanceWindow() {
+        service.modified(Map.of(ThingStatusHistoryServiceImpl.CONFIG_RETENTION_DAYS, 1));
+        service.saveMaintenanceWindow(new ThingStatusMaintenanceWindow("upstream", "Upstream", Type.ONCE,
+                Instant.parse("2026-01-01T22:00:00Z"), Instant.parse("2026-01-02T01:00:00Z"), Set.of(), null, null));
+        clock.advance(Duration.ofHours(23));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofHours(1));
+        changeStatus(thing, UNKNOWN);
+        clock.advance(Duration.ofHours(2));
+        changeStatus(thing, ONLINE);
+        // the retention window now starts at 2026-01-02T00:30, after both status changes of the outage
+        clock.advance(Duration.ofHours(22).plusMinutes(30));
+        service.modified(Map.of(ThingStatusHistoryServiceImpl.CONFIG_RETENTION_DAYS, 1));
+
+        List<ThingStatusOutage> outages = service.getOutages(thing.getUID());
+        assertThat(outages, hasSize(1));
+        assertThat(outages.getFirst().start(), is(Instant.parse("2026-01-02T01:00:00Z")));
+        assertThat(outages.getFirst().duration(), is(Duration.ofHours(1)));
+        // older transitions are still removed
+        assertThat(service.getTransitions(thing.getUID()).getFirst().from().getStatus(), is(ThingStatus.ONLINE));
+    }
+
+    @Test
     public void maintenanceWindowsAreKeptWithMillisecondPrecision() {
         assertThrows(IllegalArgumentException.class,
                 () -> new ThingStatusMaintenanceWindow("tiny", "Tiny", Type.ONCE,
