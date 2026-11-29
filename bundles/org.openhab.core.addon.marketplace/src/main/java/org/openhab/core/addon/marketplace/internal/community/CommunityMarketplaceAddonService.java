@@ -20,9 +20,9 @@ import java.io.Reader;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -326,7 +326,7 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
             int likeCount = topic.likeCount;
             int views = topic.views;
             int postsCount = topic.postsCount;
-            Date createdDate = topic.createdAt;
+            Instant createdDate = topic.createdAt;
             String author = "";
             for (DiscoursePosterInfo posterInfo : topic.posters) {
                 if (posterInfo.description.contains("Original Poster")) {
@@ -383,9 +383,9 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
         int likeCount = topic.likeCount;
         int views = topic.views;
         int postsCount = topic.postsCount;
-        Date createdDate = topic.postStream.posts[0].createdAt;
-        Date updatedDate = topic.postStream.posts[0].updatedAt;
-        Date lastPostedDate = topic.lastPosted;
+        Instant createdDate = topic.postStream.posts[0].createdAt;
+        Instant updatedDate = topic.postStream.posts[0].updatedAt;
+        Instant lastPostedDate = topic.lastPosted;
 
         String maturity = tags.stream().filter(CODE_MATURITY_LEVELS::contains).findAny().orElse(null);
 

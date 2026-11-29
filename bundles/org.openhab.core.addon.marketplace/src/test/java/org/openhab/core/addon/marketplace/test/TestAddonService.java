@@ -13,8 +13,10 @@
 package org.openhab.core.addon.marketplace.test;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -42,6 +44,7 @@ public class TestAddonService extends AbstractRemoteAddonService {
     public static final String INCOMPATIBLE_VERSION = "incompatibleVersion";
 
     public static final String SERVICE_PID = "testAddonService";
+    public static final Instant CREATED_AT = Instant.parse("2024-01-31T12:34:56.789Z");
     public static final Set<String> REMOTE_ADDONS = Set.of(TEST_ADDON, INSTALL_EXCEPTION_ADDON,
             UNINSTALL_EXCEPTION_ADDON, INCOMPATIBLE_VERSION);
 
@@ -77,7 +80,8 @@ public class TestAddonService extends AbstractRemoteAddonService {
                 .map(id -> Addon.create(SERVICE_PID + ":" + id).withType("binding").withVersion("4.1.0")
                         .withId(id.substring("binding-".length()))
                         .withContentType(TestAddonHandler.TEST_ADDON_CONTENT_TYPE)
-                        .withCompatible(!id.equals(INCOMPATIBLE_VERSION)).build())
+                        .withCompatible(!id.equals(INCOMPATIBLE_VERSION))
+                        .withProperties(Map.of("created_at", CREATED_AT)).build())
                 .toList();
     }
 
