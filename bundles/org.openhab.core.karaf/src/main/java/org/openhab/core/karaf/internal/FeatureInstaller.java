@@ -74,6 +74,7 @@ import org.slf4j.LoggerFactory;
  * access remote repos and certain feature repos like for experimental features.
  *
  * @author Kai Kreuzer - Initial contribution
+ * @author Holger Friedrich - Install add-ons one at a time if installing them together fails
  */
 @Component(name = "org.openhab.addons", service = { FeatureInstaller.class, ConfigurationListener.class })
 @ConfigurableService(category = "system", label = "Add-on Management", description_uri = FeatureInstaller.CONFIG_URI)

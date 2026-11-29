@@ -23,7 +23,10 @@ import java.util.HashSet;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.karaf.features.Feature;
 import org.apache.karaf.features.FeaturesService;
@@ -73,7 +76,9 @@ public class FeatureInstallerTest {
     private final Set<String> brokenFeatures = Collections.synchronizedSet(new HashSet<>());
     private final List<Set<String>> installRequests = Collections.synchronizedList(new ArrayList<>());
 
-    private @Nullable FeatureInstaller installer;
+    private final CountDownLatch installerCreated = new CountDownLatch(1);
+    private volatile boolean deactivateOnSingleInstall;
+    private volatile @Nullable FeatureInstaller installer;
 
     @BeforeEach
     public void setUp() throws Exception {
@@ -97,6 +102,10 @@ public class FeatureInstallerTest {
         doAnswer(invocation -> {
             Set<String> request = Set.copyOf(invocation.getArgument(0));
             installRequests.add(request);
+            if (deactivateOnSingleInstall && request.size() == 1) {
+                assertTrue(installerCreated.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+                Objects.requireNonNull(installer).deactivate();
+            }
             // like Karaf, install nothing of a request if one of its features cannot be deployed
             for (String name : request) {
                 if (brokenFeatures.contains(name)) {
@@ -141,7 +150,7 @@ public class FeatureInstallerTest {
     }
 
     @Test
-    public void singleBrokenAddonIsNotInstalledAgain() throws Exception {
+    public void singleAddonIsInstalledWithoutFallback() throws Exception {
         brokenFeatures.add(BROKEN);
 
         startInstaller("broken");
@@ -152,9 +161,21 @@ public class FeatureInstallerTest {
         assertEquals(Set.of(), installedEvents());
     }
 
+    @Test
+    public void deactivationStopsInstallingOneAtATime() throws Exception {
+        brokenFeatures.add(BROKEN);
+        deactivateOnSingleInstall = true;
+
+        startInstaller("good1,broken,good2");
+
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        assertEquals(2, installRequests.size());
+    }
+
     private void startInstaller(String bindings) {
         installer = new FeatureInstaller(configurationAdmin, featuresService, karService, eventPublisher,
                 Map.of("binding", bindings));
+        installerCreated.countDown();
     }
 
     private Set<String> installedEvents() {
