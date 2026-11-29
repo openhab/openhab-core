@@ -1,0 +1,548 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.core.thing.internal.status;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.time.Clock;
+import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.openhab.core.i18n.TimeZoneProvider;
+import org.openhab.core.test.storage.VolatileStorageService;
+import org.openhab.core.thing.Thing;
+import org.openhab.core.thing.ThingRegistry;
+import org.openhab.core.thing.ThingStatus;
+import org.openhab.core.thing.ThingStatusDetail;
+import org.openhab.core.thing.ThingStatusInfo;
+import org.openhab.core.thing.ThingTypeUID;
+import org.openhab.core.thing.ThingUID;
+import org.openhab.core.thing.binding.builder.ThingBuilder;
+import org.openhab.core.thing.events.ThingEventFactory;
+import org.openhab.core.thing.i18n.ThingStatusInfoI18nLocalizationService;
+import org.openhab.core.thing.status.ThingStatusMaintenanceWindow;
+import org.openhab.core.thing.status.ThingStatusMaintenanceWindow.Type;
+import org.openhab.core.thing.status.ThingStatusOutage;
+import org.openhab.core.thing.status.ThingStatusOutage.Cause;
+import org.openhab.core.thing.status.ThingStatusStatistics;
+import org.openhab.core.thing.status.ThingStatusTransition;
+
+/**
+ * Tests for {@link ThingStatusHistoryServiceImpl}.
+ *
+ * @author Arne Seime - Initial contribution
+ */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+@NonNullByDefault
+public class ThingStatusHistoryServiceImplTest {
+
+    private static final ThingTypeUID THING_TYPE = new ThingTypeUID("test", "type");
+    private static final ThingStatusInfo ONLINE = new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null);
+    private static final ThingStatusInfo OFFLINE = new ThingStatusInfo(ThingStatus.OFFLINE,
+            ThingStatusDetail.COMMUNICATION_ERROR, "timeout");
+    private static final ThingStatusInfo BRIDGE_OFFLINE = new ThingStatusInfo(ThingStatus.OFFLINE,
+            ThingStatusDetail.BRIDGE_OFFLINE, null);
+    private static final ThingStatusInfo UNINITIALIZED = new ThingStatusInfo(ThingStatus.UNINITIALIZED,
+            ThingStatusDetail.NONE, null);
+    private static final ThingStatusInfo DISABLED = new ThingStatusInfo(ThingStatus.UNINITIALIZED,
+            ThingStatusDetail.DISABLED, null);
+    private static final ThingStatusInfo UNKNOWN = new ThingStatusInfo(ThingStatus.UNKNOWN, ThingStatusDetail.NONE,
+            null);
+    private static final ThingStatusInfo INITIALIZING = new ThingStatusInfo(ThingStatus.INITIALIZING,
+            ThingStatusDetail.NONE, null);
+
+    private @Mock @NonNullByDefault({}) ThingRegistry thingRegistry;
+    private @Mock @NonNullByDefault({}) ThingStatusInfoI18nLocalizationService localizationService;
+    private @Mock @NonNullByDefault({}) ScheduledExecutorService scheduler;
+    private final TimeZoneProvider timeZoneProvider = () -> ZoneOffset.UTC;
+
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+    private final VolatileStorageService storageService = new VolatileStorageService();
+    private final List<Thing> things = new ArrayList<>();
+    private @NonNullByDefault({}) Thing thing;
+    private @NonNullByDefault({}) ThingStatusHistoryServiceImpl service;
+
+    @BeforeEach
+    public void setUp() {
+        when(thingRegistry.getAll()).thenAnswer(invocation -> List.copyOf(things));
+        when(thingRegistry.get(any(ThingUID.class))).thenAnswer(invocation -> things.stream()
+                .filter(t -> t.getUID().equals(invocation.getArgument(0))).findFirst().orElse(null));
+        when(localizationService.getLocalizedThingStatusInfo(any(Thing.class), any()))
+                .thenAnswer(invocation -> ((Thing) invocation.getArgument(0)).getStatusInfo());
+
+        thing = addThing("thing", null, ONLINE);
+        service = startService(Map.of());
+    }
+
+    @Test
+    public void currentStatusIsRecordedOnActivation() {
+        assertThat(service.getTransitions(thing.getUID()), hasSize(1));
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.currentStatus(), is(ONLINE));
+        assertThat(statistics.currentStatusSince(), is(clock.instant()));
+        assertThat(service.getTrackingStart(), is(clock.instant()));
+    }
+
+    @Test
+    public void ownOutageIsCounted() {
+        clock.advance(Duration.ofMinutes(10));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(5));
+        changeStatus(thing, ONLINE);
+        clock.advance(Duration.ofMinutes(20));
+
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.ownOutages(), is(1));
+        assertThat(statistics.bridgeOutages(), is(0));
+        assertThat(statistics.ownOutagesTotal(), is(1L));
+        assertThat(statistics.outageDuration(), is(Duration.ofMinutes(5)));
+        assertThat(statistics.onlineDuration(), is(Duration.ofMinutes(30)));
+        assertThat(statistics.averageUptime(), is(Duration.ofMinutes(15)));
+        assertThat(statistics.averageOutageDuration(), is(Duration.ofMinutes(5)));
+        ThingStatusOutage outage = Objects.requireNonNull(statistics.lastOutage());
+        assertThat(outage.cause(), is(Cause.OWN));
+        assertThat(outage.isOngoing(), is(false));
+        assertThat(outage.duration(), is(Duration.ofMinutes(5)));
+    }
+
+    @Test
+    public void bridgeOutageIsDistinguishedFromOwnOutage() {
+        Thing child = addThing("child", new ThingUID(THING_TYPE, "bridge"), ONLINE);
+        service.added(child);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(child, BRIDGE_OFFLINE);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(child, OFFLINE);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(child, ONLINE);
+
+        ThingStatusStatistics statistics = statistics(child);
+        assertThat(statistics.bridgeOutages(), is(1));
+        assertThat(statistics.ownOutages(), is(0));
+        assertThat(statistics.bridgeOutagesTotal(), is(1L));
+        assertThat(statistics.bridgeUID(), is(new ThingUID(THING_TYPE, "bridge")));
+        assertThat(Objects.requireNonNull(statistics.lastOutage()).duration(), is(Duration.ofMinutes(2)));
+    }
+
+    @Test
+    public void lifecycleChangesAreNotOutages() {
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, DISABLED);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, UNINITIALIZED);
+        changeStatus(thing, INITIALIZING);
+        changeStatus(thing, ONLINE);
+        clock.advance(Duration.ofMinutes(1));
+        // re-initialization after a configuration change
+        changeStatus(thing, UNINITIALIZED);
+        changeStatus(thing, INITIALIZING);
+        changeStatus(thing, ONLINE);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, new ThingStatusInfo(ThingStatus.REMOVING, ThingStatusDetail.NONE, null));
+
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.ownOutages() + statistics.bridgeOutages(), is(0));
+        assertThat(statistics.ownOutagesTotal() + statistics.bridgeOutagesTotal(), is(0L));
+        assertThat(statistics.onlineDuration(), is(Duration.ofMinutes(3)));
+    }
+
+    @Test
+    public void ongoingOutageIsReported() {
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(7));
+
+        ThingStatusOutage outage = Objects.requireNonNull(statistics(thing).lastOutage());
+        assertThat(outage.isOngoing(), is(true));
+        assertThat(outage.duration(), is(Duration.ofMinutes(7)));
+        assertThat(statistics(thing).currentStatus(), is(OFFLINE));
+    }
+
+    @Test
+    public void thingThatWasNeverOnlineHasNoOutages() {
+        Thing offline = addThing("offline", null, OFFLINE);
+        service.added(offline);
+        clock.advance(Duration.ofHours(1));
+
+        ThingStatusStatistics statistics = statistics(offline);
+        assertThat(statistics.ownOutages(), is(0));
+        assertThat(statistics.lastOutage(), is(nullValue()));
+        assertThat(statistics.averageUptime(), is(nullValue()));
+    }
+
+    @Test
+    public void historySurvivesCleanRestartWithoutCountingDowntime() {
+        clock.advance(Duration.ofMinutes(10));
+        service.deactivate();
+        clock.advance(Duration.ofHours(1));
+
+        // on startup the thing is uninitialized until its handler is initialized
+        thing.setStatusInfo(UNINITIALIZED);
+        service = startService(Map.of());
+        changeStatus(thing, INITIALIZING);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, ONLINE);
+        clock.advance(Duration.ofMinutes(10));
+
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.ownOutages() + statistics.bridgeOutages(), is(0));
+        assertThat(statistics.onlineDuration(), is(Duration.ofMinutes(20)));
+        assertThat(service.getTransitions(thing.getUID()), hasSize(4));
+        assertThat(service.getTrackingStart(), is(Instant.parse("2026-01-01T00:00:00Z")));
+    }
+
+    @Test
+    public void sessionAfterCrashEndsAtLastHeartbeat() {
+        ArgumentCaptor<Runnable> jobs = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler, times(2)).scheduleWithFixedDelay(jobs.capture(), anyLong(), anyLong(), any(TimeUnit.class));
+        Runnable heartbeat = jobs.getAllValues().getFirst();
+
+        clock.advance(Duration.ofMinutes(20));
+        heartbeat.run();
+        clock.advance(Duration.ofHours(1));
+
+        // no deactivation: openHAB crashed
+        thing.setStatusInfo(UNINITIALIZED);
+        service = startService(Map.of());
+
+        assertThat(statistics(thing).onlineDuration(), is(Duration.ofMinutes(20)));
+    }
+
+    @Test
+    public void outageIsClosedWhenOpenHabStops() {
+        clock.advance(Duration.ofMinutes(5));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(5));
+        service.deactivate();
+        clock.advance(Duration.ofHours(1));
+        thing.setStatusInfo(UNINITIALIZED);
+        service = startService(Map.of());
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(5));
+
+        List<ThingStatusOutage> outages = service.getOutages(thing.getUID());
+        assertThat(outages, hasSize(1));
+        assertThat(outages.getFirst().isOngoing(), is(false));
+        assertThat(outages.getFirst().duration(), is(Duration.ofMinutes(5)));
+    }
+
+    @Test
+    public void transitionsOlderThanRetentionArePrunedButTotalsKept() {
+        service.modified(Map.of(ThingStatusHistoryServiceImpl.CONFIG_RETENTION_DAYS, 1));
+        for (int i = 0; i < 3; i++) {
+            clock.advance(Duration.ofMinutes(1));
+            changeStatus(thing, OFFLINE);
+            clock.advance(Duration.ofMinutes(1));
+            changeStatus(thing, ONLINE);
+        }
+        clock.advance(Duration.ofDays(2));
+        service.modified(Map.of(ThingStatusHistoryServiceImpl.CONFIG_RETENTION_DAYS, 1));
+
+        // only the latest transition before the window is kept, as it holds the status at the start of the window
+        assertThat(service.getTransitions(thing.getUID()), hasSize(1));
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.ownOutages(), is(0));
+        assertThat(statistics.ownOutagesTotal(), is(3L));
+        assertThat(statistics.currentStatus(), is(ONLINE));
+    }
+
+    @Test
+    public void numberOfTransitionsPerThingIsLimited() {
+        service.modified(Map.of(ThingStatusHistoryServiceImpl.CONFIG_MAX_TRANSITIONS, "10"));
+        for (int i = 0; i < 15; i++) {
+            clock.advance(Duration.ofMinutes(1));
+            changeStatus(thing, OFFLINE);
+            clock.advance(Duration.ofMinutes(1));
+            changeStatus(thing, ONLINE);
+        }
+
+        assertThat(service.getTransitions(thing.getUID()), hasSize(10));
+        assertThat(statistics(thing).ownOutagesTotal(), is(15L));
+        assertThat(statistics(thing).ownOutages(), is(5));
+    }
+
+    @Test
+    public void dismissedOutagesAreAcknowledgedUntilTheNextOutage() {
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, ONLINE);
+        clock.advance(Duration.ofMinutes(1));
+
+        service.dismiss(thing.getUID());
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.ownOutages(), is(1));
+        assertThat(statistics.unacknowledgedOwnOutages(), is(0));
+        assertThat(statistics.dismissedAt(), is(clock.instant()));
+
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, OFFLINE);
+        assertThat(statistics(thing).unacknowledgedOwnOutages(), is(1));
+    }
+
+    @Test
+    public void silenceIsPersisted() {
+        service.setSilenced(thing.getUID(), true);
+        assertThat(statistics(thing).silenced(), is(true));
+
+        service.deactivate();
+        service = startService(Map.of());
+        assertThat(statistics(thing).silenced(), is(true));
+
+        service.setSilenced(thing.getUID(), false);
+        assertThat(statistics(thing).silenced(), is(false));
+    }
+
+    @Test
+    public void historyIsKeptWhenThingIsRemovedAndAddedAgain() {
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, OFFLINE);
+        things.remove(thing);
+        service.removed(thing);
+        assertThat(service.getStatistics(), is(empty()));
+
+        things.add(thing);
+        service.added(thing);
+        assertThat(statistics(thing).ownOutagesTotal(), is(1L));
+        assertThat(service.getStatistics(), hasSize(1));
+    }
+
+    @Test
+    public void removedThingIsPrunedAfterRetention() {
+        things.remove(thing);
+        service.removed(thing);
+        clock.advance(Duration.ofDays(31));
+        service.modified(Map.of());
+
+        assertThat(service.getTransitions(thing.getUID()), is(empty()));
+        assertThat(service.getStatistics(thing.getUID()), is(nullValue()));
+    }
+
+    @Test
+    public void statusChangedWhileStoppedIsObservedOnRestart() {
+        service.deactivate();
+        changeStatus(thing, OFFLINE);
+        assertThat(service.getTransitions(thing.getUID()), is(empty()));
+
+        service = startService(Map.of());
+        assertThat(service.getTransitions(thing.getUID()), hasSize(2));
+        assertThat(statistics(thing).ownOutagesTotal(), is(1L));
+        assertThat(statistics(thing).ownOutages(), is(1));
+    }
+
+    @Test
+    public void outageWithinMaintenanceWindowIsNotCounted() {
+        // the clock starts at midnight; the router reboots every night from 03:00 to 03:15
+        service.saveMaintenanceWindow(recurring("router", LocalTime.of(3, 0), Duration.ofMinutes(15)));
+        clock.advance(Duration.ofHours(3).plusMinutes(1));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(5));
+        changeStatus(thing, ONLINE);
+        clock.advance(Duration.ofHours(1));
+
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.ownOutages(), is(0));
+        assertThat(statistics.ownOutagesTotal(), is(0L));
+        assertThat(statistics.unacknowledgedOwnOutages(), is(0));
+        assertThat(service.getOutages(thing.getUID()), is(empty()));
+    }
+
+    @Test
+    public void outageLastingBeyondMaintenanceWindowIsCountedFromItsEnd() {
+        service.saveMaintenanceWindow(recurring("router", LocalTime.of(3, 0), Duration.ofMinutes(15)));
+        clock.advance(Duration.ofHours(3).plusMinutes(1));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(44));
+        changeStatus(thing, ONLINE);
+
+        List<ThingStatusOutage> outages = service.getOutages(thing.getUID());
+        assertThat(outages, hasSize(1));
+        assertThat(outages.getFirst().start(), is(Instant.parse("2026-01-01T03:15:00Z")));
+        assertThat(outages.getFirst().duration(), is(Duration.ofMinutes(30)));
+        assertThat(statistics(thing).ownOutages(), is(1));
+    }
+
+    @Test
+    public void ongoingOutageInActiveMaintenanceWindowIsNotCounted() {
+        service.saveMaintenanceWindow(new ThingStatusMaintenanceWindow("upstream", "Upstream", Type.ONCE,
+                clock.instant().plus(Duration.ofHours(1)), clock.instant().plus(Duration.ofHours(2)), Set.of(), null,
+                null));
+        clock.advance(Duration.ofMinutes(70));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(10));
+        assertThat(statistics(thing).ownOutages(), is(0));
+
+        clock.advance(Duration.ofMinutes(50));
+        ThingStatusOutage outage = Objects.requireNonNull(statistics(thing).lastOutage());
+        assertThat(outage.isOngoing(), is(true));
+        assertThat(outage.start(), is(Instant.parse("2026-01-01T02:00:00Z")));
+        assertThat(outage.duration(), is(Duration.ofMinutes(10)));
+    }
+
+    @Test
+    public void maintenanceWindowAppliesToRecordedHistory() {
+        clock.advance(Duration.ofMinutes(10));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(5));
+        changeStatus(thing, ONLINE);
+        assertThat(statistics(thing).ownOutages(), is(1));
+
+        service.saveMaintenanceWindow(new ThingStatusMaintenanceWindow("upstream", "Upstream", Type.ONCE,
+                Instant.parse("2026-01-01T00:05:00Z"), Instant.parse("2026-01-01T00:20:00Z"), Set.of(), null, null));
+        assertThat(statistics(thing).ownOutages(), is(0));
+
+        assertThat(service.removeMaintenanceWindow("upstream"), is(true));
+        assertThat(service.removeMaintenanceWindow("upstream"), is(false));
+        assertThat(statistics(thing).ownOutages(), is(1));
+    }
+
+    @Test
+    public void maintenanceWindowsSurviveRestart() {
+        ThingStatusMaintenanceWindow window = recurring("router", LocalTime.of(3, 0), Duration.ofMinutes(15));
+        service.saveMaintenanceWindow(window);
+        service.deactivate();
+
+        service = startService(Map.of());
+        assertThat(service.getMaintenanceWindows(), is(List.of(window)));
+    }
+
+    @Test
+    public void recurringWindowOnlyOccursOnItsDays() {
+        // 2026-01-01 is a Thursday
+        service.saveMaintenanceWindow(new ThingStatusMaintenanceWindow("weekly", "Weekly", Type.RECURRING, null, null,
+                Set.of(DayOfWeek.FRIDAY), LocalTime.of(23, 30), Duration.ofHours(1)));
+        List<ThingStatusMaintenanceWindow.Occurrence> occurrences = service.getMaintenanceOccurrences(clock.instant(),
+                clock.instant().plus(Duration.ofDays(14)));
+        assertThat(occurrences.stream().map(ThingStatusMaintenanceWindow.Occurrence::start).toList(),
+                is(List.of(Instant.parse("2026-01-02T23:30:00Z"), Instant.parse("2026-01-09T23:30:00Z"))));
+        assertThat(occurrences.getFirst().end(), is(Instant.parse("2026-01-03T00:30:00Z")));
+    }
+
+    @Test
+    public void eventsDeliveredOutOfOrderLeaveTheCurrentStatus() {
+        clock.advance(Duration.ofMinutes(1));
+        // the thing went ONLINE -> UNKNOWN -> ONLINE, but the events were delivered in reverse order
+        thing.setStatusInfo(ONLINE);
+        sendEvent(thing, UNKNOWN, ONLINE);
+        sendEvent(thing, ONLINE, UNKNOWN);
+
+        assertBlipRecorded();
+    }
+
+    @Test
+    public void outdatedEventIsFilledInByTheNextEvent() {
+        clock.advance(Duration.ofMinutes(1));
+        // the thing went ONLINE -> UNKNOWN -> ONLINE before the first event was delivered
+        thing.setStatusInfo(ONLINE);
+        sendEvent(thing, ONLINE, UNKNOWN);
+        sendEvent(thing, UNKNOWN, ONLINE);
+
+        assertBlipRecorded();
+    }
+
+    private void assertBlipRecorded() {
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.currentStatus(), is(ONLINE));
+        assertThat(statistics.ownOutages(), is(1));
+        List<ThingStatusTransition> transitions = service.getTransitions(thing.getUID());
+        assertThat(transitions.stream().map(t -> t.from().getStatus() + "->" + t.to().getStatus()).toList(),
+                is(List.of("ONLINE->ONLINE", "ONLINE->UNKNOWN", "UNKNOWN->ONLINE")));
+    }
+
+    private void sendEvent(Thing target, ThingStatusInfo old, ThingStatusInfo status) {
+        service.receive(ThingEventFactory.createStatusInfoChangedEvent(target.getUID(), status, old));
+    }
+
+    private static ThingStatusMaintenanceWindow recurring(String id, LocalTime time, Duration duration) {
+        return new ThingStatusMaintenanceWindow(id, id, Type.RECURRING, null, null, Set.of(), time, duration);
+    }
+
+    private ThingStatusHistoryServiceImpl startService(Map<String, Object> config) {
+        ThingStatusHistoryServiceImpl newService = new ThingStatusHistoryServiceImpl(thingRegistry, storageService,
+                localizationService, timeZoneProvider, clock, scheduler);
+        newService.activate(config);
+        return newService;
+    }
+
+    private Thing addThing(String id, @Nullable ThingUID bridgeUID, ThingStatusInfo status) {
+        Thing newThing = ThingBuilder.create(THING_TYPE, id).withBridge(bridgeUID).build();
+        newThing.setStatusInfo(status);
+        things.add(newThing);
+        return newThing;
+    }
+
+    private void changeStatus(Thing target, ThingStatusInfo status) {
+        ThingStatusInfo old = target.getStatusInfo();
+        target.setStatusInfo(status);
+        service.receive(ThingEventFactory.createStatusInfoChangedEvent(target.getUID(), status, old));
+    }
+
+    private ThingStatusStatistics statistics(Thing target) {
+        return Objects.requireNonNull(service.getStatistics(target.getUID()));
+    }
+
+    private static class MutableClock extends Clock {
+        private Instant instant;
+
+        MutableClock(Instant instant) {
+            this.instant = instant;
+        }
+
+        void advance(Duration duration) {
+            instant = instant.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(@Nullable ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
+    }
+}
