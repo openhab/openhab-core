@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.storage.json.internal;
+package org.openhab.core.io.json;
 
 import java.lang.reflect.Type;
 import java.time.Instant;
@@ -28,8 +28,8 @@ import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 
 /**
- * The {@link InstantTypeAdapter} implements serialization and deserialization of {@link Instant}.
- * as formatted UTC strings.
+ * The {@link InstantTypeAdapter} implements Gson serialization and deserialization of {@link Instant} as ISO 8601
+ * strings in UTC, e.g. {@code 2024-01-31T12:34:56.789Z}.
  *
  * Deserialization supports milliseconds since epoch as well.
  *
@@ -48,15 +48,23 @@ public class InstantTypeAdapter implements JsonSerializer<Instant>, JsonDeserial
     /**
      * Converts a formatted UTC string to {@link Instant}.
      * As fallback, milliseconds since epoch is supported as well.
+     *
+     * @throws JsonParseException if the value is neither an ISO 8601 instant nor milliseconds since epoch
      */
     @Override
-    public @Nullable Instant deserialize(JsonElement element, Type arg1, JsonDeserializationContext arg2)
+    public @Nullable Instant deserialize(JsonElement element, Type typeOfT, JsonDeserializationContext context)
             throws JsonParseException {
         try {
             return Instant.parse(element.getAsString());
         } catch (DateTimeParseException e) {
-            // Fallback to milliseconds since epoch for backwards compatibility.
-            return Instant.ofEpochMilli(element.getAsLong());
+            try {
+                // Fallback to milliseconds since epoch for backwards compatibility.
+                return Instant.ofEpochMilli(element.getAsLong());
+            } catch (NumberFormatException e2) {
+                JsonParseException exception = new JsonParseException("Invalid instant: " + element, e);
+                exception.addSuppressed(e2);
+                throw exception;
+            }
         }
     }
 }

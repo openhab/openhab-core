@@ -37,6 +37,7 @@ import org.openhab.core.config.core.Configuration;
 import org.openhab.core.config.core.ConfigurationDeserializer;
 import org.openhab.core.config.core.OrderingMapSerializer;
 import org.openhab.core.config.core.OrderingSetSerializer;
+import org.openhab.core.io.json.InstantTypeAdapter;
 import org.openhab.core.library.types.DateTimeType;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.json.internal.migration.TypeMigrationException;
