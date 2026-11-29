@@ -245,6 +245,10 @@ public class ActionInputsHelper {
     public Object mapSerializedInputToActionInput(Input input, Object argument) throws IllegalArgumentException {
         try {
             Matcher matcher = QUANTITY_TYPE_PATTERN.matcher(input.getType());
+            if (argument instanceof QuantityType<?>) {
+                // Preserve existing quantity arguments unchanged.
+                return argument;
+            }
             if (argument instanceof Number valueNumber) {
                 // Configuration numbers can be represented by different Number implementations,
                 // including BigDecimal. Convert them to the declared action input type.
@@ -257,8 +261,8 @@ public class ActionInputsHelper {
                         case "int", "java.lang.Integer" -> Integer.valueOf(valueNumber.intValue());
                         case "long", "java.lang.Long" -> Long.valueOf(valueNumber.longValue());
                         case "float", "java.lang.Float" -> Float.valueOf(valueNumber.floatValue());
-                        case "double", "java.lang.Double", "java.lang.Number" ->
-                            Double.valueOf(valueNumber.doubleValue());
+                        case "double", "java.lang.Double" -> Double.valueOf(valueNumber.doubleValue());
+                        case "java.lang.Number" -> valueNumber;
                         case "org.openhab.core.library.types.DecimalType" -> new DecimalType(valueNumber);
                         default -> argument;
                     };
