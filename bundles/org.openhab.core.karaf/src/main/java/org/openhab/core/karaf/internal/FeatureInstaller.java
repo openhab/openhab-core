@@ -454,39 +454,56 @@ public class FeatureInstaller implements ConfigurationListener {
     }
 
     private void installFeatures(Set<String> addons) {
-        try {
-            if (logger.isDebugEnabled()) {
-                logger.debug("Installing '{}'", String.join(", ", addons));
-            }
-            featuresService.installFeatures(addons, EnumSet.of(FeaturesService.Option.NoAutoRefreshBundles,
-                    FeaturesService.Option.Upgrade, FeaturesService.Option.NoFailOnFeatureNotFound));
+        if (addons.size() > 1) {
             try {
-                Feature[] features = featuresService.listInstalledFeatures();
-                Set<String> installed = new HashSet<>();
-                Set<String> failed = new HashSet<>();
-
-                for (String addon : addons) {
-                    if (anyMatchingFeature(features, withName(addon))) {
-                        installed.add(addon);
-                    } else {
-                        failed.add(addon);
-                    }
-                }
-
-                if (!installed.isEmpty() && logger.isDebugEnabled()) {
-                    logger.debug("Installed '{}'", String.join(", ", installed));
-                }
-                if (!failed.isEmpty()) {
-                    logger.error("Failed installing '{}'", String.join(", ", failed));
-                    configMapCache = null; // make sure we retry the installation
-                }
-                installed.forEach(this::postInstalledEvent);
+                installAndCheck(addons);
+                return;
             } catch (Exception e) {
-                logger.error("Failed retrieving features: {}", e.getMessage(), debugException(e));
+                // Karaf installs none of the features of a request if one of them fails, so install them one at a
+                // time to not let a single add-on block all others
+                logger.warn("Failed installing '{}': {}. Installing the add-ons one at a time.",
+                        String.join(", ", addons), e.getMessage(), debugException(e));
+            }
+        }
+        for (String addon : addons) {
+            try {
+                installAndCheck(Set.of(addon));
+            } catch (Exception e) {
+                logger.error("Failed installing '{}': {}", addon, e.getMessage(), debugException(e));
                 configMapCache = null; // make sure we retry the installation
             }
+        }
+    }
+
+    private void installAndCheck(Set<String> addons) throws Exception {
+        if (logger.isDebugEnabled()) {
+            logger.debug("Installing '{}'", String.join(", ", addons));
+        }
+        featuresService.installFeatures(addons, EnumSet.of(FeaturesService.Option.NoAutoRefreshBundles,
+                FeaturesService.Option.Upgrade, FeaturesService.Option.NoFailOnFeatureNotFound));
+        try {
+            Feature[] features = featuresService.listInstalledFeatures();
+            Set<String> installed = new HashSet<>();
+            Set<String> failed = new HashSet<>();
+
+            for (String addon : addons) {
+                if (anyMatchingFeature(features, withName(addon))) {
+                    installed.add(addon);
+                } else {
+                    failed.add(addon);
+                }
+            }
+
+            if (!installed.isEmpty() && logger.isDebugEnabled()) {
+                logger.debug("Installed '{}'", String.join(", ", installed));
+            }
+            if (!failed.isEmpty()) {
+                logger.error("Failed installing '{}'", String.join(", ", failed));
+                configMapCache = null; // make sure we retry the installation
+            }
+            installed.forEach(this::postInstalledEvent);
         } catch (Exception e) {
-            logger.error("Failed installing '{}': {}", String.join(", ", addons), e.getMessage(), debugException(e));
+            logger.error("Failed retrieving features: {}", e.getMessage(), debugException(e));
             configMapCache = null; // make sure we retry the installation
         }
     }
