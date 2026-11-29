@@ -15,7 +15,9 @@ package org.openhab.core.io.rest;
 import java.io.BufferedWriter;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 
+import org.openhab.core.io.json.InstantTypeAdapter;
 import org.openhab.core.library.types.DateTimeType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,7 +44,8 @@ import jakarta.ws.rs.core.StreamingOutput;
 public class JSONResponse {
 
     private static final JSONResponse INSTANCE = new JSONResponse();
-    private final Gson gson = new GsonBuilder().setDateFormat(DateTimeType.DATE_PATTERN_WITH_TZ_AND_MS).create();
+    private final Gson gson = new GsonBuilder().setDateFormat(DateTimeType.DATE_PATTERN_WITH_TZ_AND_MS)
+            .registerTypeAdapter(Instant.class, new InstantTypeAdapter()).create();
 
     static final String JSON_KEY_ERROR_MESSAGE = "message";
     static final String JSON_KEY_ERROR = "error";

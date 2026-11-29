@@ -12,7 +12,7 @@
  */
 package org.openhab.core.addon.marketplace.internal.community.model;
 
-import java.util.Date;
+import java.time.Instant;
 
 import com.google.gson.annotations.SerializedName;
 
@@ -34,11 +34,11 @@ public class DiscourseTopicResponseDTO {
     public String imageUrl;
 
     @SerializedName("created_at")
-    public Date createdAt;
+    public Instant createdAt;
     @SerializedName("updated_at")
-    public Date updatedAt;
+    public Instant updatedAt;
     @SerializedName("last_posted")
-    public Date lastPosted;
+    public Instant lastPosted;
 
     @SerializedName("like_count")
     public Integer likeCount;
@@ -75,9 +75,9 @@ public class DiscourseTopicResponseDTO {
         public String displayUsername;
 
         @SerializedName("created_at")
-        public Date createdAt;
+        public Instant createdAt;
         @SerializedName("updated_at")
-        public Date updatedAt;
+        public Instant updatedAt;
 
         public String cooked;
 

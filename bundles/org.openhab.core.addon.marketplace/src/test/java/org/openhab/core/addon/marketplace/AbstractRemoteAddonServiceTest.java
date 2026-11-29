@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
 import static org.openhab.core.addon.marketplace.AbstractRemoteAddonService.CONFIG_REMOTE_ENABLED;
 import static org.openhab.core.addon.marketplace.test.TestAddonService.ALL_ADDON_COUNT;
 import static org.openhab.core.addon.marketplace.test.TestAddonService.COMPATIBLE_ADDON_COUNT;
+import static org.openhab.core.addon.marketplace.test.TestAddonService.CREATED_AT;
 import static org.openhab.core.addon.marketplace.test.TestAddonService.INCOMPATIBLE_VERSION;
 import static org.openhab.core.addon.marketplace.test.TestAddonService.INSTALL_EXCEPTION_ADDON;
 import static org.openhab.core.addon.marketplace.test.TestAddonService.SERVICE_PID;
@@ -25,6 +26,7 @@ import static org.openhab.core.addon.marketplace.test.TestAddonService.TEST_ADDO
 import static org.openhab.core.addon.marketplace.test.TestAddonService.UNINSTALL_EXCEPTION_ADDON;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.List;
@@ -34,6 +36,8 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -286,6 +290,24 @@ public class AbstractRemoteAddonServiceTest {
         when(addon.getVersion()).thenReturn(version);
         when(addon.getCompatible()).thenReturn(compatible);
         return addon;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "2023-05-24T15:09:55.715Z", "2026-11-23T16:22:08.001Z" })
+    public void testInstantsAreParsedAsIsoUtc(String isoTimestamp) {
+        assertThat(addonService.gson.fromJson("\"" + isoTimestamp + "\"", Instant.class),
+                is(Instant.parse(isoTimestamp)));
+    }
+
+    @Test
+    public void testInstantPropertiesAreStoredAsIsoUtc() {
+        addonService.getAddons(null);
+        addonService.install(TEST_ADDON);
+
+        // installed add-ons are restored from storage, where their properties become plain JSON values
+        Addon addon = addonService.getAddon(TEST_ADDON, null);
+        assertThat(addon, notNullValue());
+        assertThat(addon.getProperties().get("created_at"), is(CREATED_AT.toString()));
     }
 
     /**

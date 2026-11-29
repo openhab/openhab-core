@@ -15,6 +15,7 @@ package org.openhab.core.addon.marketplace;
 import static org.openhab.core.common.ThreadPoolManager.THREAD_POOL_NAME_COMMON;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Dictionary;
@@ -40,6 +41,7 @@ import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
+import org.openhab.core.io.json.InstantTypeAdapter;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
 import org.osgi.framework.FrameworkUtil;
@@ -83,7 +85,7 @@ public abstract class AbstractRemoteAddonService implements AddonService {
 
     protected final BundleVersion coreVersion;
 
-    protected final Gson gson = new GsonBuilder().setDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").create();
+    protected final Gson gson = new GsonBuilder().registerTypeAdapter(Instant.class, new InstantTypeAdapter()).create();
     protected final Set<MarketplaceAddonHandler> addonHandlers = new CopyOnWriteArraySet<>();
     protected final Storage<String> installedAddonStorage;
     protected final EventPublisher eventPublisher;
