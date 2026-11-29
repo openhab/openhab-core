@@ -26,6 +26,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
+import com.google.gson.JsonSyntaxException;
 
 /**
  * The {@link InstantTypeAdapter} implements Gson serialization and deserialization of {@link Instant} as ISO 8601
@@ -61,7 +62,7 @@ public class InstantTypeAdapter implements JsonSerializer<Instant>, JsonDeserial
                 // Fallback to milliseconds since epoch for backwards compatibility.
                 return Instant.ofEpochMilli(element.getAsLong());
             } catch (NumberFormatException e2) {
-                JsonParseException exception = new JsonParseException("Invalid instant: " + element, e);
+                JsonSyntaxException exception = new JsonSyntaxException("Invalid instant: " + element, e);
                 exception.addSuppressed(e2);
                 throw exception;
             }
