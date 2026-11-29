@@ -286,7 +286,8 @@ public class ActionInputsHelper {
                         case "int", "java.lang.Integer" -> Integer.valueOf(valueString);
                         case "long", "java.lang.Long" -> Long.valueOf(valueString);
                         case "float", "java.lang.Float" -> Float.valueOf(valueString);
-                        case "double", "java.lang.Double", "java.lang.Number" -> Double.valueOf(valueString);
+                        case "double", "java.lang.Double" -> Double.valueOf(valueString);
+                        case "java.lang.Number" -> new BigDecimal(valueString);
                         case "org.openhab.core.library.types.DecimalType" -> new DecimalType(valueString);
                         case "java.time.LocalDate" ->
                             // Accepted format is: 2007-12-03
