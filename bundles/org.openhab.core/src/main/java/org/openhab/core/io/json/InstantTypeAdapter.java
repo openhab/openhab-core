@@ -66,6 +66,8 @@ public class InstantTypeAdapter implements JsonSerializer<Instant>, JsonDeserial
                 exception.addSuppressed(e2);
                 throw exception;
             }
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            throw new JsonSyntaxException("Invalid JSON element: " + element, e);
         }
     }
 }
