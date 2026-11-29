@@ -18,7 +18,9 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -66,6 +68,14 @@ public class Stream2JSONInputStreamTest {
 
         assertThat(JsonParser.parseString(inputStreamToString(collection2InputStream)),
                 is(JsonParser.parseString(GSON.toJson(dummyCollection))));
+    }
+
+    @Test
+    public void shouldSerializeInstantAsIsoUtc() throws Exception {
+        Map<String, Object> properties = Map.of("created_at", Instant.parse("2024-01-31T12:34:56.789Z"));
+        Stream2JSONInputStream collection2InputStream = new Stream2JSONInputStream(Stream.of(properties));
+
+        assertThat(inputStreamToString(collection2InputStream), is("[{\"created_at\":\"2024-01-31T12:34:56.789Z\"}]"));
     }
 
     private String inputStreamToString(InputStream in) throws IOException {

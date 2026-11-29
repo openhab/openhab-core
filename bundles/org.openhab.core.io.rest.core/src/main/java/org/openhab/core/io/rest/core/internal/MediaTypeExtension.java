@@ -19,9 +19,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.openhab.core.io.json.InstantTypeAdapter;
 import org.openhab.core.io.rest.RESTConstants;
 import org.openhab.core.library.types.DateTimeType;
 import org.osgi.service.component.annotations.Component;
@@ -62,7 +64,8 @@ public class MediaTypeExtension<T> implements MessageBodyReader<T>, MessageBodyW
      * Constructor.
      */
     public MediaTypeExtension() {
-        final Gson gson = new GsonBuilder().setDateFormat(DateTimeType.DATE_PATTERN_JSON_COMPAT).create();
+        final Gson gson = new GsonBuilder().setDateFormat(DateTimeType.DATE_PATTERN_JSON_COMPAT)
+                .registerTypeAdapter(Instant.class, new InstantTypeAdapter()).create();
         readers.put(mediaTypeWithoutParams(MediaType.APPLICATION_JSON_TYPE), new GsonMessageBodyReader<>(gson));
         readers.put(mediaTypeWithoutParams(MediaType.TEXT_PLAIN_TYPE), new PlainMessageBodyReader<>());
         writers.put(mediaTypeWithoutParams(MediaType.APPLICATION_JSON_TYPE), new GsonMessageBodyWriter<>(gson));
