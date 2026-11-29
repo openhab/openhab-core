@@ -14,8 +14,10 @@ package org.openhab.core.model.lsp.internal;
 
 import static org.hamcrest.CoreMatchers.*;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
+import java.util.Map;
 import java.util.Objects;
 
 import org.eclipse.emf.common.util.URI;
@@ -27,6 +29,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.xtext.common.types.access.IJvmTypeProvider;
 import org.eclipse.xtext.common.types.access.impl.URIHelperConstants;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -45,12 +48,13 @@ import org.openhab.core.thing.ThingRegistry;
 @NonNullByDefault
 public class RegistryProviderTest {
 
+    private @NonNullByDefault({}) ScriptServiceUtil scriptServiceUtil;
     private @NonNullByDefault({}) RegistryProvider registryProvider;
     private final ResourceSet resourceSet = new ResourceSetImpl();
 
     @BeforeEach
     public void setUp() {
-        ScriptServiceUtil scriptServiceUtil = mock(ScriptServiceUtil.class);
+        scriptServiceUtil = mock(ScriptServiceUtil.class);
 
         // the injectors bind these, Guice rejects null instances
         when(scriptServiceUtil.getItemRegistryInstance()).thenReturn(mock(ItemRegistry.class));
@@ -58,6 +62,12 @@ public class RegistryProviderTest {
         when(scriptServiceUtil.getModelRepositoryInstance()).thenReturn(mock(ModelRepository.class));
 
         registryProvider = new RegistryProvider(scriptServiceUtil, mock(ScriptEngine.class));
+    }
+
+    @AfterEach
+    public void tearDown() {
+        // restores the global resource factories
+        registryProvider.dispose();
     }
 
     private IJvmTypeProvider.Factory typeProviderFactory(String extension) {
@@ -99,9 +109,46 @@ public class RegistryProviderTest {
         IJvmTypeProvider typeProvider = typeProviderFactory(extension).findOrCreateTypeProvider(resourceSet);
 
         registryProvider.dispose();
+        // like a new ModelServer
+        registryProvider = new RegistryProvider(scriptServiceUtil, mock(ScriptEngine.class));
         IJvmTypeProvider newTypeProvider = typeProviderFactory(extension).findOrCreateTypeProvider(resourceSet);
 
         assertThat(newTypeProvider, is(not(sameInstance(typeProvider))));
         assertThat(registeredTypeProvider(), is(sameInstance(newTypeProvider)));
+    }
+
+    @Test
+    public void disposeRestoresGlobalResourceFactories() {
+        Map<String, Object> factories = Resource.Factory.Registry.INSTANCE.getExtensionToFactoryMap();
+        Object standaloneFactory = mock(Resource.Factory.class);
+        factories.put("rules", standaloneFactory);
+        factories.remove("script");
+
+        registryProvider.get();
+        assertThat(factories.get("rules"), is(not(sameInstance(standaloneFactory))));
+
+        registryProvider.dispose();
+
+        assertThat(factories.get("rules"), is(sameInstance(standaloneFactory)));
+        assertThat(factories.containsKey("script"), is(false));
+    }
+
+    @Test
+    public void disposeKeepsGlobalResourceFactoriesRegisteredLater() {
+        Map<String, Object> factories = Resource.Factory.Registry.INSTANCE.getExtensionToFactoryMap();
+        registryProvider.get();
+        Object laterFactory = mock(Resource.Factory.class);
+        factories.put("rules", laterFactory);
+
+        registryProvider.dispose();
+
+        assertThat(factories.get("rules"), is(sameInstance(laterFactory)));
+    }
+
+    @Test
+    public void registryIsNotCreatedAfterDispose() {
+        registryProvider.dispose();
+
+        assertThrows(IllegalStateException.class, () -> registryProvider.get());
     }
 }

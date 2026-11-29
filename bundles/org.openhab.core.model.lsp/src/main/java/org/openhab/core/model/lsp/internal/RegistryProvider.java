@@ -13,7 +13,9 @@
 package org.openhab.core.model.lsp.internal;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.eclipse.emf.ecore.EPackage;
@@ -55,6 +57,10 @@ public class RegistryProvider implements Provider<IResourceServiceProvider.Regis
 
     private IResourceServiceProvider.@Nullable Registry registry;
     private final List<DisposableTypeProviderFactory> typeProviderFactories = new ArrayList<>();
+    // the global resource factories replaced by the ones of the language server injectors, and these
+    private final Map<String, @Nullable Object> replacedFactories = new HashMap<>();
+    private final Map<String, Object> ownFactories = new HashMap<>();
+    private boolean disposed;
     private final ScriptServiceUtil scriptServiceUtil;
     private final ScriptEngine scriptEngine;
 
@@ -65,6 +71,10 @@ public class RegistryProvider implements Provider<IResourceServiceProvider.Regis
 
     @Override
     public synchronized IResourceServiceProvider.Registry get() {
+        if (disposed) {
+            throw new IllegalStateException("The Language Server registry is disposed");
+        }
+
         IResourceServiceProvider.Registry locRegistry = registry;
         if (locRegistry == null) {
             locRegistry = createRegistry();
@@ -74,10 +84,26 @@ public class RegistryProvider implements Provider<IResourceServiceProvider.Regis
     }
 
     /**
-     * Removes the type providers of the rule and script injectors from the resource sets. They hold the class loaders
-     * of the model bundles, which are replaced when these bundles are refreshed.
+     * Restores the global resource factories and removes the type providers of the rule and script injectors from the
+     * resource sets. They hold the class loaders of the model bundles, which are replaced when these bundles are
+     * refreshed.
      */
     public synchronized void dispose() {
+        disposed = true;
+
+        // restore first, so models are not loaded through the disposed injectors anymore
+        Map<String, Object> factories = Resource.Factory.Registry.INSTANCE.getExtensionToFactoryMap();
+        ownFactories.forEach((ext, factory) -> {
+            Object replaced = replacedFactories.get(ext);
+            if (replaced != null) {
+                factories.replace(ext, factory, replaced);
+            } else {
+                factories.remove(ext, factory);
+            }
+        });
+        ownFactories.clear();
+        replacedFactories.clear();
+
         typeProviderFactories.forEach(DisposableTypeProviderFactory::dispose);
         typeProviderFactories.clear();
         registry = null;
@@ -131,7 +157,11 @@ public class RegistryProvider implements Provider<IResourceServiceProvider.Regis
             }
 
             IResourceFactory resourceFactory = injector.getInstance(IResourceFactory.class);
-            Resource.Factory.Registry.INSTANCE.getExtensionToFactoryMap().put(ext, resourceFactory);
+            Object replaced = Resource.Factory.Registry.INSTANCE.getExtensionToFactoryMap().put(ext, resourceFactory);
+            if (!ownFactories.containsKey(ext)) {
+                replacedFactories.put(ext, replaced);
+            }
+            ownFactories.put(ext, resourceFactory);
         }
     }
 }

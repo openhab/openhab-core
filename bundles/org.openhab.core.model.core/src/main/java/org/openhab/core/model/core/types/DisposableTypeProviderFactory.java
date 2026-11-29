@@ -51,7 +51,7 @@ public class DisposableTypeProviderFactory extends ReflectionTypeProviderFactory
 
     /**
      * Creates a type provider, which registers itself in the resource set. A disposed factory removes it again right
-     * away, so the caller can use it once but later models do not reuse it.
+     * away, so no model reuses it. Its owner must not load models through a disposed factory.
      */
     @Override
     @NonNullByDefault({})

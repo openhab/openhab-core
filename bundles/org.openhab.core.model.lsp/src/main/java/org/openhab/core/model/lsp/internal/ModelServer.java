@@ -40,6 +40,7 @@ import org.slf4j.LoggerFactory;
 
 import com.google.inject.Guice;
 import com.google.inject.Injector;
+import com.google.inject.ProvisionException;
 
 /**
  * A service component exposing a Language Server via sockets.
@@ -135,6 +136,14 @@ public class ModelServer {
             // go on, let the thread finish
         } catch (ExecutionException e) {
             logger.error("Error running the Language Server", e);
+        } catch (ProvisionException e) {
+            // the server was deactivated before the connection was handled
+            logger.debug("Language Server stopped, closing client {}", client.getRemoteSocketAddress());
+            try {
+                client.close();
+            } catch (IOException ignored) {
+                // nothing left to do
+            }
         }
         logger.debug("Client {} disconnected", client.getRemoteSocketAddress());
     }
