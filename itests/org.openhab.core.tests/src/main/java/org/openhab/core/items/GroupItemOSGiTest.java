@@ -19,9 +19,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.when;
 import static org.openhab.core.library.unit.Units.ONE;
 
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import javax.measure.Quantity;
 import javax.measure.quantity.Dimensionless;
@@ -82,7 +82,8 @@ public class GroupItemOSGiTest extends JavaOSGiTest {
     /** Time to sleep when a file is created/modified/deleted, so the event can be handled */
     private static final int WAIT_EVENT_TO_BE_HANDLED = 1000;
 
-    private final List<Event> events = new LinkedList<>();
+    // members notify their groups on the item thread pool, so a group can publish events from several threads at once
+    private final List<Event> events = new CopyOnWriteArrayList<>();
     private final GroupFunctionHelper groupFunctionHelper = new GroupFunctionHelper();
     private final EventPublisher publisher = events::add;
 
