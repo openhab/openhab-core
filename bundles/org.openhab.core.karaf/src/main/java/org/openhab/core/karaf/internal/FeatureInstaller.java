@@ -55,6 +55,7 @@ import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
+import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.osgi.service.cm.ConfigurationEvent;
@@ -87,6 +88,8 @@ public class FeatureInstaller implements ConfigurationListener {
     private static final String PAX_URL_PID = "org.ops4j.pax.url.mvn";
     private static final String ADDONS_PID = "org.openhab.addons";
     private static final String PROPERTY_MVN_REPOS = "org.ops4j.pax.url.mvn.repositories";
+    private static final String KAR_PID = "org.apache.karaf.kar";
+    private static final String KAR_STORAGE = "karStorage";
 
     public static final String FINDER_ADDON_TYPE = "core-config-discovery-addon";
     public static final List<String> ADDON_TYPES = Stream
@@ -97,6 +100,7 @@ public class FeatureInstaller implements ConfigurationListener {
     private final ConfigurationAdmin configurationAdmin;
     private final FeaturesService featuresService;
     private final KarService karService;
+    private final KarExtractionTracker karExtractionTracker;
     private final EventPublisher eventPublisher;
     private final ScheduledExecutorService scheduler;
     private final AtomicBoolean processingConfigQueue = new AtomicBoolean();
@@ -105,8 +109,9 @@ public class FeatureInstaller implements ConfigurationListener {
 
     private @Nullable String onlineRepoUrl = null;
 
-    private boolean paxCfgUpdated = true; // a flag used to check whether CM has already successfully updated the pax
-                                          // configuration as this must be waited for before trying to add feature repos
+    // a flag used to check whether CM has already successfully updated the pax configuration as this must be waited
+    // for before trying to add feature repos
+    private volatile boolean paxCfgUpdated = true;
     private @Nullable Map<String, Object> configMapCache;
 
     @Activate
@@ -116,6 +121,7 @@ public class FeatureInstaller implements ConfigurationListener {
         this.configurationAdmin = configurationAdmin;
         this.featuresService = featuresService;
         this.karService = karService;
+        this.karExtractionTracker = new KarExtractionTracker(karFile -> karService.install(karFile.toUri()));
         this.eventPublisher = eventPublisher;
 
         scheduler = Executors.newSingleThreadScheduledExecutor(new NamedThreadFactory("karaf-addons"));
@@ -241,11 +247,7 @@ public class FeatureInstaller implements ConfigurationListener {
                 Dictionary<String, Object> felixProperties = configurations[0].getProperties();
                 String addonsDirectory = (String) felixProperties.get("felix.fileinstall.dir");
                 if (addonsDirectory != null) {
-                    try (Stream<Path> files = Files.list(Path.of(addonsDirectory))) {
-                        return files.map(Path::getFileName).map(Path::toString).filter(file -> file.endsWith(".kar"))
-                                .map(karFileName -> karFileName.substring(0, karFileName.lastIndexOf(".")))
-                                .allMatch(karRepos::contains);
-                    }
+                    return karExtractionTracker.allKarsInstalled(Path.of(addonsDirectory), getKarStorage(), karRepos);
                 }
             }
         } catch (Exception ignored) {
@@ -254,7 +256,21 @@ public class FeatureInstaller implements ConfigurationListener {
         return false;
     }
 
+    private Path getKarStorage() throws IOException, InvalidSyntaxException {
+        Configuration[] configurations = configurationAdmin.listConfigurations("(service.pid=" + KAR_PID + ")");
+        if (configurations != null && configurations.length > 0) {
+            Dictionary<String, Object> properties = configurations[0].getProperties();
+            if (properties != null && properties.get(KAR_STORAGE) instanceof String karStorage
+                    && !karStorage.isBlank()) {
+                return Path.of(karStorage);
+            }
+        }
+        // same default as Karaf
+        return Path.of(System.getProperty("karaf.data", ""), "kar");
+    }
+
     private void waitForConfigUpdateEvent() {
+        logger.debug("Wait for config update event...");
         int counter = 0;
         // wait up to 5 seconds for the config update event
         while (!paxCfgUpdated && counter++ < 50) {
@@ -263,7 +279,10 @@ public class FeatureInstaller implements ConfigurationListener {
             } catch (InterruptedException ignored) {
             }
         }
-        logger.warn("Waited for 5s to receive config update, but configuration was not updated. Proceeding anyway.");
+        if (!paxCfgUpdated) {
+            logger.warn(
+                    "Waited for 5s to receive config update, but configuration was not updated. Proceeding anyway.");
+        }
     }
 
     private void changeAddonConfig(String type, String id, BiFunction<Collection<String>, String, Boolean> method)
@@ -356,7 +375,9 @@ public class FeatureInstaller implements ConfigurationListener {
                 }
                 if (changed) {
                     properties.put(PROPERTY_MVN_REPOS, String.join(",", repoCfg));
-                    paxCfgUpdated = true;
+                    // paxCfgUpdated is set to false
+                    // It will be set to true again by the configuration manager (in method configurationEvent)
+                    paxCfgUpdated = false;
                     paxCfg.update(properties);
                 }
             } catch (IOException e) {
