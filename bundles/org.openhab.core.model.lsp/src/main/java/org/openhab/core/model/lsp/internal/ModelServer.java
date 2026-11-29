@@ -15,7 +15,10 @@ package org.openhab.core.model.lsp.internal;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -64,6 +67,10 @@ public class ModelServer {
 
     private @Nullable ServerSocket socket;
 
+    // the connected clients, closed on deactivate so no session uses the disposed injectors
+    private final Set<Socket> clients = new HashSet<>();
+    private boolean stopped;
+
     private final Injector injector;
     private final RuntimeServerModule module;
 
@@ -97,6 +104,14 @@ public class ModelServer {
             logger.error("Error shutting down the Language Server", e);
         }
 
+        List<Socket> connected;
+        synchronized (clients) {
+            stopped = true;
+            connected = List.copyOf(clients);
+            clients.clear();
+        }
+        connected.forEach(this::close);
+
         // the language server injectors hold the class loaders of the model bundles
         module.getRegistryProvider().dispose();
     }
@@ -109,6 +124,13 @@ public class ModelServer {
                 logger.debug("Going to wait for a client to connect");
                 try {
                     Socket client = socket.accept();
+                    synchronized (clients) {
+                        if (stopped) {
+                            close(client);
+                            continue;
+                        }
+                        clients.add(client);
+                    }
                     pool.submit(() -> handleConnection(client));
                 } catch (IOException e) {
                     if (!socket.isClosed()) {
@@ -139,12 +161,20 @@ public class ModelServer {
         } catch (ProvisionException e) {
             // the server was deactivated before the connection was handled
             logger.debug("Language Server stopped, closing client {}", client.getRemoteSocketAddress());
-            try {
-                client.close();
-            } catch (IOException ignored) {
-                // nothing left to do
+            close(client);
+        } finally {
+            synchronized (clients) {
+                clients.remove(client);
             }
         }
         logger.debug("Client {} disconnected", client.getRemoteSocketAddress());
+    }
+
+    private void close(Socket client) {
+        try {
+            client.close();
+        } catch (IOException e) {
+            logger.debug("Error closing LSP client {}: {}", client.getRemoteSocketAddress(), e.getMessage());
+        }
     }
 }
