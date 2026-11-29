@@ -161,8 +161,8 @@ public class ModelServer {
         } catch (ProvisionException e) {
             // the server was deactivated before the connection was handled
             logger.debug("Language Server stopped, closing client {}", client.getRemoteSocketAddress());
-            close(client);
         } finally {
+            close(client);
             synchronized (clients) {
                 clients.remove(client);
             }

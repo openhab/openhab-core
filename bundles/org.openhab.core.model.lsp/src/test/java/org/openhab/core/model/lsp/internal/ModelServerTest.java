@@ -65,6 +65,9 @@ public class ModelServerTest {
             server.deactivate();
 
             assertThat(readUntilClosed(client), is(true));
+        } finally {
+            // also when the test fails before, deactivating twice is harmless
+            server.deactivate();
         }
     }
 
