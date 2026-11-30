@@ -61,6 +61,8 @@
           <classpathScope>compile</classpathScope>
           <longModulepath>false</longModulepath>
           <arguments>
+            <!-- Guice 7 (via Xtext) otherwise uses sun.misc.Unsafe, which warns on Java 24+ -->
+            <argument>-Dguice_bytecode_gen_option=DISABLED</argument>
             <argument>-classpath</argument>
             <classpath/>
             <argument>org.eclipse.emf.mwe2.launch.runtime.Mwe2Launcher</argument>
