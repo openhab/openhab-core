@@ -130,11 +130,11 @@
 		<!-- HK2 dependency injection (required by Jersey) -->
 		<bundle dependency="true">mvn:jakarta.inject/jakarta.inject-api/2.0.1</bundle>
 		<bundle dependency="true">mvn:jakarta.annotation/jakarta.annotation-api/2.1.1</bundle>
-		<bundle dependency="true">mvn:org.javassist/javassist/3.32.0-GA</bundle>
-		<bundle dependency="true">mvn:org.glassfish.hk2.external/aopalliance-repackaged/3.1.1</bundle>
-		<bundle dependency="true">mvn:org.glassfish.hk2/hk2-api/3.1.1</bundle>
-		<bundle dependency="true">mvn:org.glassfish.hk2/hk2-utils/3.1.1</bundle>
-		<bundle dependency="true">mvn:org.glassfish.hk2/hk2-locator/3.1.1</bundle>
+		<bundle dependency="true">mvn:org.javassist/javassist/${javassist.version}</bundle>
+		<bundle dependency="true">mvn:org.glassfish.hk2.external/aopalliance-repackaged/${hk2.version}</bundle>
+		<bundle dependency="true">mvn:org.glassfish.hk2/hk2-api/${hk2.version}</bundle>
+		<bundle dependency="true">mvn:org.glassfish.hk2/hk2-utils/${hk2.version}</bundle>
+		<bundle dependency="true">mvn:org.glassfish.hk2/hk2-locator/${hk2.version}</bundle>
 		<!-- Wrapped to strip Bundle-ActivationPolicy: lazy, which causes a deadlock with JerseyBundleTracker.
 			Every version of this bundle sets that header, so it cannot be avoided by picking another one. The
 			integration tests use the bundle unwrapped, as the bnd resolver cannot handle wrap: URLs, and hence
@@ -289,7 +289,7 @@
 		<bundle dependency="true">mvn:com.google.inject/guice/7.0.0</bundle>
 		<bundle dependency="true">mvn:jakarta.inject/jakarta.inject-api/2.0.1</bundle>
 
-		<bundle dependency="true">mvn:org.glassfish.hk2.external/aopalliance-repackaged/3.1.1</bundle>
+		<bundle dependency="true">mvn:org.glassfish.hk2.external/aopalliance-repackaged/${hk2.version}</bundle>
 		<bundle dependency="true">mvn:io.github.classgraph/classgraph/4.8.192</bundle>
 		<bundle dependency="true">mvn:org.eclipse.orbit.bundles/org.antlr.runtime/3.2.0.v201101311130</bundle>
 
