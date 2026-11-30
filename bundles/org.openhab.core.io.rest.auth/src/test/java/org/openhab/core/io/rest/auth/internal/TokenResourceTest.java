@@ -328,7 +328,7 @@ public class TokenResourceTest {
         when(userRegistryMock.getAll()).thenReturn(List.of(user));
 
         // Provide matching cookie
-        Cookie sessionCookie = new Cookie(TokenResource.SESSIONID_COOKIE_NAME, sessionId);
+        Cookie sessionCookie = new Cookie.Builder(TokenResource.SESSIONID_COOKIE_NAME).value(sessionId).build();
 
         Response response = callGetToken("refresh_token", null, null, "test-client", refreshToken, null, false,
                 sessionCookie);
@@ -362,7 +362,7 @@ public class TokenResourceTest {
         when(userRegistryMock.getAll()).thenReturn(List.of(user));
 
         // Wrong cookie value
-        Cookie wrongCookie = new Cookie(TokenResource.SESSIONID_COOKIE_NAME, "wrong-session-id");
+        Cookie wrongCookie = new Cookie.Builder(TokenResource.SESSIONID_COOKIE_NAME).value("wrong-session-id").build();
 
         Response response = callGetToken("refresh_token", null, null, "test-client", refreshToken, null, false,
                 wrongCookie);
@@ -539,7 +539,7 @@ public class TokenResourceTest {
                 "http://localhost/callback", "admin");
         when(userRegistryMock.get("testuser")).thenReturn(user);
 
-        Cookie sessionCookie = new Cookie(TokenResource.SESSIONID_COOKIE_NAME, sessionId);
+        Cookie sessionCookie = new Cookie.Builder(TokenResource.SESSIONID_COOKIE_NAME).value(sessionId).build();
 
         Response response = callDeleteSession(refreshToken, null, sessionCookie, securityContextMock);
 

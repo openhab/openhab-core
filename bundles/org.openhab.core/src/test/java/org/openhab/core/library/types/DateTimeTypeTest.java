@@ -250,6 +250,7 @@ public class DateTimeTypeTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation")
     public void serializationTest() {
         ZonedDateTime zoned = ZonedDateTime.now();
         DateTimeType dt = new DateTimeType(zoned);
@@ -258,6 +259,7 @@ public class DateTimeTypeTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation")
     public void equalityTest() {
         ZonedDateTime zoned = ZonedDateTime.now();
         DateTimeType dt1 = new DateTimeType(zoned);
@@ -313,7 +315,7 @@ public class DateTimeTypeTest {
 
     @ParameterizedTest
     @MethodSource("parameters")
-    @SuppressWarnings("PMD.SetDefaultTimeZone")
+    @SuppressWarnings({ "PMD.SetDefaultTimeZone", "deprecation" })
     public void createDate(ParameterSet parameterSet) {
         TimeZone.setDefault(parameterSet.defaultTimeZone);
         // get DateTimeType from the current parameter
