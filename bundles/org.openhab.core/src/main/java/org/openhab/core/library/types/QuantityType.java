@@ -131,7 +131,7 @@ public class QuantityType<T extends Quantity<T>> extends Number
         UnitInitializer.init();
     }
 
-    private final transient Logger logger = LoggerFactory.getLogger(QuantityType.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(QuantityType.class);
 
     private final Quantity<T> quantity;
 
@@ -332,7 +332,7 @@ public class QuantityType<T extends Quantity<T>> extends Number
 
                 return new QuantityType<>(result.getValue(), (Unit<T>) targetUnit);
             } catch (UnconvertibleException | IncommensurableException e) {
-                logger.debug("Unable to convert unit from {} to {}", getUnit(), targetUnit);
+                LOGGER.debug("Unable to convert unit from {} to {}", getUnit(), targetUnit);
                 return null;
             }
         }
