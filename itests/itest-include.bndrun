@@ -70,6 +70,8 @@ Export-Package:
 # We would like to use the following bundles to ensure deterministic bundle resolution:
 # - the Configuration Admin API exported by Apache Felix Config Admin (org.apache.felix.configadmin)
 # - the SLF4J API and implementation provided by Pax Logging (org.ops4j.pax.logging.pax-logging-api)
+# - the Servlet Whiteboard API exported by Pax Web (org.ops4j.pax.web.pax-web-api), like in the Karaf distribution
 -runblacklist.itest-common: \
 	bnd.identity;id='org.osgi.service.cm',\
-	bnd.identity;id='slf4j.api'
+	bnd.identity;id='slf4j.api',\
+	bnd.identity;id='org.osgi.service.servlet'
