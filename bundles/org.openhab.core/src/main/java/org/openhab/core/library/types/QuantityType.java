@@ -131,6 +131,9 @@ public class QuantityType<T extends Quantity<T>> extends Number
         UnitInitializer.init();
     }
 
+    // The logger is intentionally static: QuantityType is instantiated very frequently (e.g. for every
+    // historic state returned by persistence services) and LoggerFactory.getLogger() is expensive under
+    // pax-logging, as it performs a stack walk to determine the calling bundle. See #6041.
     private static final Logger LOGGER = LoggerFactory.getLogger(QuantityType.class);
 
     private final Quantity<T> quantity;
