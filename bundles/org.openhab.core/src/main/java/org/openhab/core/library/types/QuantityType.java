@@ -131,7 +131,10 @@ public class QuantityType<T extends Quantity<T>> extends Number
         UnitInitializer.init();
     }
 
-    private final transient Logger logger = LoggerFactory.getLogger(QuantityType.class);
+    // The logger is intentionally static: QuantityType is instantiated very frequently (e.g. for every
+    // historic state returned by persistence services) and LoggerFactory.getLogger() is expensive under
+    // pax-logging, as it performs a stack walk to determine the calling bundle. See #6041.
+    private static final Logger LOGGER = LoggerFactory.getLogger(QuantityType.class);
 
     private final Quantity<T> quantity;
 
@@ -332,7 +335,7 @@ public class QuantityType<T extends Quantity<T>> extends Number
 
                 return new QuantityType<>(result.getValue(), (Unit<T>) targetUnit);
             } catch (UnconvertibleException | IncommensurableException e) {
-                logger.debug("Unable to convert unit from {} to {}", getUnit(), targetUnit);
+                LOGGER.debug("Unable to convert unit from {} to {}", getUnit(), targetUnit);
                 return null;
             }
         }
