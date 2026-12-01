@@ -125,7 +125,7 @@ public class ItemQueryPersistenceLLMToolTest {
             }
         };
 
-        new PersistenceExtensions(persistenceManager, serviceRegistry, configRegistry, timeZoneProvider);
+        new PersistenceExtensions(persistenceManager, serviceRegistry, configRegistry);
 
         tool = new ItemQueryPersistenceLLMTool(itemRegistry, itemPermissionResolver, timeZoneProvider);
     }

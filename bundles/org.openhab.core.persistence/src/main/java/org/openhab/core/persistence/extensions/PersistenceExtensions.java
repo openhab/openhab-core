@@ -16,7 +16,6 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -29,7 +28,6 @@ import javax.measure.Unit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.library.items.NumberItem;
@@ -76,6 +74,7 @@ import org.slf4j.LoggerFactory;
  * @author Jörg Sautter - use Instant instead of ZonedDateTime in Riemann sum methods
  * @author Mark Herwege - handle timeseries update
  * @author Mark Herwege - use base unit for calculations and results
+ * @author Bernd Weymann - Store time series with the service bulk method
  */
 @Component(immediate = true)
 @NonNullByDefault
@@ -84,7 +83,6 @@ public class PersistenceExtensions {
     private static @Nullable PersistenceManager manager;
     private static @Nullable PersistenceServiceRegistry registry;
     private static @Nullable PersistenceServiceConfigurationRegistry configRegistry;
-    private static @Nullable TimeZoneProvider timeZoneProvider;
 
     public static enum RiemannType {
         LEFT,
@@ -95,12 +93,10 @@ public class PersistenceExtensions {
 
     @Activate
     public PersistenceExtensions(@Reference PersistenceManager manager, @Reference PersistenceServiceRegistry registry,
-            @Reference PersistenceServiceConfigurationRegistry configRegistry,
-            @Reference TimeZoneProvider timeZoneProvider) {
+            @Reference PersistenceServiceConfigurationRegistry configRegistry) {
         PersistenceExtensions.manager = manager;
         PersistenceExtensions.registry = registry;
         PersistenceExtensions.configRegistry = configRegistry;
-        PersistenceExtensions.timeZoneProvider = timeZoneProvider;
     }
 
     /**
@@ -321,16 +317,8 @@ public class PersistenceExtensions {
             return;
         }
         PersistenceService service = getService(effectiveServiceId);
-        TimeZoneProvider tzProvider = timeZoneProvider;
-        ZoneId timeZone = tzProvider != null ? tzProvider.getTimeZone() : ZoneId.systemDefault();
         if (service instanceof ModifiablePersistenceService modifiableService) {
-            if (timeSeries.getPolicy() == TimeSeries.Policy.REPLACE) {
-                internalRemoveAllStatesBetween(item, timeSeries.getBegin().atZone(timeZone),
-                        timeSeries.getEnd().atZone(timeZone), modifiableService, getAlias(item, effectiveServiceId));
-            }
-            String alias = getAlias(item, effectiveServiceId);
-            timeSeries.getStates()
-                    .forEach(s -> modifiableService.store(item, s.timestamp().atZone(timeZone), s.state(), alias));
+            modifiableService.store(item, timeSeries, getAlias(item, effectiveServiceId));
             if (manager != null) {
                 manager.handleExternalPersistenceDataChange(service, item);
             }
