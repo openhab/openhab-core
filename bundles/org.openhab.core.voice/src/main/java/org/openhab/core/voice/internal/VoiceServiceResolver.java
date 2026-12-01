@@ -172,20 +172,26 @@ public class VoiceServiceResolver implements ConfigOptionProvider {
         return ksRegistry.getAll();
     }
 
-    public @Nullable HumanLanguageInterpreter getHLI() {
-        String defaultHLI = configuration.getDefaultHLI();
-        if (defaultHLI != null) {
-            HumanLanguageInterpreter hli = hliRegistry.get(defaultHLI);
-            if (hli == null) {
-                logger.warn("Default HumanLanguageInterpreter '{}' not available!", defaultHLI);
+    public List<HumanLanguageInterpreter> getDefaultHLIs() {
+        List<String> defaultHLIs = configuration.getDefaultHLIs();
+        if (!defaultHLIs.isEmpty()) {
+            List<HumanLanguageInterpreter> hlis = hliRegistry.getByIds(defaultHLIs);
+            if (hlis.isEmpty()) {
+                logger.warn("None of the default HumanLanguageInterpreters {} available!", defaultHLIs);
             }
-            return hli;
+            return hlis;
         }
         HumanLanguageInterpreter hli = hliRegistry.stream().findFirst().orElse(null);
         if (hli == null) {
             logger.debug("No HumanLanguageInterpreter available!");
+            return List.of();
         }
-        return hli;
+        return List.of(hli);
+    }
+
+    public @Nullable HumanLanguageInterpreter getHLI() {
+        List<HumanLanguageInterpreter> hlis = getDefaultHLIs();
+        return hlis.isEmpty() ? null : hlis.getFirst();
     }
 
     public @Nullable HumanLanguageInterpreter getHLI(@Nullable String id) {

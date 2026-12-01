@@ -15,7 +15,9 @@ package org.openhab.core.voice.internal;
 import static org.openhab.core.voice.internal.VoiceConfigurationConstants.CONFIGURATION_PID;
 
 import java.net.URI;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 
@@ -109,8 +111,13 @@ public class VoiceManagerConfiguration {
         return configurationDTO.defaultKS;
     }
 
-    public @Nullable String getDefaultHLI() {
-        return configurationDTO.defaultHLI;
+    /**
+     * Returns the ordered list of configured default HLI ids.
+     * Entries are additionally split on commas, so a comma-separated value from a config file is supported as well.
+     */
+    public List<String> getDefaultHLIs() {
+        return configurationDTO.defaultHLI.stream().flatMap(entry -> Arrays.stream(entry.split(","))).map(String::trim)
+                .filter(id -> !id.isEmpty()).toList();
     }
 
     public @Nullable String getDefaultVoice() {
@@ -135,7 +142,7 @@ public class VoiceManagerConfiguration {
         public @Nullable String defaultTTS;
         public @Nullable String defaultSTT;
         public @Nullable String defaultVoice;
-        public @Nullable String defaultHLI;
+        public List<String> defaultHLI = List.of();
         public @Nullable String defaultKS;
         public String keyword = "Wakeup";
         public boolean followUpListening = false;

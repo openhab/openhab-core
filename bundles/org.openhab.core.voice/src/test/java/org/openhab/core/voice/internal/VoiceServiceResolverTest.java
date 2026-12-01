@@ -166,14 +166,22 @@ public class VoiceServiceResolverTest {
         assertNull(resolver.getKS(null));
     }
 
+    private void mockHLIRegistry(Map<String, HumanLanguageInterpreter> hlis) {
+        when(hliRegistry.getByIds(anyList())).thenAnswer(inv -> {
+            List<String> ids = inv.getArgument(0);
+            return ids.stream().filter(hlis::containsKey).map(hlis::get).toList();
+        });
+    }
+
     @Test
     public void getHLIReturnsDefaultWhenConfigured() {
         HumanLanguageInterpreter defaultHLI = mock(HumanLanguageInterpreter.class);
-        when(hliRegistry.get("myHLI")).thenReturn(defaultHLI);
+        mockHLIRegistry(Map.of("myHLI", defaultHLI));
 
         resolver.modified(Map.of("defaultHLI", "myHLI"));
 
         assertEquals(defaultHLI, resolver.getHLI());
+        assertEquals(List.of(defaultHLI), resolver.getDefaultHLIs());
     }
 
     @Test
@@ -182,6 +190,57 @@ public class VoiceServiceResolverTest {
         when(hliRegistry.stream()).thenAnswer(inv -> Stream.of(firstHLI));
 
         assertEquals(firstHLI, resolver.getHLI());
+        assertEquals(List.of(firstHLI), resolver.getDefaultHLIs());
+    }
+
+    @Test
+    public void getDefaultHLIsReturnsEmptyListWhenNoHLIAvailable() {
+        when(hliRegistry.stream()).thenAnswer(inv -> Stream.empty());
+
+        assertEquals(List.of(), resolver.getDefaultHLIs());
+        assertNull(resolver.getHLI());
+    }
+
+    @Test
+    public void getDefaultHLIsReturnsConfiguredListInOrder() {
+        HumanLanguageInterpreter hli1 = mock(HumanLanguageInterpreter.class);
+        HumanLanguageInterpreter hli2 = mock(HumanLanguageInterpreter.class);
+        mockHLIRegistry(Map.of("hli1", hli1, "hli2", hli2));
+
+        resolver.modified(Map.of("defaultHLI", List.of("hli2", "hli1")));
+
+        assertEquals(List.of(hli2, hli1), resolver.getDefaultHLIs());
+        assertEquals(hli2, resolver.getHLI());
+    }
+
+    @Test
+    public void getDefaultHLIsSupportsCommaSeparatedValues() {
+        HumanLanguageInterpreter hli1 = mock(HumanLanguageInterpreter.class);
+        HumanLanguageInterpreter hli2 = mock(HumanLanguageInterpreter.class);
+        HumanLanguageInterpreter hli3 = mock(HumanLanguageInterpreter.class);
+        mockHLIRegistry(Map.of("hli1", hli1, "hli2", hli2, "hli3", hli3));
+
+        resolver.modified(Map.of("defaultHLI", " hli2 , hli1,,"));
+        assertEquals(List.of(hli2, hli1), resolver.getDefaultHLIs());
+
+        resolver.modified(Map.of("defaultHLI", List.of("hli3", "hli1,hli2")));
+        assertEquals(List.of(hli3, hli1, hli2), resolver.getDefaultHLIs());
+    }
+
+    @Test
+    public void getDefaultHLIsSkipsUnavailableInterpreters() {
+        HumanLanguageInterpreter hli1 = mock(HumanLanguageInterpreter.class);
+        HumanLanguageInterpreter firstHLI = mock(HumanLanguageInterpreter.class);
+        mockHLIRegistry(Map.of("hli1", hli1));
+        when(hliRegistry.stream()).thenAnswer(inv -> Stream.of(firstHLI));
+
+        resolver.modified(Map.of("defaultHLI", "missing,hli1"));
+        assertEquals(List.of(hli1), resolver.getDefaultHLIs());
+
+        // configured defaults that are all unavailable must not fall back to another interpreter
+        resolver.modified(Map.of("defaultHLI", "missing"));
+        assertEquals(List.of(), resolver.getDefaultHLIs());
+        assertNull(resolver.getHLI());
     }
 
     @Test

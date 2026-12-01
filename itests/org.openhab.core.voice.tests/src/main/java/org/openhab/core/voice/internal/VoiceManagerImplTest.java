@@ -934,6 +934,26 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         }
     }
 
+    @Test
+    public void interpretSomethingWithDefaultHliChainFallsBackToNextInterpreter() throws Exception {
+        HumanLanguageInterpreterStub failingHli = new HumanLanguageInterpreterStub("failingHli");
+        failingHli.setExceptionExpected(true);
+        HumanLanguageInterpreterStub answeringHli = new HumanLanguageInterpreterStub("answeringHli");
+        registerService(failingHli);
+        registerService(answeringHli);
+
+        Dictionary<String, Object> voiceConfig = new Hashtable<>();
+        voiceConfig.put("defaultHLI", "failingHli,answeringHli");
+        ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
+        Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
+        configuration.update(voiceConfig);
+
+        waitForAssert(() -> assertThat(voiceManager.getDefaultHLIs(), is(List.of(failingHli, answeringHli))));
+        assertThat(voiceManager.interpret("something"), is("Interpreted text"));
+        assertThat(failingHli.getQuestion(), is("something"));
+        assertThat(answeringHli.getQuestion(), is("something"));
+    }
+
     private void interpretWithAllTools() {
         try {
             voiceManager.interpret("hello", new InterpretationArguments("promptHli", "", "*", "", null));

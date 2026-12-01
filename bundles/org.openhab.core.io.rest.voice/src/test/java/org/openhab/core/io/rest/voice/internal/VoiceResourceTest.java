@@ -130,7 +130,7 @@ public class VoiceResourceTest {
     @Test
     public void testInterpretJsonDefaultInterpreterAndTools() throws InterpretationException {
         HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
-        when(voiceManager.getHLI()).thenReturn(hli);
+        when(voiceManager.getDefaultHLIs()).thenReturn(List.of(hli));
         when(localeService.getLocale(null)).thenReturn(Locale.ENGLISH);
         when(voiceManager.interpret("Turn on the kitchen lights",
                 new InterpretationArguments("", "", "*", null, Locale.ENGLISH))).thenReturn("Done");
@@ -149,7 +149,7 @@ public class VoiceResourceTest {
 
     @Test
     public void testInterpretJsonDefaultInterpreterNotFound() {
-        when(voiceManager.getHLI()).thenReturn(null);
+        when(voiceManager.getDefaultHLIs()).thenReturn(List.of());
 
         InterpretationRequestDTO request = new InterpretationRequestDTO("Turn on the kitchen lights", null, null, null,
                 null);
@@ -188,7 +188,7 @@ public class VoiceResourceTest {
     @Test
     public void testInterpretJsonInterpretationExceptionReturnsBadRequest() throws InterpretationException {
         HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
-        when(voiceManager.getHLI()).thenReturn(hli);
+        when(voiceManager.getDefaultHLIs()).thenReturn(List.of(hli));
         when(localeService.getLocale(null)).thenReturn(Locale.ENGLISH);
         when(voiceManager.interpret(eq("Invalid"), any(InterpretationArguments.class)))
                 .thenThrow(new InterpretationException("Cannot interpret"));

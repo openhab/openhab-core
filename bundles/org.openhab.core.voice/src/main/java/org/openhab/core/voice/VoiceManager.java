@@ -364,15 +364,25 @@ public interface VoiceManager {
     List<HumanLanguageInterpreter> getHLIsByIds(List<String> ids);
 
     /**
-     * Retrieves a HumanLanguageInterpreter.
-     * If a default name is configured and the service available, this is returned. Otherwise, the first available
-     * service is returned.
+     * Retrieves the default HumanLanguageInterpreter, i.e. the first interpreter of the default interpreter chain.
      *
-     * @return a HumanLanguageInterpreter or null, if no service is available or if a default is configured, but no
-     *         according service is found
+     * @return a HumanLanguageInterpreter or null, if no service is available or if defaults are configured, but none
+     *         of them is available
+     * @deprecated use {@link #getDefaultHLIs()}, as the default may be a chain of multiple interpreters
      */
+    @Deprecated
     @Nullable
     HumanLanguageInterpreter getHLI();
+
+    /**
+     * Retrieves the default HumanLanguageInterpreter chain.
+     * If default interpreters are configured, the available ones are returned in the configured order, skipping
+     * unavailable ones. Otherwise, a list containing only the first available interpreter is returned.
+     *
+     * @return the ordered list of default HumanLanguageInterpreters, or an empty list if no interpreter is available
+     *         or if defaults are configured, but none of them is available
+     */
+    List<HumanLanguageInterpreter> getDefaultHLIs();
 
     /**
      * Retrieves a HumanLanguageInterpreter with the given id.
