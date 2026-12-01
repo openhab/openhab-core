@@ -12,6 +12,9 @@
  */
 package org.openhab.core.thing.internal.profiles;
 
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.library.types.DateTimeType;
@@ -35,12 +38,23 @@ import org.slf4j.LoggerFactory;
 public class TimestampChangeProfile implements StateProfile {
 
     private final Logger logger = LoggerFactory.getLogger(TimestampChangeProfile.class);
+
+    private static final long RELATIVE_COMMAND_REPEAT_NANOS = TimeUnit.SECONDS.toNanos(1);
+
     private final ProfileCallback callback;
+    private final LongSupplier nanoTime;
 
     private @Nullable State previousState;
+    private @Nullable Command previousRelativeCommand;
+    private long previousRelativeCommandTime;
 
     public TimestampChangeProfile(ProfileCallback callback) {
+        this(callback, System::nanoTime);
+    }
+
+    TimestampChangeProfile(ProfileCallback callback, LongSupplier nanoTime) {
         this.callback = callback;
+        this.nanoTime = nanoTime;
     }
 
     @Override
@@ -73,11 +87,20 @@ public class TimestampChangeProfile implements StateProfile {
     public void onCommandFromHandler(Command command) {
         // channels that hand their values over as commands never send a state update
         if (command instanceof State state) {
+            previousRelativeCommand = null;
             onStateUpdateFromHandler(state);
         } else if (!(command instanceof RefreshType)) {
-            // a command without a value to compare, like INCREASE or STOP
-            logger.debug("Received command from Handler, sending timestamp to callback");
-            callback.sendUpdate(new DateTimeType());
+            // a command without a value to compare, like INCREASE or STOP: steps of one dimming
+            // action come in short repetition and only the first one is a change
+            long now = nanoTime.getAsLong();
+            boolean repeated = command.equals(previousRelativeCommand)
+                    && now - previousRelativeCommandTime < RELATIVE_COMMAND_REPEAT_NANOS;
+            previousRelativeCommand = command;
+            previousRelativeCommandTime = now;
+            if (!repeated) {
+                logger.debug("Received command from Handler, sending timestamp to callback");
+                callback.sendUpdate(new DateTimeType());
+            }
         }
     }
 }

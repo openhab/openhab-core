@@ -19,6 +19,8 @@ import static org.mockito.Mockito.*;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
@@ -124,5 +126,38 @@ public class TimestampProfileTest extends JavaTest {
         // nothing to compare a relative command with
         timestampProfile.onCommandFromHandler(IncreaseDecreaseType.INCREASE);
         verify(callback, times(3)).sendUpdate(any());
+    }
+
+    @Test
+    public void testTimestampOnChangeRepeatedRelativeCommandFromHandler() {
+        ProfileCallback callback = mock(ProfileCallback.class);
+        AtomicLong nanos = new AtomicLong();
+        TimestampChangeProfile timestampProfile = new TimestampChangeProfile(callback, nanos::get);
+        long step = TimeUnit.MILLISECONDS.toNanos(400);
+
+        // steps of one dimming action
+        timestampProfile.onCommandFromHandler(IncreaseDecreaseType.INCREASE);
+        for (int i = 0; i < 5; i++) {
+            nanos.addAndGet(step);
+            timestampProfile.onCommandFromHandler(IncreaseDecreaseType.INCREASE);
+        }
+        verify(callback, times(1)).sendUpdate(any());
+
+        // the other direction is a change
+        nanos.addAndGet(step);
+        timestampProfile.onCommandFromHandler(IncreaseDecreaseType.DECREASE);
+        verify(callback, times(2)).sendUpdate(any());
+
+        // the same command after a pause is a new action
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(2));
+        timestampProfile.onCommandFromHandler(IncreaseDecreaseType.DECREASE);
+        verify(callback, times(3)).sendUpdate(any());
+
+        // a value in between starts a new action as well
+        nanos.addAndGet(step);
+        timestampProfile.onCommandFromHandler(new DecimalType(40));
+        nanos.addAndGet(step);
+        timestampProfile.onCommandFromHandler(IncreaseDecreaseType.DECREASE);
+        verify(callback, times(5)).sendUpdate(any());
     }
 }
