@@ -92,7 +92,7 @@
     <osgitech.rest.version>1.2.3</osgitech.rest.version>
     <sat.version>0.18.0</sat.version>
     <slf4j.version>2.0.20</slf4j.version>
-    <xtext.version>2.44.0</xtext.version>
+    <xtext.version>2.45.0</xtext.version>
     <spotless.version>3.11.0</spotless.version>
     <spotless.eclipse.version>4.41</spotless.eclipse.version>
     <spotless.eclipse.wtp.version>4.21.0</spotless.eclipse.wtp.version>
