@@ -17,9 +17,10 @@
 			<label>Default Voice</label>
 			<description>The default voice to use if no specific TTS service or voice is specified.</description>
 		</parameter>
-		<parameter name="defaultHLI" type="text">
-			<label>Default Human Language Interpreter</label>
-			<description>The default human language interpreter to use if no other is specified.</description>
+		<parameter name="defaultHLI" type="text" multiple="true">
+			<label>Default Human Language Interpreters</label>
+			<description>The default human language interpreters to use if no other is specified. They are tried in the given
+				order until one of them succeeds.</description>
 		</parameter>
 		<parameter name="defaultKS" type="text">
 			<label>Default Keyword Spotter</label>

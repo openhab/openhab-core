@@ -489,11 +489,14 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
     private void listInterpreters(Console console) {
         Collection<HumanLanguageInterpreter> interpreters = voiceManager.getHLIs();
         if (!interpreters.isEmpty()) {
-            HumanLanguageInterpreter defaultHLI = voiceManager.getHLI();
+            List<HumanLanguageInterpreter> defaultHLIs = voiceManager.getDefaultHLIs();
             Locale locale = localeProvider.getLocale();
+            // the first column shows the position of the interpreter in the default chain, if it is part of it
+            String format = "%" + (String.valueOf(defaultHLIs.size()).length() + 1) + "s %s (%s)";
             interpreters.stream().sorted(comparing(s -> s.getLabel(locale))).forEach(hli -> {
-                console.println(String.format("%s %s (%s)", hli.equals(defaultHLI) ? "*" : " ", hli.getLabel(locale),
-                        hli.getId()));
+                int index = defaultHLIs.indexOf(hli);
+                console.println(
+                        String.format(format, index >= 0 ? (index + 1) + "." : "", hli.getLabel(locale), hli.getId()));
             });
         } else {
             console.println("No interpreters found.");

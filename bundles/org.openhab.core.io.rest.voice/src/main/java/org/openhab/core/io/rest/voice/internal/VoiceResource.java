@@ -225,7 +225,7 @@ public class VoiceResource implements RESTResource {
     @Path("/interpreters")
     @Consumes(MediaType.TEXT_PLAIN)
     @Produces(MediaType.TEXT_PLAIN)
-    @Operation(operationId = "interpretTextByDefaultInterpreter", summary = "Sends a text to the default human language interpreter.", responses = {
+    @Operation(operationId = "interpretTextByDefaultInterpreter", summary = "Sends a text to the default human language interpreter(s).", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = String.class))),
             @ApiResponse(responseCode = "404", description = "No human language interpreter was found."),
             @ApiResponse(responseCode = "400", description = "interpretation exception occurs") })
@@ -236,8 +236,7 @@ public class VoiceResource implements RESTResource {
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text) {
         final Locale locale = localeService.getLocale(language);
-        HumanLanguageInterpreter hli = voiceManager.getHLI();
-        if (hli == null) {
+        if (voiceManager.getDefaultHLIs().isEmpty()) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "No interpreter found");
         }
 
@@ -272,7 +271,7 @@ public class VoiceResource implements RESTResource {
                 ? request.interpreters().stream().filter(Objects::nonNull).map(String::trim).toList()
                 : null;
         if (interpreters == null || interpreters.isEmpty()) {
-            if (voiceManager.getHLI() == null) {
+            if (voiceManager.getDefaultHLIs().isEmpty()) {
                 return JSONResponse.createErrorResponse(Status.NOT_FOUND, "No interpreter found");
             }
             hliIds = "";

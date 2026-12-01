@@ -315,7 +315,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                 .withKS(voiceServiceResolver.getKS()) //
                 .withSTT(voiceServiceResolver.getSTT()) //
                 .withTTS(voiceServiceResolver.getTTS()) //
-                .withHLI(voiceServiceResolver.getHLI()) //
+                .withHLIs(voiceServiceResolver.getDefaultHLIs()) //
                 .withVoice(voiceServiceResolver.getDefaultVoice()) //
                 .withMelody(config.getListeningMelody()) //
                 .withListeningItem(config.getListeningItem()) //

@@ -12,7 +12,6 @@
  */
 package org.openhab.core.voice.internal;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -222,15 +221,9 @@ public class VoiceManagerImpl implements VoiceManager {
     @Override
     public String interpret(String text, @Nullable InterpretationArguments args) throws InterpretationException {
         InterpretationArguments nullSafeArgs = args != null ? args : new InterpretationArguments("", "", "*", "", null);
-        List<HumanLanguageInterpreter> interpreters = new ArrayList<>();
-        if (nullSafeArgs.hliIdList().isEmpty()) {
-            HumanLanguageInterpreter interpreter = voiceServiceResolver.getHLI();
-            if (interpreter != null) {
-                interpreters.add(interpreter);
-            }
-        } else {
-            interpreters = voiceServiceResolver.getHLIsByIds(nullSafeArgs.hliIdList());
-        }
+        List<HumanLanguageInterpreter> interpreters = nullSafeArgs.hliIdList().isEmpty()
+                ? voiceServiceResolver.getDefaultHLIs()
+                : voiceServiceResolver.getHLIsByIds(nullSafeArgs.hliIdList());
 
         if (!interpreters.isEmpty()) {
             Locale locale = nullSafeArgs.locale();
@@ -362,8 +355,14 @@ public class VoiceManagerImpl implements VoiceManager {
     }
 
     @Override
+    @Deprecated
     public @Nullable HumanLanguageInterpreter getHLI() {
         return voiceServiceResolver.getHLI();
+    }
+
+    @Override
+    public List<HumanLanguageInterpreter> getDefaultHLIs() {
+        return voiceServiceResolver.getDefaultHLIs();
     }
 
     @Override
