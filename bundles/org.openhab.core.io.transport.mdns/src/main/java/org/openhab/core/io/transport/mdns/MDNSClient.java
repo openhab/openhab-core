@@ -36,7 +36,10 @@ public interface MDNSClient {
     Set<JmDNS> getClientInstances();
 
     /**
-     * Listen for services of a given type
+     * Listen for services of a given type.
+     * <p>
+     * The listener is also added to JmDNS instances created later on, e.g. when a network address becomes available
+     * after startup, until it is removed with {@link #removeServiceListener(String, ServiceListener)}.
      *
      * @param type full qualified service type
      * @param listener listener for service updates

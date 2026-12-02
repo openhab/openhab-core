@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -50,6 +51,7 @@ import org.slf4j.LoggerFactory;
  *
  * @author Victor Belov - Initial contribution
  * @author Gary Tse - Add NetworkAddressChangeListener to handle interface changes
+ * @author Holger Friedrich - Keep service listeners on JmDNS instances created later on
  */
 @Component(immediate = true, service = MDNSClient.class)
 public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener {
@@ -61,6 +63,12 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
     private final Map<InetAddress, JmDNS> jmdnsInstances = new ConcurrentHashMap<>();
 
     private final Set<ServiceDescription> activeServices = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Service listeners by service type, replayed on JmDNS instances created later on, e.g. when the network becomes
+     * available after startup. A type's set is never removed from the map, so a replay can check membership on it.
+     */
+    private final Map<String, Set<ServiceListener>> serviceListeners = new ConcurrentHashMap<>();
 
     private final NetworkAddressService networkAddressService;
 
@@ -116,7 +124,7 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
         return !lower.equals("localhost") && !lower.startsWith("localhost.") && !IP_LITERAL.matcher(lower).matches();
     }
 
-    private Set<InetAddress> getAllInetAddresses() {
+    Set<InetAddress> getAllInetAddresses() {
         final Set<InetAddress> addresses = new HashSet<>();
         Enumeration<NetworkInterface> itInterfaces;
         try {
@@ -211,17 +219,35 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
     public void deactivate() {
         close();
         activeServices.clear();
+        serviceListeners.clear();
         networkAddressService.removeNetworkAddressChangeListener(this);
     }
 
     @Override
     public void addServiceListener(String type, ServiceListener listener) {
+        Objects.requireNonNull(serviceListeners.computeIfAbsent(type, t -> ConcurrentHashMap.newKeySet()))
+                .add(listener);
         jmdnsInstances.values().forEach(jmdns -> jmdns.addServiceListener(type, listener));
     }
 
     @Override
     public void removeServiceListener(String type, ServiceListener listener) {
+        Set<ServiceListener> listeners = serviceListeners.get(type);
+        if (listeners != null) {
+            listeners.remove(listener);
+        }
         jmdnsInstances.values().forEach(jmdns -> jmdns.removeServiceListener(type, listener));
+    }
+
+    private void addServiceListeners(JmDNS jmdns) {
+        serviceListeners.forEach((type, listeners) -> listeners.forEach(listener -> {
+            jmdns.addServiceListener(type, listener);
+            // a concurrent removeServiceListener() may have missed this instance; no lock is held here, as JmDNS
+            // calls back into the listener synchronously
+            if (!listeners.contains(listener)) {
+                jmdns.removeServiceListener(type, listener);
+            }
+        }));
     }
 
     @Override
@@ -322,13 +348,22 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
     }
 
     private void createJmDNSByAddress(InetAddress address) {
+        JmDNS jmdns;
         try {
-            JmDNS jmdns = JmDNS.create(address, hostName);
-            jmdnsInstances.put(address, jmdns);
-            logger.debug("mDNS service has been started ({} for IP {})", jmdns.getName(), address.getHostAddress());
+            jmdns = createJmDNS(address);
         } catch (IOException e) {
             logger.debug("JmDNS instantiation failed ({})!", address.getHostAddress());
+            return;
         }
+        // publish the instance before the replay, so that a concurrent addServiceListener() either sees the
+        // instance or has already recorded its listener for the replay
+        jmdnsInstances.put(address, jmdns);
+        logger.debug("mDNS service has been started ({} for IP {})", jmdns.getName(), address.getHostAddress());
+        addServiceListeners(jmdns);
+    }
+
+    JmDNS createJmDNS(InetAddress address) throws IOException {
+        return JmDNS.create(address, hostName);
     }
 
     @Override
