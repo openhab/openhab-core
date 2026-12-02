@@ -34,7 +34,7 @@ import org.snakeyaml.engine.v2.schema.CoreSchema;
 @NonNullByDefault
 class LeadingZeroStringCoreSchema extends CoreSchema {
 
-    private static final Pattern LEADING_ZERO_NON_OCTAL = Pattern.compile("[-+]?0[0-9]*[89][0-9]*");
+    private static final Pattern LEADING_ZERO_NON_OCTAL = Pattern.compile("[-+]?0[0-7]*[89][0-9]*");
 
     /**
      * Creates {@link LoadSettings} using this schema, for {@code YAMLFactory.builder().loadSettings(...)}.

@@ -37,7 +37,7 @@ public class LeadingZeroStringCoreSchemaTest {
             .builder(YAMLFactory.builder().loadSettings(LeadingZeroStringCoreSchema.loadSettings()).build()).build();
 
     @ParameterizedTest
-    @ValueSource(strings = { "09", "08", "09123", "-09", "+08", "0089" })
+    @ValueSource(strings = { "09", "08", "09123", "-09", "+08", "0089", "0778", "0877" })
     public void leadingZeroNonOctalIsString(String value) {
         JsonNode node = mapper.readTree("key: " + value).get("key");
 
