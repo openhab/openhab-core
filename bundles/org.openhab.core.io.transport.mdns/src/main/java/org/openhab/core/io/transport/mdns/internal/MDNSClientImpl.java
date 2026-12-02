@@ -52,6 +52,7 @@ import org.slf4j.LoggerFactory;
  * @author Victor Belov - Initial contribution
  * @author Gary Tse - Add NetworkAddressChangeListener to handle interface changes
  * @author Holger Friedrich - Keep service listeners on JmDNS instances created later on
+ * @author Kai Kreuzer - Reconcile concurrent listener changes during replay
  */
 @Component(immediate = true, service = MDNSClient.class)
 public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener {
@@ -66,7 +67,7 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
 
     /**
      * Service listeners by service type, replayed on JmDNS instances created later on, e.g. when the network becomes
-     * available after startup. A type's set is never removed from the map, so a replay can check membership on it.
+     * available after startup. Keep each type's set so that concurrent adds and removes use the same set.
      */
     private final Map<String, Set<ServiceListener>> serviceListeners = new ConcurrentHashMap<>();
 
@@ -227,7 +228,7 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
     public void addServiceListener(String type, ServiceListener listener) {
         Objects.requireNonNull(serviceListeners.computeIfAbsent(type, t -> ConcurrentHashMap.newKeySet()))
                 .add(listener);
-        jmdnsInstances.values().forEach(jmdns -> jmdns.addServiceListener(type, listener));
+        jmdnsInstances.values().forEach(jmdns -> updateServiceListener(jmdns, type, listener));
     }
 
     @Override
@@ -236,18 +237,26 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
         if (listeners != null) {
             listeners.remove(listener);
         }
-        jmdnsInstances.values().forEach(jmdns -> jmdns.removeServiceListener(type, listener));
+        jmdnsInstances.values().forEach(jmdns -> updateServiceListener(jmdns, type, listener));
     }
 
     private void addServiceListeners(JmDNS jmdns) {
-        serviceListeners.forEach((type, listeners) -> listeners.forEach(listener -> {
-            jmdns.addServiceListener(type, listener);
-            // a concurrent removeServiceListener() may have missed this instance; no lock is held here, as JmDNS
-            // calls back into the listener synchronously
-            if (!listeners.contains(listener)) {
+        serviceListeners.forEach(
+                (type, listeners) -> listeners.forEach(listener -> updateServiceListener(jmdns, type, listener)));
+    }
+
+    private void updateServiceListener(JmDNS jmdns, String type, ServiceListener listener) {
+        // JmDNS can call back into listeners synchronously. Apply without a lock, then check whether the
+        // registration changed during the call, including while removing a listener.
+        boolean shouldRegister;
+        do {
+            shouldRegister = serviceListeners.getOrDefault(type, Set.of()).contains(listener);
+            if (shouldRegister) {
+                jmdns.addServiceListener(type, listener);
+            } else {
                 jmdns.removeServiceListener(type, listener);
             }
-        }));
+        } while (shouldRegister != serviceListeners.getOrDefault(type, Set.of()).contains(listener));
     }
 
     @Override

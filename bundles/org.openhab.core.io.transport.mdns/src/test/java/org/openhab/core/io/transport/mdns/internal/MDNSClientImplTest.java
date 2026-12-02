@@ -23,11 +23,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.jmdns.JmDNS;
 import javax.jmdns.ServiceListener;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,15 +45,18 @@ import org.openhab.core.net.NetworkAddressService;
  * Tests for {@link MDNSClientImpl}.
  *
  * @author Holger Friedrich - Initial contribution
+ * @author Kai Kreuzer - Cover concurrent listener removal and re-add during replay
  */
 @ExtendWith(MockitoExtension.class)
 @NonNullByDefault
 public class MDNSClientImplTest {
 
     private static final String SERVICE_TYPE = "_hap._tcp.local.";
+    private static final int TIMEOUT_SECONDS = 10;
 
     private @Mock @NonNullByDefault({}) NetworkAddressService networkAddressService;
     private @Mock @NonNullByDefault({}) ServiceListener listener;
+    private @Mock @NonNullByDefault({}) JmDNS replayInstance;
 
     private @NonNullByDefault({}) TestMDNSClient client;
     private @NonNullByDefault({}) InetAddress address1;
@@ -104,6 +112,61 @@ public class MDNSClientImplTest {
         verify(client.instance(address2)).addServiceListener(SERVICE_TYPE, listener);
         verify(oldInstance).close();
         assertEquals(Set.of(client.instance(address2)), client.getClientInstances());
+    }
+
+    @Test
+    public void listenerReaddedDuringReplayRemainsRegistered() throws Exception {
+        client = spy(client);
+        doReturn(replayInstance).when(client).createJmDNS(address1);
+        AtomicBoolean registered = new AtomicBoolean();
+        CountDownLatch replayAdded = new CountDownLatch(1);
+        CountDownLatch finishReplayAdd = new CountDownLatch(1);
+        CountDownLatch replayRemoving = new CountDownLatch(1);
+        CountDownLatch finishReplayRemoval = new CountDownLatch(1);
+
+        doAnswer(invocation -> {
+            registered.set(true);
+            replayAdded.countDown();
+            assertTrue(finishReplayAdd.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            return null;
+        }).doAnswer(invocation -> {
+            registered.set(true);
+            return null;
+        }).when(replayInstance).addServiceListener(SERVICE_TYPE, listener);
+
+        doAnswer(invocation -> {
+            registered.set(false);
+            return null;
+        }).doAnswer(invocation -> {
+            replayRemoving.countDown();
+            assertTrue(finishReplayRemoval.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            registered.set(false);
+            return null;
+        }).when(replayInstance).removeServiceListener(SERVICE_TYPE, listener);
+
+        client.activate();
+        client.addServiceListener(SERVICE_TYPE, listener);
+        client.addresses = Set.of(address1);
+
+        Runnable refreshAddresses = () -> client.onChanged(List.of(), List.of());
+        FutureTask<@Nullable Void> replay = new FutureTask<>(refreshAddresses, null);
+        Thread.ofVirtual().start(replay);
+        try {
+            assertTrue(replayAdded.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "Replay did not attach the listener");
+            client.removeServiceListener(SERVICE_TYPE, listener);
+            finishReplayAdd.countDown();
+
+            assertTrue(replayRemoving.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "Replay did not start cleanup");
+            client.addServiceListener(SERVICE_TYPE, listener);
+            finishReplayRemoval.countDown();
+
+            replay.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            assertTrue(registered.get(), "Replay cleanup removed the re-added listener");
+        } finally {
+            finishReplayAdd.countDown();
+            finishReplayRemoval.countDown();
+            replay.cancel(true);
+        }
     }
 
     // MDNSClientImpl is not null-annotated, so the overrides must not be either
