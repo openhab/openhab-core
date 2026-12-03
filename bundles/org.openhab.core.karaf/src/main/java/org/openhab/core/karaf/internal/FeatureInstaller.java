@@ -460,6 +460,12 @@ public class FeatureInstaller implements ConfigurationListener {
                 installAndCheck(addons);
                 return;
             } catch (Exception e) {
+                if (isAnyRecordedAsInstalled(addons)) {
+                    logger.error("Failed installing '{}': {}", String.join(", ", addons), e.getMessage(),
+                            debugException(e));
+                    configMapCache = null; // make sure we retry the installation
+                    return;
+                }
                 // Karaf installs none of the features of a request if one of them fails, so install them one at a
                 // time to not let a single add-on block all others
                 logger.warn("Failed installing '{}': {}. Installing the add-ons one at a time.",
@@ -477,6 +483,23 @@ public class FeatureInstaller implements ConfigurationListener {
                 logger.error("Failed installing '{}': {}", addon, e.getMessage(), debugException(e));
                 configMapCache = null; // make sure we retry the installation
             }
+        }
+    }
+
+    /**
+     * Karaf saves the installed features before it installs their configurations and libraries, so a request that
+     * failed late may have recorded them. Installing such features again skips these steps and would report them as
+     * installed.
+     *
+     * @return true if any of the add-ons is recorded as installed, or if this cannot be determined
+     */
+    private boolean isAnyRecordedAsInstalled(Set<String> addons) {
+        try {
+            Feature[] features = featuresService.listInstalledFeatures();
+            return addons.stream().anyMatch(addon -> anyMatchingFeature(features, withName(addon)));
+        } catch (Exception e) {
+            logger.debug("Failed retrieving features: {}", e.getMessage(), e);
+            return true;
         }
     }
 
