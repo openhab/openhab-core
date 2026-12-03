@@ -19,6 +19,7 @@ import static org.mockito.Mockito.*;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,8 +38,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.openhab.core.io.transport.mdns.ServiceDescription;
 import org.openhab.core.net.NetworkAddressService;
 
 /**
@@ -52,6 +55,7 @@ import org.openhab.core.net.NetworkAddressService;
 public class MDNSClientImplTest {
 
     private static final String SERVICE_TYPE = "_hap._tcp.local.";
+    private static final String FAILING_SERVICE_TYPE = "_http._tcp.local.";
     private static final int TIMEOUT_SECONDS = 10;
 
     private @Mock @NonNullByDefault({}) NetworkAddressService networkAddressService;
@@ -96,6 +100,51 @@ public class MDNSClientImplTest {
         client.onChanged(List.of(), List.of());
 
         verify(client.instance(address1), never()).addServiceListener(any(), any());
+    }
+
+    @Test
+    public void listenerRemovedWithDifferentCaseIsNotAddedToInstanceCreatedLater() {
+        client.activate();
+        client.addServiceListener("_HAP._tcp.local.", listener);
+        client.removeServiceListener(SERVICE_TYPE, listener);
+
+        client.addresses = Set.of(address1);
+        client.onChanged(List.of(), List.of());
+
+        verify(client.instance(address1), never()).addServiceListener(any(), any());
+    }
+
+    @Test
+    public void failingListenerDoesNotStopReplay() throws IOException {
+        client = spy(client);
+        doReturn(replayInstance).when(client).createJmDNS(address1);
+        when(replayInstance.getInetAddress()).thenReturn(address1);
+        doThrow(new IllegalStateException("listener failed")).when(replayInstance)
+                .addServiceListener(FAILING_SERVICE_TYPE, listener);
+        ServiceListener otherListener = mock(ServiceListener.class);
+        client.activate();
+        client.addServiceListener(FAILING_SERVICE_TYPE, listener);
+        client.addServiceListener(SERVICE_TYPE, otherListener);
+        client.registerService(new ServiceDescription(SERVICE_TYPE, "openHAB", 8080, new Hashtable<>()));
+
+        client.addresses = Set.of(address1);
+        client.onChanged(List.of(), List.of());
+
+        verify(replayInstance).addServiceListener(SERVICE_TYPE, otherListener);
+        verify(replayInstance).registerService(any());
+    }
+
+    @Test
+    public void networkChangesAreIgnoredBeforeInstancesAreClosed() throws IOException {
+        client.addresses = Set.of(address1);
+        client.activate();
+        JmDNS instance = client.instance(address1);
+
+        client.deactivate();
+
+        InOrder inOrder = inOrder(networkAddressService, instance);
+        inOrder.verify(networkAddressService).removeNetworkAddressChangeListener(client);
+        inOrder.verify(instance).close();
     }
 
     @Test

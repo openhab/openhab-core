@@ -218,31 +218,48 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
 
     @Deactivate
     public void deactivate() {
+        // stop network changes first, they would create new JmDNS instances after close()
+        networkAddressService.removeNetworkAddressChangeListener(this);
         close();
         activeServices.clear();
         serviceListeners.clear();
-        networkAddressService.removeNetworkAddressChangeListener(this);
     }
 
     @Override
     public void addServiceListener(String type, ServiceListener listener) {
-        Objects.requireNonNull(serviceListeners.computeIfAbsent(type, t -> ConcurrentHashMap.newKeySet()))
+        String serviceType = normalizeServiceType(type);
+        Objects.requireNonNull(serviceListeners.computeIfAbsent(serviceType, t -> ConcurrentHashMap.newKeySet()))
                 .add(listener);
-        jmdnsInstances.values().forEach(jmdns -> updateServiceListener(jmdns, type, listener));
+        jmdnsInstances.values().forEach(jmdns -> updateServiceListener(jmdns, serviceType, listener));
     }
 
     @Override
     public void removeServiceListener(String type, ServiceListener listener) {
-        Set<ServiceListener> listeners = serviceListeners.get(type);
+        String serviceType = normalizeServiceType(type);
+        Set<ServiceListener> listeners = serviceListeners.get(serviceType);
         if (listeners != null) {
             listeners.remove(listener);
         }
-        jmdnsInstances.values().forEach(jmdns -> updateServiceListener(jmdns, type, listener));
+        jmdnsInstances.values().forEach(jmdns -> updateServiceListener(jmdns, serviceType, listener));
+    }
+
+    /**
+     * JmDNS keeps its service listeners by lower case type, so the replayed listeners must be kept the same way.
+     */
+    private static String normalizeServiceType(String type) {
+        return type.toLowerCase(Locale.ROOT);
     }
 
     private void addServiceListeners(JmDNS jmdns) {
-        serviceListeners.forEach(
-                (type, listeners) -> listeners.forEach(listener -> updateServiceListener(jmdns, type, listener)));
+        serviceListeners.forEach((type, listeners) -> listeners.forEach(listener -> {
+            // JmDNS reports cached services to the listener within this call, so a failing listener must not stop
+            // the replay of the other listeners and the registration of the active services
+            try {
+                updateServiceListener(jmdns, type, listener);
+            } catch (RuntimeException e) {
+                logger.warn("Failed adding mDNS service listener for {} to {}", type, jmdns.getName(), e);
+            }
+        }));
     }
 
     private void updateServiceListener(JmDNS jmdns, String type, ServiceListener listener) {
