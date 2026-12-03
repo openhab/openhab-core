@@ -430,8 +430,13 @@ public class HTTP {
             if (uri.getHost() == null) {
                 return "[URL has no valid host: " + sanitizeRawUrl(uri.toString()) + "]";
             }
-            return new URI(uri.getScheme(), uri.getRawUserInfo() == null ? null : "***", uri.getHost(), uri.getPort(),
-                    uri.getPath(), null, null).toString();
+            String authority = uri.getRawAuthority();
+            if (uri.getRawUserInfo() != null) {
+                authority = "***@" + authority.substring(authority.lastIndexOf('@') + 1);
+            }
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme() + ":";
+            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+            return new URI(scheme + "//" + authority + path).toString();
         } catch (URISyntaxException e) {
             return "[malformed URL: " + sanitizeRawUrl(url) + " (" + e.getReason() + ")]";
         }

@@ -197,6 +197,7 @@ class HTTPTest {
     void testUrlForLoggingOmitsCredentialsAndQuery() {
         assertEquals("https://***@example.com:8443/api/status",
                 HTTP.urlForLogging("https://user:password@example.com:8443/api/status?token=secret#fragment"));
+        assertEquals("https://example.com/devices/a%2Fb", HTTP.urlForLogging("https://example.com/devices/a%2Fb"));
     }
 
     @Test
