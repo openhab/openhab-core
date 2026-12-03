@@ -231,4 +231,13 @@ public class ScriptTransformationServiceTest extends JavaTest {
 
         verify(scriptEngine).eval(INLINE_SCRIPT.substring(1));
     }
+
+    @Test
+    public void multilineInlineScriptProperlyProcessed() throws TransformationException, ScriptException {
+        String inlineScript = "|first line\nsecond line";
+
+        service.transform(inlineScript, "input");
+
+        verify(scriptEngine).eval(inlineScript.substring(1));
+    }
 }

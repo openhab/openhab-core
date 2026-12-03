@@ -80,7 +80,7 @@ public class ChannelTransformation {
 
     /**
      * Checks whether this object contains no transformation steps.
-     * 
+     *
      * @return <code>true</code> if the transformation is empty, <code>false</code> otherwise.
      */
     public boolean isEmpty() {
@@ -89,7 +89,7 @@ public class ChannelTransformation {
 
     /**
      * Checks whether this object contains at least one transformation step.
-     * 
+     *
      * @return <code>true</code> if the transformation is present, <code>false</code> otherwise.
      */
     public boolean isPresent() {
@@ -98,7 +98,7 @@ public class ChannelTransformation {
 
     /**
      * Applies all transformations to the given value.
-     * 
+     *
      * @param value the value to transform.
      * @return the transformed value or an empty optional if the transformation failed.
      *         If the transformation is empty, the original value is returned.
@@ -122,9 +122,9 @@ public class ChannelTransformation {
 
     /**
      * Checks whether the given string contains valid transformations.
-     * 
+     *
      * Valid single and chained transformations will return true.
-     * 
+     *
      * @param value the transformation string to check.
      * @return <code>true</code> if the string contains valid transformations, <code>false</code> otherwise.
      */
@@ -141,8 +141,8 @@ public class ChannelTransformation {
 
     private static class TransformationStep {
         private static final List<Pattern> TRANSFORMATION_PATTERNS = List.of( //
-                Pattern.compile("(?<service>[a-zA-Z0-9]+)\\s*\\((?<function>.*)\\)$"), //
-                Pattern.compile("(?<service>[a-zA-Z0-9]+)\\s*:(?<function>.*)") //
+                Pattern.compile("(?<service>[a-zA-Z0-9]+)\\s*\\((?<function>.*)\\)$", Pattern.DOTALL), //
+                Pattern.compile("(?<service>[a-zA-Z0-9]+)\\s*:(?<function>.*)", Pattern.DOTALL) //
         );
 
         private final Logger logger = LoggerFactory.getLogger(TransformationStep.class);
