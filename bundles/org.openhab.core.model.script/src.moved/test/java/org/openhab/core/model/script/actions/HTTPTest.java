@@ -192,4 +192,19 @@ class HTTPTest {
 
         assertNull(response);
     }
+
+    @Test
+    void testUrlForLoggingOmitsCredentialsAndQuery() {
+        assertEquals("https://***@example.com:8443/api/status",
+                HTTP.urlForLogging("https://user:password@example.com:8443/api/status?token=secret#fragment"));
+    }
+
+    @Test
+    void testUrlForLoggingRejectsInvalidUrl() {
+        assertEquals("[URL has no valid host: http://***@/api/status]",
+                HTTP.urlForLogging("http://user:password@/api/status?token=secret"));
+        assertEquals("[malformed URL: http://***@example.com/path with spaces (Illegal character in path)]",
+                HTTP.urlForLogging("http://user:password@example.com/path with spaces?token=secret"));
+        assertEquals("[null URL]", HTTP.urlForLogging(null));
+    }
 }
