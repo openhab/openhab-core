@@ -472,16 +472,22 @@ public class FeatureInstaller implements ConfigurationListener {
                         String.join(", ", addons), e.getMessage(), debugException(e));
             }
         }
+        Set<String> pending = new HashSet<>(addons);
         for (String addon : addons) {
             if (scheduler.isShutdown()) {
                 // deactivated, do not start further deployments while the framework is shutting down
                 return;
             }
+            pending.remove(addon);
             try {
                 installAndCheck(Set.of(addon));
             } catch (Exception e) {
                 logger.error("Failed installing '{}': {}", addon, e.getMessage(), debugException(e));
                 configMapCache = null; // make sure we retry the installation
+                // the failed request may have recorded pending add-ons it depends on
+                if (!pending.isEmpty() && isAnyRecordedAsInstalled(pending)) {
+                    return;
+                }
             }
         }
     }

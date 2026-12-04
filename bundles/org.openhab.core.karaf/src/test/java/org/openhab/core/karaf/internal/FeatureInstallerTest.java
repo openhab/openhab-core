@@ -65,6 +65,9 @@ public class FeatureInstallerTest {
     private static final String GOOD_2 = "openhab-binding-good2";
     private static final String BROKEN = "openhab-binding-broken";
     private static final String BROKEN_CONFIG = "openhab-binding-brokenconfig";
+    private static final String BROKEN_2 = "openhab-binding-broken2";
+    private static final String CONSUMER = "openhab-binding-consumer";
+    private static final Map<String, Set<String>> DEPENDENCIES = Map.of(CONSUMER, Set.of(BROKEN_CONFIG));
 
     private @TempDir @NonNullByDefault({}) Path addonsDirectory;
 
@@ -81,6 +84,7 @@ public class FeatureInstallerTest {
     private final CountDownLatch installerCreated = new CountDownLatch(1);
     private volatile boolean deactivateOnSingleInstall;
     private volatile boolean failListingAfterFailedInstall;
+    private volatile boolean failListingAfterFailedSingleInstall;
     private volatile boolean listingFails;
     private volatile @Nullable FeatureInstaller installer;
 
@@ -93,7 +97,8 @@ public class FeatureInstallerTest {
         when(configurationAdmin.listConfigurations("(service.factoryPid=org.apache.felix.fileinstall)"))
                 .thenReturn(new Configuration[] { fileInstallConfig });
 
-        Feature[] allFeatures = { feature(GOOD_1), feature(GOOD_2), feature(BROKEN), feature(BROKEN_CONFIG) };
+        Feature[] allFeatures = { feature(GOOD_1), feature(GOOD_2), feature(BROKEN), feature(BROKEN_CONFIG),
+                feature(BROKEN_2), feature(CONSUMER) };
         when(featuresService.listFeatures()).thenReturn(allFeatures);
         for (Feature feature : allFeatures) {
             when(featuresService.getFeature(feature.getName())).thenReturn(feature);
@@ -116,13 +121,20 @@ public class FeatureInstallerTest {
             // like Karaf, install nothing of a request if one of its features cannot be deployed
             for (String name : request) {
                 if (brokenFeatures.contains(name)) {
-                    listingFails = failListingAfterFailedInstall;
+                    if (failListingAfterFailedInstall || (failListingAfterFailedSingleInstall && request.size() == 1)) {
+                        listingFails = true;
+                    }
                     throw new IOException("Error downloading " + name);
                 }
             }
-            installedFeatures.addAll(request);
+            // like Karaf, record the requested features with their dependencies, and only install the configurations
+            // of features that were not recorded before
+            Set<String> newFeatures = new HashSet<>(request);
+            request.forEach(name -> newFeatures.addAll(DEPENDENCIES.getOrDefault(name, Set.of())));
+            newFeatures.removeAll(installedFeatures);
+            installedFeatures.addAll(newFeatures);
             // like Karaf, whose state already lists the features when installing their configurations fails
-            if (request.contains(BROKEN_CONFIG)) {
+            if (newFeatures.contains(BROKEN_CONFIG)) {
                 throw new IOException("Error installing configuration of " + BROKEN_CONFIG);
             }
             return null;
@@ -191,6 +203,30 @@ public class FeatureInstallerTest {
 
         verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
         assertEquals(List.of(Set.of(GOOD_1, BROKEN, GOOD_2)), installRequests);
+        assertEquals(Set.of(), installedEvents());
+    }
+
+    @Test
+    public void pendingAddonRecordedByAFailedSingleRequestIsNotInstalledAgain() throws Exception {
+        brokenFeatures.add(BROKEN);
+
+        startInstaller("consumer,brokenconfig,broken");
+
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        // the installer tries the consumer first, its request records the pending brokenconfig as its dependency
+        assertEquals(List.of(Set.of(CONSUMER, BROKEN_CONFIG, BROKEN), Set.of(CONSUMER)), installRequests);
+        assertEquals(Set.of(), installedEvents());
+    }
+
+    @Test
+    public void installingOneAtATimeStopsIfInstalledFeaturesCannotBeListed() throws Exception {
+        brokenFeatures.addAll(Set.of(BROKEN, BROKEN_2));
+        failListingAfterFailedSingleInstall = true;
+
+        startInstaller("broken,broken2");
+
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        assertEquals(2, installRequests.size());
         assertEquals(Set.of(), installedEvents());
     }
 
