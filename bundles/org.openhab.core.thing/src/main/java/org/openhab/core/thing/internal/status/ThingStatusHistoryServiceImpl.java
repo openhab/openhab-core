@@ -119,6 +119,9 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
     private final Map<String, ThingStatusMaintenanceWindow> maintenanceWindows = new HashMap<>();
     private HistoryMetaEntity meta = new HistoryMetaEntity();
     private boolean active;
+    // Counts registry changes, so that pruning can tell whether its registry snapshot is still current. Guarded by
+    // lock.
+    private long registryChanges;
     private int retentionDays = DEFAULT_RETENTION_DAYS;
     private int maxTransitions = DEFAULT_MAX_TRANSITIONS;
 
@@ -197,11 +200,12 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
                 }
             }
             active = true;
-            pruneLocked(now);
         }
 
         thingRegistry.addRegistryChangeListener(this);
         thingRegistry.getAll().forEach(this::observe);
+        // after observing, which clears the removal mark of things that are there, so that their history is kept
+        prune();
 
         long heartbeatMillis = HEARTBEAT_INTERVAL.toMillis();
         heartbeatJob = scheduler.scheduleWithFixedDelay(this::heartbeat, heartbeatMillis, heartbeatMillis,
@@ -271,12 +275,16 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
 
     @Override
     public void added(Thing element) {
+        synchronized (lock) {
+            registryChanges++;
+        }
         observe(element);
     }
 
     @Override
     public void removed(Thing element) {
         synchronized (lock) {
+            registryChanges++;
             String key = element.getUID().getAsString();
             ThingHistoryEntity entity = entities.get(key);
             if (active && entity != null) {
@@ -369,13 +377,21 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
     }
 
     private void prune() {
+        final long changes;
+        synchronized (lock) {
+            changes = registryChanges;
+        }
         // read outside the lock, which is not held while calling the registry
         Set<String> present = thingRegistry.getAll().stream().map(thing -> thing.getUID().getAsString())
                 .collect(Collectors.toSet());
         synchronized (lock) {
             if (active) {
                 long now = clock.millis();
-                markRemovedLocked(present, now);
+                // a thing added or removed meanwhile may be missing from the snapshot, or still be in it; its mark is
+                // set by the registry events, and the others are marked at the next pruning
+                if (changes == registryChanges) {
+                    markRemovedLocked(present, now);
+                }
                 pruneLocked(now);
             }
         }

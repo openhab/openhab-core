@@ -412,6 +412,41 @@ public class ThingStatusHistoryServiceImplTest {
     }
 
     @Test
+    public void historyOfAThingAddedAgainWhileStoppedIsKeptAfterRetention() {
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, ONLINE);
+        things.remove(thing);
+        service.removed(thing);
+        service.deactivate();
+
+        clock.advance(Duration.ofDays(31));
+        things.add(thing);
+        service = startService(Map.of());
+
+        assertThat(statistics(thing).ownOutagesTotal(), is(1L));
+    }
+
+    @Test
+    public void removalDuringPruningIsNotUndoneByTheRegistrySnapshot() {
+        // the thing is removed after pruning read the registry, which still listed it
+        when(thingRegistry.getAll()).thenAnswer(invocation -> {
+            List<Thing> snapshot = List.copyOf(things);
+            if (things.remove(thing)) {
+                service.removed(thing);
+            }
+            return snapshot;
+        });
+        service.modified(Map.of());
+
+        assertThat(service.getStatistics(), is(empty()));
+        clock.advance(Duration.ofDays(31));
+        service.modified(Map.of());
+        assertThat(service.getStatistics(thing.getUID()), is(nullValue()));
+    }
+
+    @Test
     public void statusChangedWhileStoppedIsObservedOnRestart() {
         service.deactivate();
         changeStatus(thing, OFFLINE);
