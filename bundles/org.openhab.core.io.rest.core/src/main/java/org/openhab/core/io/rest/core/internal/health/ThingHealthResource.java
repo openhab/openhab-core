@@ -159,9 +159,12 @@ public class ThingHealthResource implements RESTResource {
             return thingNotFound(thingUID);
         }
         Set<ThingUID> silenced = silencedThings(historyService.getStatistics());
-        ThingHealthDTO dto = map(thing, statistics, silenced, localeService.getLocale(language));
+        Locale locale = localeService.getLocale(language);
+        ThingHealthDTO dto = map(thing, statistics, silenced, locale);
         dto.outages = historyService.getOutages(uid).stream().map(ThingHealthResource::map).toList();
-        dto.transitions = historyService.getTransitions(uid).stream().map(ThingHealthResource::map).toList();
+        // recorded descriptions may be translation keys like the current one
+        dto.transitions = historyService.getTransitions(uid).stream().map(transition -> map(transition, thing, locale))
+                .toList();
         dto.maintenance = historyService.getMaintenanceOccurrences(statistics.windowStart(), Instant.now()).stream()
                 .map(ThingHealthResource::map).toList();
         return Response.ok().entity(dto).build();
@@ -394,11 +397,11 @@ public class ThingHealthResource implements RESTResource {
         return dto;
     }
 
-    private static TransitionDTO map(ThingStatusTransition transition) {
+    private TransitionDTO map(ThingStatusTransition transition, Thing thing, Locale locale) {
         TransitionDTO dto = new TransitionDTO();
         dto.timestamp = transition.timestamp().toEpochMilli();
-        dto.from = transition.from();
-        dto.to = transition.to();
+        dto.from = localizationService.getLocalizedThingStatusInfo(thing, transition.from(), locale);
+        dto.to = localizationService.getLocalizedThingStatusInfo(thing, transition.to(), locale);
         return dto;
     }
 }

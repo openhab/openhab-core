@@ -93,6 +93,8 @@ public class ThingHealthResourceTest {
                 .filter(thing -> thing.getUID().equals(invocation.getArgument(0))).findFirst().orElse(null));
         when(localizationService.getLocalizedThingStatusInfo(any(Thing.class), any()))
                 .thenAnswer(invocation -> ((Thing) invocation.getArgument(0)).getStatusInfo());
+        when(localizationService.getLocalizedThingStatusInfo(any(Thing.class), any(ThingStatusInfo.class), any()))
+                .thenAnswer(invocation -> invocation.getArgument(1));
         when(historyService.getStatistics()).thenAnswer(invocation -> List.copyOf(statistics));
         when(historyService.getStatistics(any(ThingUID.class))).thenAnswer(invocation -> statistics.stream()
                 .filter(entry -> entry.thingUID().equals(invocation.getArgument(0))).findFirst().orElse(null));
@@ -150,6 +152,26 @@ public class ThingHealthResourceTest {
         assertThat(dto.outages.getFirst().duration, is(30_000L));
         assertThat(dto.transitions, hasSize(2));
         assertThat(dto.transitions.getFirst().to, is(OFFLINE));
+    }
+
+    @Test
+    public void recordedDescriptionsAreLocalized() {
+        ThingUID uid = addThing("thing", null, ONLINE, 1, 0, false).thingUID();
+        ThingStatusInfo recorded = new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                "@text/offline.comm-error.no-mqtt");
+        ThingStatusInfo localized = new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                "No MQTT connection");
+        Thing thing = Objects.requireNonNull(thingRegistry.get(uid));
+        when(localizationService.getLocalizedThingStatusInfo(thing, recorded, null)).thenReturn(localized);
+        when(historyService.getTransitions(uid))
+                .thenReturn(List.of(new ThingStatusTransition(NOW.minusSeconds(60), ONLINE, recorded),
+                        new ThingStatusTransition(NOW.minusSeconds(30), recorded, ONLINE)));
+
+        ThingHealthDTO dto = (ThingHealthDTO) resource.getThing(null, uid.getAsString()).getEntity();
+
+        assertThat(dto.transitions.get(0).to.getDescription(), is("No MQTT connection"));
+        assertThat(dto.transitions.get(1).from.getDescription(), is("No MQTT connection"));
+        assertThat(dto.transitions.get(1).to, is(ONLINE));
     }
 
     @Test
