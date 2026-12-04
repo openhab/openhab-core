@@ -155,6 +155,21 @@ public class ThingHealthResourceTest {
     }
 
     @Test
+    public void singleThingReportsTheSilenceOfItsBridgeWithoutAllStatistics() {
+        ThingUID bridge = addThing("bridge", null, ONLINE, 0, 0, true).thingUID();
+        ThingUID child = addThing("child", bridge, BRIDGE_OFFLINE, 0, 1, false).thingUID();
+        ThingUID other = addThing("other", null, ONLINE, 0, 0, false).thingUID();
+
+        ThingHealthDTO childDto = (ThingHealthDTO) resource.getThing(null, child.getAsString()).getEntity();
+        ThingHealthDTO otherDto = (ThingHealthDTO) resource.getThing(null, other.getAsString()).getEntity();
+
+        assertThat(childDto.bridgeSilenced, is(true));
+        assertThat(childDto.issue, is(false));
+        assertThat(otherDto.bridgeSilenced, is(false));
+        verify(historyService, never()).getStatistics();
+    }
+
+    @Test
     public void recordedDescriptionsAreLocalized() {
         ThingUID uid = addThing("thing", null, ONLINE, 1, 0, false).thingUID();
         ThingStatusInfo recorded = new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,

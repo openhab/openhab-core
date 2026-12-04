@@ -158,7 +158,12 @@ public class ThingHealthResource implements RESTResource {
         if (thing == null || statistics == null) {
             return thingNotFound(thingUID);
         }
-        Set<ThingUID> silenced = silencedThings(historyService.getStatistics());
+        // only the bridge's silence is needed, the statistics of all things are not
+        ThingUID bridgeUID = statistics.bridgeUID();
+        ThingStatusStatistics bridgeStatistics = bridgeUID != null ? historyService.getStatistics(bridgeUID) : null;
+        Set<ThingUID> silenced = bridgeUID != null && bridgeStatistics != null && bridgeStatistics.silenced()
+                ? Set.of(bridgeUID)
+                : Set.of();
         Locale locale = localeService.getLocale(language);
         ThingHealthDTO dto = map(thing, statistics, silenced, locale);
         dto.outages = historyService.getOutages(uid).stream().map(ThingHealthResource::map).toList();

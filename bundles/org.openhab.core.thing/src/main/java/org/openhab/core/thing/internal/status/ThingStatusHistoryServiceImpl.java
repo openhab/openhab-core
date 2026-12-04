@@ -30,6 +30,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -368,11 +369,34 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
     }
 
     private void prune() {
+        // read outside the lock, which is not held while calling the registry
+        Set<String> present = thingRegistry.getAll().stream().map(thing -> thing.getUID().getAsString())
+                .collect(Collectors.toSet());
         synchronized (lock) {
             if (active) {
-                pruneLocked(clock.millis());
+                long now = clock.millis();
+                markRemovedLocked(present, now);
+                pruneLocked(now);
             }
         }
+    }
+
+    /**
+     * Marks the history of things that are not in the registry as removed, so that it is pruned after the retention
+     * period. A thing removed while this service was not running is not reported as removed. The mark is cleared for
+     * things that are in the registry, should one have been added after its history was marked.
+     *
+     * @param present UIDs of the things in the registry
+     * @param now the current time
+     */
+    private void markRemovedLocked(Set<String> present, long now) {
+        entities.forEach((key, entity) -> {
+            boolean removed = !present.contains(key);
+            if (removed != (entity.removedAt != null)) {
+                entity.removedAt = removed ? now : null;
+                storage.put(key, entity);
+            }
+        });
     }
 
     private void pruneLocked(long now) {

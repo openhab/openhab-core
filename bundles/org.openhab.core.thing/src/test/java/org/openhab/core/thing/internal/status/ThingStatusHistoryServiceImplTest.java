@@ -16,6 +16,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
@@ -378,6 +379,36 @@ public class ThingStatusHistoryServiceImplTest {
 
         assertThat(service.getTransitions(thing.getUID()), is(empty()));
         assertThat(service.getStatistics(thing.getUID()), is(nullValue()));
+    }
+
+    @Test
+    public void thingRemovedWhileStoppedIsPrunedAfterRetention() {
+        service.deactivate();
+        things.remove(thing);
+        service = startService(Map.of());
+        assertThat(service.getTransitions(thing.getUID()), is(not(empty())));
+
+        // the daily pruning marks the history of things that are no longer there as removed
+        service.modified(Map.of());
+        clock.advance(Duration.ofDays(31));
+        service.modified(Map.of());
+
+        assertThat(service.getTransitions(thing.getUID()), is(empty()));
+        assertThat(service.getStatistics(thing.getUID()), is(nullValue()));
+    }
+
+    @Test
+    public void removalMarkOfAThingThatIsThereAgainIsCleared() {
+        things.remove(thing);
+        service.modified(Map.of());
+        things.add(thing);
+        clock.advance(Duration.ofDays(1));
+        service.modified(Map.of());
+        clock.advance(Duration.ofDays(30));
+        service.modified(Map.of());
+
+        assertThat(service.getTransitions(thing.getUID()), is(not(empty())));
+        assertThat(service.getStatistics(), hasSize(1));
     }
 
     @Test
