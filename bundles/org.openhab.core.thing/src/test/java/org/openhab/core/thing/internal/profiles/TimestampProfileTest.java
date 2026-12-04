@@ -159,5 +159,12 @@ public class TimestampProfileTest extends JavaTest {
         nanos.addAndGet(step);
         timestampProfile.onCommandFromHandler(IncreaseDecreaseType.DECREASE);
         verify(callback, times(5)).sendUpdate(any());
+
+        // and so does a state update in between
+        nanos.addAndGet(step);
+        timestampProfile.onStateUpdateFromHandler(new DecimalType(40));
+        nanos.addAndGet(step);
+        timestampProfile.onCommandFromHandler(IncreaseDecreaseType.DECREASE);
+        verify(callback, times(6)).sendUpdate(any());
     }
 }

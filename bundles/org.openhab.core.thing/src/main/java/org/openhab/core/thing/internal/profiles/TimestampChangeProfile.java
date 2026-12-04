@@ -71,6 +71,7 @@ public class TimestampChangeProfile implements StateProfile {
     @Override
     public void onStateUpdateFromHandler(State state) {
         logger.debug("Received state update from Handler");
+        previousRelativeCommand = null;
         if (previousState == null || !state.equals(previousState.as(state.getClass()))) {
             logger.debug("Item state changed, sending timestamp to callback");
             previousState = state;
@@ -87,7 +88,6 @@ public class TimestampChangeProfile implements StateProfile {
     public void onCommandFromHandler(Command command) {
         // channels that hand their values over as commands never send a state update
         if (command instanceof State state) {
-            previousRelativeCommand = null;
             onStateUpdateFromHandler(state);
         } else if (!(command instanceof RefreshType)) {
             // a command without a value to compare, like INCREASE or STOP: steps of one dimming
