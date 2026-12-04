@@ -135,6 +135,31 @@ public class MDNSClientImplTest {
     }
 
     @Test
+    public void listenerRemovedBeforeFailingReplayIsNotLeftRegistered() {
+        client = spy(client);
+        doReturn(replayInstance).when(client).createJmDNS(address1);
+        AtomicBoolean registered = new AtomicBoolean();
+        doAnswer(invocation -> {
+            // the removal completes before the replay reaches JmDNS, which adds the listener before it fails on the
+            // cached services
+            client.removeServiceListener(SERVICE_TYPE, listener);
+            registered.set(true);
+            throw new IllegalStateException("listener failed");
+        }).when(replayInstance).addServiceListener(SERVICE_TYPE, listener);
+        doAnswer(invocation -> {
+            registered.set(false);
+            return null;
+        }).when(replayInstance).removeServiceListener(SERVICE_TYPE, listener);
+
+        client.activate();
+        client.addServiceListener(SERVICE_TYPE, listener);
+        client.addresses = Set.of(address1);
+        client.onChanged(List.of(), List.of());
+
+        assertFalse(registered.get(), "Removed listener remained registered after the failed replay");
+    }
+
+    @Test
     public void networkChangesAreIgnoredBeforeInstancesAreClosed() throws IOException {
         client.addresses = Set.of(address1);
         client.activate();

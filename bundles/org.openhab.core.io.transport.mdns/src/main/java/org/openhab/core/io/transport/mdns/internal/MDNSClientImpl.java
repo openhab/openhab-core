@@ -264,16 +264,29 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
 
     private void updateServiceListener(JmDNS jmdns, String type, ServiceListener listener) {
         // JmDNS can call back into listeners synchronously. Apply without a lock, then check whether the
-        // registration changed during the call, including while removing a listener.
+        // registration changed during the call, including while removing a listener. JmDNS adds the listener before
+        // reporting the cached services, so the check is also needed if the listener fails on them.
+        RuntimeException failure = null;
         boolean shouldRegister;
         do {
             shouldRegister = serviceListeners.getOrDefault(type, Set.of()).contains(listener);
-            if (shouldRegister) {
-                jmdns.addServiceListener(type, listener);
-            } else {
-                jmdns.removeServiceListener(type, listener);
+            try {
+                if (shouldRegister) {
+                    jmdns.addServiceListener(type, listener);
+                } else {
+                    jmdns.removeServiceListener(type, listener);
+                }
+            } catch (RuntimeException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
             }
         } while (shouldRegister != serviceListeners.getOrDefault(type, Set.of()).contains(listener));
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     @Override
