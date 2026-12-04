@@ -279,7 +279,7 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
             } catch (RuntimeException e) {
                 if (failure == null) {
                     failure = e;
-                } else {
+                } else if (!failure.equals(e)) {
                     failure.addSuppressed(e);
                 }
             }
@@ -396,7 +396,12 @@ public class MDNSClientImpl implements MDNSClient, NetworkAddressChangeListener 
         }
         // publish the instance before the replay, so that a concurrent addServiceListener() either sees the
         // instance or has already recorded its listener for the replay
-        jmdnsInstances.put(address, jmdns);
+        JmDNS existing = jmdnsInstances.putIfAbsent(address, jmdns);
+        if (existing != null) {
+            // start() and onChanged() can race for the same address, an instance not in the map is never closed
+            closeQuietly(jmdns);
+            return;
+        }
         logger.debug("mDNS service has been started ({} for IP {})", jmdns.getName(), address.getHostAddress());
         addServiceListeners(jmdns);
     }

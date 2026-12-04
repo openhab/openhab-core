@@ -160,6 +160,27 @@ public class MDNSClientImplTest {
     }
 
     @Test
+    public void instanceCreatedConcurrentlyForSameAddressIsClosed() throws IOException {
+        client = spy(client);
+        JmDNS activationInstance = mock(JmDNS.class);
+        JmDNS networkChangeInstance = mock(JmDNS.class);
+        client.addresses = Set.of(address1);
+        doAnswer(invocation -> {
+            // a network change creates an instance for the same address while activation still creates its own
+            client.onChanged(List.of(), List.of());
+            return activationInstance;
+        }).doReturn(networkChangeInstance).when(client).createJmDNS(address1);
+        client.addServiceListener(SERVICE_TYPE, listener);
+
+        client.activate();
+
+        assertEquals(Set.of(networkChangeInstance), client.getClientInstances());
+        verify(networkChangeInstance).addServiceListener(SERVICE_TYPE, listener);
+        verify(activationInstance).close();
+        verify(activationInstance, never()).addServiceListener(any(), any());
+    }
+
+    @Test
     public void networkChangesAreIgnoredBeforeInstancesAreClosed() throws IOException {
         client.addresses = Set.of(address1);
         client.activate();
