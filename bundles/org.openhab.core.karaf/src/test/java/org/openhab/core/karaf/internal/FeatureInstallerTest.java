@@ -67,7 +67,11 @@ public class FeatureInstallerTest {
     private static final String BROKEN_CONFIG = "openhab-binding-brokenconfig";
     private static final String BROKEN_2 = "openhab-binding-broken2";
     private static final String CONSUMER = "openhab-binding-consumer";
-    private static final Map<String, Set<String>> DEPENDENCIES = Map.of(CONSUMER, Set.of(BROKEN_CONFIG));
+    private static final String DEPENDENT = "openhab-binding-dependent";
+    private static final String WITH_DEP = "openhab-binding-withdep";
+    private static final String SHARED = "openhab-binding-shared";
+    private static final Map<String, Set<String>> DEPENDENCIES = Map.of(CONSUMER, Set.of(BROKEN_CONFIG), DEPENDENT,
+            Set.of(BROKEN_CONFIG), WITH_DEP, Set.of(SHARED));
 
     private @TempDir @NonNullByDefault({}) Path addonsDirectory;
 
@@ -98,7 +102,7 @@ public class FeatureInstallerTest {
                 .thenReturn(new Configuration[] { fileInstallConfig });
 
         Feature[] allFeatures = { feature(GOOD_1), feature(GOOD_2), feature(BROKEN), feature(BROKEN_CONFIG),
-                feature(BROKEN_2), feature(CONSUMER) };
+                feature(BROKEN_2), feature(CONSUMER), feature(DEPENDENT), feature(WITH_DEP), feature(SHARED) };
         when(featuresService.listFeatures()).thenReturn(allFeatures);
         for (Feature feature : allFeatures) {
             when(featuresService.getFeature(feature.getName())).thenReturn(feature);
@@ -219,6 +223,54 @@ public class FeatureInstallerTest {
     }
 
     @Test
+    public void addonDependingOnAFailedAddonIsNotInstalled() throws Exception {
+        brokenFeatures.add(BROKEN);
+
+        startInstaller("dependent,brokenconfig,broken");
+
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        // the installer tries brokenconfig first, its request records it without its configuration
+        assertEquals(List.of(Set.of(DEPENDENT, BROKEN_CONFIG, BROKEN), Set.of(BROKEN_CONFIG)), installRequests);
+        assertEquals(Set.of(), installedEvents());
+    }
+
+    @Test
+    public void dependencyInstalledByAnEarlierAddonIsStillInstalled() throws Exception {
+        brokenFeatures.add(BROKEN);
+
+        startInstaller("withdep,broken,shared");
+
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        // the installer tries withdep first, which records shared before broken fails
+        assertEquals(List.of(Set.of(WITH_DEP, BROKEN, SHARED), Set.of(WITH_DEP), Set.of(BROKEN), Set.of(SHARED)),
+                installRequests);
+        assertEquals(Set.of(WITH_DEP, SHARED), installedEvents());
+    }
+
+    @Test
+    public void addonsFailingAgainAreNotInstalledOneAtATimeAgain() throws Exception {
+        brokenFeatures.addAll(Set.of(BROKEN, BROKEN_2));
+
+        startInstaller("broken,broken2");
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        int firstPassRequests = installRequests.size();
+
+        // the first pass may still be finishing, so repeat the configuration until it is processed again
+        FeatureInstaller installer = Objects.requireNonNull(this.installer);
+        long deadline = System.currentTimeMillis() + TIMEOUT_MS;
+        while (installRequests.size() == firstPassRequests && System.currentTimeMillis() < deadline) {
+            installer.modified(Map.of("binding", "broken,broken2"));
+            Thread.sleep(50);
+        }
+
+        List<Set<String>> requests = List.copyOf(installRequests);
+        assertEquals(3, firstPassRequests);
+        assertTrue(requests.size() > firstPassRequests);
+        requests.subList(firstPassRequests, requests.size())
+                .forEach(request -> assertEquals(Set.of(BROKEN, BROKEN_2), request));
+    }
+
+    @Test
     public void installingOneAtATimeStopsIfInstalledFeaturesCannotBeListed() throws Exception {
         brokenFeatures.addAll(Set.of(BROKEN, BROKEN_2));
         failListingAfterFailedSingleInstall = true;
@@ -264,6 +316,7 @@ public class FeatureInstallerTest {
     private static Feature feature(String name) {
         Feature feature = mock(Feature.class);
         when(feature.getName()).thenReturn(name);
+        when(feature.getId()).thenReturn(name + "/1.0.0");
         return feature;
     }
 }

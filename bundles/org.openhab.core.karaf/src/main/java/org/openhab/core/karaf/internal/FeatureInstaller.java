@@ -18,6 +18,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -91,6 +92,7 @@ public class FeatureInstaller implements ConfigurationListener {
     private static final String PROPERTY_MVN_REPOS = "org.ops4j.pax.url.mvn.repositories";
     private static final String KAR_PID = "org.apache.karaf.kar";
     private static final String KAR_STORAGE = "karStorage";
+    private static final Duration FALLBACK_INTERVAL = Duration.ofMinutes(10);
 
     public static final String FINDER_ADDON_TYPE = "core-config-discovery-addon";
     public static final List<String> ADDON_TYPES = Stream
@@ -114,6 +116,9 @@ public class FeatureInstaller implements ConfigurationListener {
     // for before trying to add feature repos
     private volatile boolean paxCfgUpdated = true;
     private @Nullable Map<String, Object> configMapCache;
+    // only accessed by processConfigQueue()
+    private Set<String> lastFallbackAddons = Set.of();
+    private long lastFallbackNanos;
 
     @Activate
     public FeatureInstaller(final @Reference ConfigurationAdmin configurationAdmin,
@@ -456,11 +461,13 @@ public class FeatureInstaller implements ConfigurationListener {
 
     private void installFeatures(Set<String> addons) {
         if (addons.size() > 1) {
+            Set<String> installedBefore = getInstalledFeatureIds();
             try {
                 installAndCheck(addons);
+                lastFallbackAddons = Set.of();
                 return;
             } catch (Exception e) {
-                if (isAnyRecordedAsInstalled(addons)) {
+                if (hasRecordedFeatures(installedBefore) || isFallbackRecent(addons)) {
                     logger.error("Failed installing '{}': {}", String.join(", ", addons), e.getMessage(),
                             debugException(e));
                     configMapCache = null; // make sure we retry the installation
@@ -470,22 +477,22 @@ public class FeatureInstaller implements ConfigurationListener {
                 // time to not let a single add-on block all others
                 logger.warn("Failed installing '{}': {}. Installing the add-ons one at a time.",
                         String.join(", ", addons), e.getMessage(), debugException(e));
+                lastFallbackAddons = Set.copyOf(addons);
+                lastFallbackNanos = System.nanoTime();
             }
         }
-        Set<String> pending = new HashSet<>(addons);
         for (String addon : addons) {
             if (scheduler.isShutdown()) {
                 // deactivated, do not start further deployments while the framework is shutting down
                 return;
             }
-            pending.remove(addon);
+            Set<String> installedBefore = getInstalledFeatureIds();
             try {
                 installAndCheck(Set.of(addon));
             } catch (Exception e) {
                 logger.error("Failed installing '{}': {}", addon, e.getMessage(), debugException(e));
                 configMapCache = null; // make sure we retry the installation
-                // the failed request may have recorded pending add-ons it depends on
-                if (!pending.isEmpty() && isAnyRecordedAsInstalled(pending)) {
+                if (hasRecordedFeatures(installedBefore)) {
                     return;
                 }
             }
@@ -493,20 +500,33 @@ public class FeatureInstaller implements ConfigurationListener {
     }
 
     /**
-     * Karaf saves the installed features before it installs their configurations and libraries, so a request that
-     * failed late may have recorded them. Installing such features again skips these steps and would report them as
-     * installed.
-     *
-     * @return true if any of the add-ons is recorded as installed, or if this cannot be determined
+     * Installing the add-ons one at a time costs a Karaf deployment per add-on, so while the same add-ons keep
+     * failing, e.g. because the repository cannot be reached, it is only repeated after {@link #FALLBACK_INTERVAL}.
      */
-    private boolean isAnyRecordedAsInstalled(Set<String> addons) {
+    private boolean isFallbackRecent(Set<String> addons) {
+        return addons.equals(lastFallbackAddons) && System.nanoTime() - lastFallbackNanos < FALLBACK_INTERVAL.toNanos();
+    }
+
+    private @Nullable Set<String> getInstalledFeatureIds() {
         try {
-            Feature[] features = featuresService.listInstalledFeatures();
-            return addons.stream().anyMatch(addon -> anyMatchingFeature(features, withName(addon)));
+            return Arrays.stream(featuresService.listInstalledFeatures()).map(Feature::getId)
+                    .collect(Collectors.toSet());
         } catch (Exception e) {
             logger.debug("Failed retrieving features: {}", e.getMessage(), e);
-            return true;
+            return null;
         }
+    }
+
+    /**
+     * Karaf saves the installed features before it installs their configurations and libraries, so a request that
+     * failed late may have recorded features without them. Further requests would skip these steps for the features
+     * they depend on and report them as installed.
+     *
+     * @return true if features were recorded since installedBefore was retrieved, or if this cannot be determined
+     */
+    private boolean hasRecordedFeatures(@Nullable Set<String> installedBefore) {
+        Set<String> installedAfter = getInstalledFeatureIds();
+        return installedBefore == null || installedAfter == null || !installedBefore.containsAll(installedAfter);
     }
 
     private void installAndCheck(Set<String> addons) throws Exception {
