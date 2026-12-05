@@ -521,6 +521,38 @@ public class ConfigurationResolverImplTest {
     }
 
     @Test
+    public void keepsRegistrationFailureWhenListenerRemovalThrowsTheSameException() {
+        IllegalStateException failure = new IllegalStateException("resolver failed");
+        class SameFailureResolver extends MapResolver {
+            SameFailureResolver() {
+                super("SECRET", Map.of("pw", "value"));
+            }
+
+            @Override
+            public void addChangeListener(Runnable listener) {
+                throw failure;
+            }
+
+            @Override
+            public void removeChangeListener(Runnable listener) {
+                throw failure;
+            }
+        }
+        SameFailureResolver resolver = new SameFailureResolver();
+        Map<String, Object> properties = properties(0);
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> configurationResolver.addVariableResolver(resolver, properties));
+
+        assertSame(failure, e);
+        assertEquals(0, e.getSuppressed().length);
+        configurationResolver.removeVariableResolver(resolver, properties);
+        assertEquals(Reason.NO_RESOLVER, assertThrows(VariableResolutionException.class,
+                () -> configurationResolver.resolve(config("p", "${SECRET:pw}"), TARGET)).getReason());
+        assertEquals(List.of(), notifications);
+    }
+
+    @Test
     public void distinguishesResolversThatAreEqual() {
         class AlwaysEqualResolver extends MapResolver {
             AlwaysEqualResolver(String value) {

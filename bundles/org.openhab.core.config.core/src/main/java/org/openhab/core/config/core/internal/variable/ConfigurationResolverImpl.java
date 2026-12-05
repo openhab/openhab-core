@@ -105,7 +105,11 @@ public class ConfigurationResolverImpl implements ConfigurationResolver {
             try {
                 resolver.removeChangeListener(changeListener);
             } catch (RuntimeException removeFailure) {
-                e.addSuppressed(removeFailure);
+                // addSuppressed refuses the exception itself. Throwable does not override equals, so this compares
+                // the instances.
+                if (!e.equals(removeFailure)) {
+                    e.addSuppressed(removeFailure);
+                }
             }
             markIgnored(serviceId);
             throw e;
