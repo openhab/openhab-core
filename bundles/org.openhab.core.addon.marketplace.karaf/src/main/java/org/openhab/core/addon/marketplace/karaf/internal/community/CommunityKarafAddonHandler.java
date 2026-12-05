@@ -54,8 +54,6 @@ import org.slf4j.LoggerFactory;
 @NonNullByDefault
 public class CommunityKarafAddonHandler implements MarketplaceAddonHandler {
     private static final Path KAR_CACHE_PATH = Path.of(OpenHAB.getUserDataFolder(), "marketplace", "kar");
-    private static final List<String> SUPPORTED_EXT_TYPES = List.of("automation", "binding", "misc", "persistence",
-            "transformation", "ui", "voice");
     private static final String KAR_EXTENSION = ".kar";
 
     private final Logger logger = LoggerFactory.getLogger(CommunityKarafAddonHandler.class);
@@ -73,7 +71,7 @@ public class CommunityKarafAddonHandler implements MarketplaceAddonHandler {
 
     @Override
     public boolean supports(String type, String contentType) {
-        return SUPPORTED_EXT_TYPES.contains(type) && KAR_CONTENT_TYPE.equals(contentType);
+        return COMMUNITY_ADDON_TYPES.contains(type) && KAR_CONTENT_TYPE.equals(contentType);
     }
 
     private Stream<Path> karFilesStream(Path addonDirectory) throws IOException {

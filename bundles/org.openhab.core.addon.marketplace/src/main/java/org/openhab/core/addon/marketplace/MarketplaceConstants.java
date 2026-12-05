@@ -12,6 +12,10 @@
  */
 package org.openhab.core.addon.marketplace;
 
+import java.util.Set;
+
+import org.openhab.core.addon.AddonType;
+
 /**
  * This class contains constants used in marketplace add-on services
  *
@@ -28,4 +32,14 @@ public class MarketplaceConstants {
     public static final String KAR_DOWNLOAD_URL_PROPERTY = "kar_download_url";
     public static final String JSON_DOWNLOAD_URL_PROPERTY = "json_download_url";
     public static final String YAML_DOWNLOAD_URL_PROPERTY = "yaml_download_url";
+
+    /**
+     * The add-on types that the community marketplace installs as bundles or KAR files.
+     * <p>
+     * This set is not derived from {@link AddonType#DEFAULT_TYPES}. A new add-on type becomes installable from the
+     * community marketplace only after it is added here on purpose.
+     */
+    public static final Set<String> COMMUNITY_ADDON_TYPES = Set.of(AddonType.AUTOMATION.getId(),
+            AddonType.BINDING.getId(), AddonType.MISC.getId(), AddonType.PERSISTENCE.getId(),
+            AddonType.TRANSFORMATION.getId(), AddonType.UI.getId(), AddonType.VOICE.getId());
 }
