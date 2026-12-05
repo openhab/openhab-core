@@ -12,10 +12,12 @@
  */
 package org.openhab.core.thing.binding;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.*;
 
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -28,6 +30,9 @@ import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openhab.core.config.core.ConfigUtil;
 import org.openhab.core.config.core.Configuration;
+import org.openhab.core.config.core.validation.ConfigValidationException;
+import org.openhab.core.config.core.validation.ConfigValidationMessage;
+import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
@@ -35,13 +40,21 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.ThingUID;
+import org.openhab.core.thing.binding.builder.ChannelBuilder;
 import org.openhab.core.thing.binding.builder.ThingBuilder;
 import org.openhab.core.types.Command;
+import org.osgi.framework.Bundle;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * Tests for {@link BaseThingHandler}.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Christopher Smith - Tests that configuration logs show keys only
  */
 @Execution(ExecutionMode.SAME_THREAD)
 @ResourceLock(value = "org.openhab.core.config.core.ConfigUtil", mode = ResourceAccessMode.READ_WRITE)
@@ -53,6 +66,7 @@ class BaseThingHandlerTest {
 
     private @NonNullByDefault({}) ThingHandlerCallback callback;
     private @NonNullByDefault({}) TestThingHandler handler;
+    private @NonNullByDefault({}) ListAppender<ILoggingEvent> logAppender;
 
     private static class TestThingHandler extends BaseThingHandler {
         public TestThingHandler(Thing thing) {
@@ -91,11 +105,119 @@ class BaseThingHandlerTest {
         handler.setCallback(callback);
 
         ConfigUtilAccessor.setEnv(Map.of("VAR", "resolved-var", "FOO", "resolved-foo", "BAR", "resolved-bar"));
+
+        logAppender = new ListAppender<>();
+        logAppender.start();
+        ((Logger) LoggerFactory.getLogger(BaseThingHandler.class)).addAppender(logAppender);
     }
 
     @AfterEach
     public void tearDown() throws Exception {
+        ((Logger) LoggerFactory.getLogger(BaseThingHandler.class)).detachAppender(logAppender);
         ConfigUtilAccessor.resetEnv();
+    }
+
+    private static final String PLAIN_VALUE = "plain-value-must-not-be-logged";
+
+    private Configuration configWithUnresolvableVariable() {
+        return new Configuration(Map.of("p1", "${ENV:MISSING}", "p2", PLAIN_VALUE));
+    }
+
+    private ConfigValidationException validationExceptionWithValue() {
+        return new ConfigValidationException(mock(Bundle.class), null, List.of(new ConfigValidationMessage("p2",
+                "The value {0} does not match the pattern.", "pattern_violated", PLAIN_VALUE)));
+    }
+
+    private void assertLoggedMessageKey() {
+        assertTrue(
+                logAppender.list.stream().anyMatch(event -> event.getFormattedMessage().contains("pattern_violated")),
+                "Expected the message key in the log");
+    }
+
+    private void assertLoggedKeysWithoutValues() {
+        List<String> messages = logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        assertFalse(messages.isEmpty(), "Expected a log message");
+        messages.forEach(message -> {
+            assertTrue(message.contains("p2"), message);
+            assertFalse(message.contains(PLAIN_VALUE), message);
+        });
+    }
+
+    @Test
+    public void testGetConfigLogsKeysOnlyWhenResolutionFails() {
+        TestThingHandler newHandler = new TestThingHandler(
+                handler.editThing().withConfiguration(configWithUnresolvableVariable()).build());
+
+        newHandler.getConfig();
+
+        assertLoggedKeysWithoutValues();
+    }
+
+    @Test
+    public void testSetThingLogsKeysOnlyWhenResolutionFails() {
+        handler.replaceThing(handler.editThing().withConfiguration(configWithUnresolvableVariable()).build());
+
+        assertLoggedKeysWithoutValues();
+    }
+
+    @Test
+    public void testUpdateThingLogsKeysOnlyWhenResolutionFails() {
+        handler.updateThing(handler.editThing().withConfiguration(configWithUnresolvableVariable()).build());
+
+        assertLoggedKeysWithoutValues();
+        verify(callback, never()).thingUpdated(any());
+    }
+
+    @Test
+    public void testUpdateThingLogsKeysOnlyWhenValidationFails() {
+        doThrow(validationExceptionWithValue()).when(callback).validateConfigurationParameters(any(Thing.class),
+                anyMap());
+
+        handler.updateThing(handler.editThing()
+                .withConfiguration(new Configuration(Map.of("p1", "value", "p2", PLAIN_VALUE))).build());
+
+        assertLoggedKeysWithoutValues();
+        assertLoggedMessageKey();
+        verify(callback, never()).thingUpdated(any());
+    }
+
+    private Thing thingWithChannelConfiguration(Configuration channelConfiguration) {
+        Channel channel = ChannelBuilder.create(new ChannelUID(THING_UID, "channel"))
+                .withConfiguration(channelConfiguration).build();
+        return handler.editThing().withChannel(channel).build();
+    }
+
+    @Test
+    public void testUpdateThingLogsChannelAndKeysOnlyWhenChannelValidationFails() {
+        doThrow(validationExceptionWithValue()).when(callback).validateConfigurationParameters(any(Channel.class),
+                anyMap());
+
+        handler.updateThing(thingWithChannelConfiguration(new Configuration(Map.of("p2", PLAIN_VALUE))));
+
+        assertLoggedKeysWithoutValues();
+        assertLoggedMessageKey();
+        assertTrue(logAppender.list.getFirst().getFormattedMessage().contains("test:type:thing:channel"));
+        verify(callback, never()).thingUpdated(any());
+    }
+
+    @Test
+    public void testUpdateConfigurationLogsKeysOnlyWhenResolutionFails() {
+        handler.updateConfiguration(configWithUnresolvableVariable());
+
+        assertLoggedKeysWithoutValues();
+        verify(callback, never()).thingUpdated(any());
+    }
+
+    @Test
+    public void testUpdateConfigurationLogsKeysOnlyWhenValidationFails() {
+        doThrow(validationExceptionWithValue()).when(callback).validateConfigurationParameters(any(Thing.class),
+                anyMap());
+
+        handler.updateConfiguration(new Configuration(Map.of("p1", "value", "p2", PLAIN_VALUE)));
+
+        assertLoggedKeysWithoutValues();
+        assertLoggedMessageKey();
+        verify(callback, never()).thingUpdated(any());
     }
 
     @Test

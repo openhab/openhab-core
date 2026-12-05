@@ -64,6 +64,7 @@ import org.slf4j.LoggerFactory;
  * @author Christoph Weitkamp - Moved OSGI ServiceTracker from BaseThingHandler to ThingHandlerCallback
  * @author Jan N. Klug - added time series support
  * @author Andrew Fiddian-Green - Added semanticEquipmentTag
+ * @author Christopher Smith - Keep configuration values out of logs
  */
 @NonNullByDefault
 public abstract class BaseThingHandler implements ThingHandler {
@@ -174,8 +175,8 @@ public abstract class BaseThingHandler implements ThingHandler {
         try {
             resolvedConfiguration = ConfigUtil.resolveVariables(thing.getConfiguration());
         } catch (IllegalArgumentException e) {
-            logger.warn("Updated thing '{}' with a thing containing invalid configuration '{}': {}", thing.getUID(),
-                    thing.getConfiguration(), e.getMessage());
+            logger.warn("Updated thing '{}' with a thing containing invalid configuration (keys {}): {}",
+                    thing.getUID(), thing.getConfiguration().keySet(), e.getMessage());
             resolvedConfiguration = thing.getConfiguration();
         }
         synchronized (this) {
@@ -293,8 +294,8 @@ public abstract class BaseThingHandler implements ThingHandler {
                     try {
                         this.resolvedConfig = resolvedConfig = ConfigUtil.resolveVariables(getRawConfig());
                     } catch (IllegalArgumentException e) {
-                        logger.warn("Failed to resolve variables for configuration '{}' of thing '{}': {}",
-                                getRawConfig(), getThing().getUID(), e.getMessage());
+                        logger.warn("Failed to resolve variables for configuration (keys {}) of thing '{}': {}",
+                                getRawConfig().keySet(), getThing().getUID(), e.getMessage());
                         return new Configuration(getRawConfig());
                     }
                 }
@@ -588,19 +589,28 @@ public abstract class BaseThingHandler implements ThingHandler {
         try {
             resolvedConfiguration = ConfigUtil.resolveVariables(thing.getConfiguration());
         } catch (IllegalArgumentException e) {
-            logger.warn("Attempt to update thing '{}' with a thing containing invalid configuration '{}' blocked: {}",
-                    thing.getUID(), thing.getConfiguration(), e.getMessage());
+            logger.warn(
+                    "Attempt to update thing '{}' with a thing containing invalid configuration (keys {}) blocked: {}",
+                    thing.getUID(), thing.getConfiguration().keySet(), e.getMessage());
             return;
         }
         try {
             callback.validateConfigurationParameters(thing, resolvedConfiguration.getProperties());
-            thing.getChannels().forEach(channel -> callback.validateConfigurationParameters(channel,
-                    channel.getConfiguration().getProperties()));
         } catch (ConfigValidationException e) {
             logger.warn(
-                    "Attempt to update thing '{}' with a thing containing invalid configuration '{}' blocked. This is most likely a bug: {}",
-                    thing.getUID(), thing.getConfiguration(), e.getValidationMessages());
+                    "Attempt to update thing '{}' with a thing containing invalid configuration blocked. This is most likely a bug. Invalid parameters: {}",
+                    thing.getUID(), e.getValidationMessageKeys());
             return;
+        }
+        for (Channel channel : thing.getChannels()) {
+            try {
+                callback.validateConfigurationParameters(channel, channel.getConfiguration().getProperties());
+            } catch (ConfigValidationException e) {
+                logger.warn(
+                        "Attempt to update thing '{}' with channel '{}' containing invalid configuration blocked. This is most likely a bug. Invalid parameters: {}",
+                        thing.getUID(), channel.getUID(), e.getValidationMessageKeys());
+                return;
+            }
         }
         synchronized (this) {
             this.resolvedConfig = resolvedConfiguration;
@@ -641,16 +651,16 @@ public abstract class BaseThingHandler implements ThingHandler {
         try {
             resolvedConfiguration = ConfigUtil.resolveVariables(configuration);
         } catch (IllegalArgumentException e) {
-            logger.warn("Attempt to apply configuration '{}' on thing '{}' blocked: {}", configuration, thing.getUID(),
-                    e.getMessage());
+            logger.warn("Attempt to apply configuration (keys {}) on thing '{}' blocked: {}", configuration.keySet(),
+                    thing.getUID(), e.getMessage());
             return;
         }
         try {
             callback.validateConfigurationParameters(this.thing, resolvedConfiguration.getProperties());
         } catch (ConfigValidationException e) {
             logger.warn(
-                    "Attempt to apply invalid configuration '{}' on thing '{}' blocked. This is most likely a bug: {}",
-                    configuration, thing.getUID(), e.getValidationMessages());
+                    "Attempt to apply invalid configuration on thing '{}' blocked. This is most likely a bug. Invalid parameters: {}",
+                    thing.getUID(), e.getValidationMessageKeys());
             return;
         }
         try {
