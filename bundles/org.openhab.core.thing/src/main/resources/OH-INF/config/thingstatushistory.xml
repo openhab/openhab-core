@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config-description:config-descriptions
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:config-description="https://openhab.org/schemas/config-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/config-description/v1.0.0
+		https://openhab.org/schemas/config-description-1.0.0.xsd">
+
+	<config-description uri="system:thingstatushistory">
+		<parameter name="retentionDays" type="integer" min="1" unit="d">
+			<label>Retention Period</label>
+			<description>Number of days thing status changes are kept.</description>
+			<default>30</default>
+		</parameter>
+		<parameter name="maxTransitionsPerThing" type="integer" min="10">
+			<label>Maximum Changes per Thing</label>
+			<description>Maximum number of status changes kept for each thing. The oldest changes are removed first.</description>
+			<default>500</default>
+		</parameter>
+	</config-description>
+
+</config-description:config-descriptions>
