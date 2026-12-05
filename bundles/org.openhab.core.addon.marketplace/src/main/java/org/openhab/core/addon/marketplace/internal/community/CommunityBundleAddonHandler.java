@@ -23,6 +23,7 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.addon.Addon;
+import org.openhab.core.addon.AddonType;
 import org.openhab.core.addon.marketplace.MarketplaceAddonHandler;
 import org.openhab.core.addon.marketplace.MarketplaceBundleInstaller;
 import org.openhab.core.addon.marketplace.MarketplaceHandlerException;
@@ -46,8 +47,11 @@ import org.slf4j.LoggerFactory;
 @Component(immediate = true)
 @NonNullByDefault
 public class CommunityBundleAddonHandler extends MarketplaceBundleInstaller implements MarketplaceAddonHandler {
-    private static final List<String> SUPPORTED_EXT_TYPES = List.of("automation", "binding", "misc", "persistence",
-            "transformation", "ui", "voice");
+    // Not derived from AddonType.DEFAULT_TYPES: a new add-on type is installable from the community marketplace
+    // only after it is added here on purpose.
+    private static final List<String> SUPPORTED_EXT_TYPES = List.of(AddonType.AUTOMATION.getId(),
+            AddonType.BINDING.getId(), AddonType.MISC.getId(), AddonType.PERSISTENCE.getId(),
+            AddonType.TRANSFORMATION.getId(), AddonType.UI.getId(), AddonType.VOICE.getId());
 
     private final Logger logger = LoggerFactory.getLogger(CommunityBundleAddonHandler.class);
     private final ScheduledExecutorService scheduler = ThreadPoolManager
