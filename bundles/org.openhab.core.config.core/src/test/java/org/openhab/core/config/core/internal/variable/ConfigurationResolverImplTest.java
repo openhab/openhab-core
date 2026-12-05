@@ -431,23 +431,43 @@ public class ConfigurationResolverImplTest {
     }
 
     @Test
-    public void handlesRegistrationsWithoutServiceId() {
-        MapResolver neverBound = new MapResolver("SECRET", Map.of());
+    public void ignoresRegistrationWithoutServiceId() {
         MapResolver resolver = new MapResolver("SECRET", Map.of("pw", "value"));
 
-        configurationResolver.removeVariableResolver(neverBound, Map.of());
         configurationResolver.addVariableResolver(resolver, Map.of());
-
-        assertEquals("value", configurationResolver.resolve(config("p", "${SECRET:pw}"), TARGET).get("p"));
-
-        configurationResolver.removeVariableResolver(resolver, Map.of());
 
         assertEquals(Reason.NO_RESOLVER, assertThrows(VariableResolutionException.class,
                 () -> configurationResolver.resolve(config("p", "${SECRET:pw}"), TARGET)).getReason());
+        assertTrue(resolver.changeListeners.isEmpty());
+        configurationResolver.removeVariableResolver(resolver, Map.of());
+        assertEquals(List.of(), notifications);
     }
 
     @Test
-    public void comparesResolversByIdentity() {
+    public void unbindsResolverWhoseBindFailed() {
+        class FailingResolver extends MapResolver {
+            FailingResolver() {
+                super("SECRET", Map.of("pw", "value"));
+            }
+
+            @Override
+            public void addChangeListener(Runnable listener) {
+                throw new IllegalStateException("listener registration failed");
+            }
+        }
+        FailingResolver failing = new FailingResolver();
+        Map<String, Object> properties = properties(0);
+
+        assertThrows(IllegalStateException.class, () -> configurationResolver.addVariableResolver(failing, properties));
+        configurationResolver.removeVariableResolver(failing, properties);
+
+        assertEquals(Reason.NO_RESOLVER, assertThrows(VariableResolutionException.class,
+                () -> configurationResolver.resolve(config("p", "${SECRET:pw}"), TARGET)).getReason());
+        assertEquals(List.of(), notifications);
+    }
+
+    @Test
+    public void distinguishesResolversThatAreEqual() {
         class AlwaysEqualResolver extends MapResolver {
             AlwaysEqualResolver(String value) {
                 super("SECRET", Map.of("pw", value));
@@ -465,10 +485,11 @@ public class ConfigurationResolverImplTest {
         }
         AlwaysEqualResolver high = new AlwaysEqualResolver("high");
         AlwaysEqualResolver low = new AlwaysEqualResolver("low");
-        configurationResolver.addVariableResolver(high, Map.of(Constants.SERVICE_RANKING, 10));
-        configurationResolver.addVariableResolver(low, Map.of(Constants.SERVICE_RANKING, 0));
+        configurationResolver.addVariableResolver(high, properties(10));
+        Map<String, Object> lowProperties = properties(0);
+        configurationResolver.addVariableResolver(low, lowProperties);
 
-        configurationResolver.removeVariableResolver(low, Map.of());
+        configurationResolver.removeVariableResolver(low, lowProperties);
 
         assertEquals("high", configurationResolver.resolve(config("p", "${SECRET:pw}"), TARGET).get("p"));
     }
