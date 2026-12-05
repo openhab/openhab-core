@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.function.Consumer;
@@ -73,6 +74,7 @@ public class ConfigurationResolverImpl implements ConfigurationResolver {
     private record RegisteredResolver(VariableResolver resolver, int ranking, @Nullable Long serviceId,
             Runnable changeListener) {
 
+        @SuppressWarnings("PMD.CompareObjectsWithEquals")
         boolean matches(VariableResolver otherResolver, @Nullable Long otherServiceId) {
             Long id = serviceId;
             return id != null ? id.equals(otherServiceId) : otherServiceId == null && resolver == otherResolver;
@@ -126,57 +128,49 @@ public class ConfigurationResolverImpl implements ConfigurationResolver {
     }
 
     protected void updatedVariableResolver(VariableResolver resolver, Map<String, Object> properties) {
-        String namespace = supportedNamespace(resolver);
-        if (namespace == null) {
-            return;
-        }
         @Nullable
         Long serviceId = serviceId(properties);
+        @Nullable
+        String namespace = null;
         boolean activeChanged = false;
-        boolean found = false;
         synchronized (resolvers) {
-            List<RegisteredResolver> candidates = resolvers.getOrDefault(namespace, List.of());
-            for (int i = 0; i < candidates.size(); i++) {
-                RegisteredResolver current = candidates.get(i);
-                if (current.matches(resolver, serviceId)) {
-                    found = true;
-                    VariableResolver previousActive = candidates.getFirst().resolver();
-                    RegisteredResolver updated = new RegisteredResolver(resolver, ranking(properties),
-                            current.serviceId(), current.changeListener());
-                    candidates.set(i, updated);
-                    activeChanged = sortAndCheckActiveChanged(namespace, candidates, previousActive, updated);
-                    break;
-                }
-            }
-            if (!found && serviceId != null) {
+            Entry<String, Integer> position = findRegistration(resolver, serviceId);
+            if (position != null) {
+                namespace = position.getKey();
+                List<RegisteredResolver> candidates = Objects.requireNonNull(resolvers.get(namespace));
+                RegisteredResolver current = candidates.get(position.getValue());
+                VariableResolver previousActive = candidates.getFirst().resolver();
+                RegisteredResolver updated = new RegisteredResolver(resolver, ranking(properties), current.serviceId(),
+                        current.changeListener());
+                candidates.set(position.getValue(), updated);
+                activeChanged = sortAndCheckActiveChanged(namespace, candidates, previousActive, updated);
+            } else if (serviceId != null) {
                 updatedBeforeBind.put(serviceId, ranking(properties));
             }
         }
-        if (activeChanged) {
+        if (activeChanged && namespace != null) {
             notifyListeners(namespace);
         }
     }
 
     protected void removeVariableResolver(VariableResolver resolver, Map<String, Object> properties) {
-        String namespace = supportedNamespace(resolver);
-        if (namespace == null) {
-            return;
-        }
         @Nullable
         Long serviceId = serviceId(properties);
+        @Nullable
+        String namespace = null;
         @Nullable
         RegisteredResolver removed = null;
         boolean activeChanged = false;
         synchronized (resolvers) {
-            List<RegisteredResolver> candidates = resolvers.get(namespace);
-            if (candidates != null) {
-                for (int i = 0; i < candidates.size(); i++) {
-                    if (candidates.get(i).matches(resolver, serviceId)) {
-                        removed = candidates.remove(i);
-                        activeChanged = i == 0;
-                        break;
-                    }
-                }
+            // The registration is found by its bind-time identity, so the departing resolver is not asked again for
+            // its namespace
+            Entry<String, Integer> position = findRegistration(resolver, serviceId);
+            if (position != null) {
+                namespace = position.getKey();
+                List<RegisteredResolver> candidates = Objects.requireNonNull(resolvers.get(namespace));
+                int index = position.getValue();
+                removed = candidates.remove(index);
+                activeChanged = index == 0;
                 if (candidates.isEmpty()) {
                     resolvers.remove(namespace);
                 }
@@ -188,12 +182,30 @@ public class ConfigurationResolverImpl implements ConfigurationResolver {
                 }
             }
         }
-        if (removed != null) {
-            resolver.removeChangeListener(removed.changeListener());
+        if (removed != null && namespace != null) {
+            // Listeners are notified first, so a failure in the add-on's cleanup cannot suppress the notification
             if (activeChanged) {
                 notifyListeners(namespace);
             }
+            resolver.removeChangeListener(removed.changeListener());
         }
+    }
+
+    /**
+     * Finds a registration in all namespaces. Must be called while holding the lock on {@link #resolvers}.
+     *
+     * @return the namespace and the index of the registration, or <code>null</code> if it is not registered
+     */
+    private @Nullable Entry<String, Integer> findRegistration(VariableResolver resolver, @Nullable Long serviceId) {
+        for (Entry<String, List<RegisteredResolver>> entry : resolvers.entrySet()) {
+            List<RegisteredResolver> candidates = entry.getValue();
+            for (int i = 0; i < candidates.size(); i++) {
+                if (candidates.get(i).matches(resolver, serviceId)) {
+                    return Map.entry(entry.getKey(), i);
+                }
+            }
+        }
+        return null;
     }
 
     /**
@@ -202,6 +214,7 @@ public class ConfigurationResolverImpl implements ConfigurationResolver {
      *
      * @param changed the entry that was just added or updated
      */
+    @SuppressWarnings("PMD.CompareObjectsWithEquals")
     private boolean sortAndCheckActiveChanged(String namespace, List<RegisteredResolver> candidates,
             @Nullable VariableResolver previousActive, RegisteredResolver changed) {
         candidates.sort(PRECEDENCE);
@@ -326,7 +339,9 @@ public class ConfigurationResolverImpl implements ConfigurationResolver {
             try {
                 listener.accept(namespace);
             } catch (RuntimeException e) {
-                logger.warn("Variable change listener failed for namespace '{}'", namespace, e);
+                // The exception is not logged, because its message can contain a value from a re-resolved configuration
+                logger.warn("Variable change listener failed for namespace '{}' with {}", namespace,
+                        e.getClass().getName());
             }
         }
     }

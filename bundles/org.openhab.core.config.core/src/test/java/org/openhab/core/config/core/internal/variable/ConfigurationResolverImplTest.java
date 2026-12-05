@@ -474,6 +474,66 @@ public class ConfigurationResolverImplTest {
     }
 
     @Test
+    public void retiresResolverThatFailsAtUnbind() {
+        class FailingResolver extends MapResolver {
+            boolean failing;
+
+            FailingResolver() {
+                super("SECRET", Map.of("pw", "value"));
+            }
+
+            @Override
+            public String getNamespace() {
+                if (failing) {
+                    throw new IllegalStateException("namespace unavailable");
+                }
+                return super.getNamespace();
+            }
+
+            @Override
+            public void removeChangeListener(Runnable listener) {
+                if (failing) {
+                    throw new IllegalStateException("cleanup failed");
+                }
+                super.removeChangeListener(listener);
+            }
+        }
+        FailingResolver resolver = new FailingResolver();
+        Map<String, Object> properties = properties(0);
+        configurationResolver.addVariableResolver(resolver, properties);
+        notifications.clear();
+        resolver.failing = true;
+
+        assertThrows(IllegalStateException.class,
+                () -> configurationResolver.removeVariableResolver(resolver, properties));
+
+        assertEquals(List.of("SECRET"), notifications);
+        assertEquals(Reason.NO_RESOLVER, assertThrows(VariableResolutionException.class,
+                () -> configurationResolver.resolve(config("p", "${SECRET:pw}"), TARGET)).getReason());
+    }
+
+    @Test
+    public void logsListenerFailureWithoutDetails() {
+        Logger logger = (Logger) LoggerFactory.getLogger(ConfigurationResolverImpl.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        configurationResolver.addChangeListener(namespace -> {
+            throw new IllegalStateException("value=hunter2");
+        });
+        try {
+            register("SECRET", Map.of());
+
+            ILoggingEvent event = appender.list.stream().filter(e -> e.getLevel() == Level.WARN).findFirst()
+                    .orElseThrow();
+            assertFalse(event.getFormattedMessage().contains("hunter2"), event.getFormattedMessage());
+            assertNull(event.getThrowableProxy());
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
     public void ignoresResolverWithoutNamespace() {
         VariableResolver resolver = mock(VariableResolver.class);
         Map<String, Object> properties = properties(0);
