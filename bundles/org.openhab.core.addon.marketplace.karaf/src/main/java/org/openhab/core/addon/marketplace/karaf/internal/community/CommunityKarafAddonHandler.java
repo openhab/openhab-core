@@ -32,7 +32,6 @@ import org.apache.karaf.kar.KarService;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.OpenHAB;
 import org.openhab.core.addon.Addon;
-import org.openhab.core.addon.AddonType;
 import org.openhab.core.addon.marketplace.MarketplaceAddonHandler;
 import org.openhab.core.addon.marketplace.MarketplaceHandlerException;
 import org.openhab.core.common.ThreadPoolManager;
@@ -55,11 +54,6 @@ import org.slf4j.LoggerFactory;
 @NonNullByDefault
 public class CommunityKarafAddonHandler implements MarketplaceAddonHandler {
     private static final Path KAR_CACHE_PATH = Path.of(OpenHAB.getUserDataFolder(), "marketplace", "kar");
-    // Not derived from AddonType.DEFAULT_TYPES: a new add-on type is installable from the community marketplace
-    // only after it is added here on purpose.
-    private static final List<String> SUPPORTED_EXT_TYPES = List.of(AddonType.AUTOMATION.getId(),
-            AddonType.BINDING.getId(), AddonType.MISC.getId(), AddonType.PERSISTENCE.getId(),
-            AddonType.TRANSFORMATION.getId(), AddonType.UI.getId(), AddonType.VOICE.getId());
     private static final String KAR_EXTENSION = ".kar";
 
     private final Logger logger = LoggerFactory.getLogger(CommunityKarafAddonHandler.class);
@@ -77,7 +71,7 @@ public class CommunityKarafAddonHandler implements MarketplaceAddonHandler {
 
     @Override
     public boolean supports(String type, String contentType) {
-        return SUPPORTED_EXT_TYPES.contains(type) && KAR_CONTENT_TYPE.equals(contentType);
+        return COMMUNITY_ADDON_TYPES.contains(type) && KAR_CONTENT_TYPE.equals(contentType);
     }
 
     private Stream<Path> karFilesStream(Path addonDirectory) throws IOException {
