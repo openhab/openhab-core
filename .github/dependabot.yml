@@ -31,7 +31,6 @@ updates:
       - dependency-name: "*"
     ignore:
     # some manually generated entries, mostly plugins handled together with other upgrades
-      - dependency-name: "com.diffplug.spotless:spotless-maven-plugin" # done with SAT
       - dependency-name: "org.eclipse.xtext:xtend-maven-plugin" # done with xtext/xtend
     # automatically generated list of all package dependencies - all shall be ignored for now
     #
