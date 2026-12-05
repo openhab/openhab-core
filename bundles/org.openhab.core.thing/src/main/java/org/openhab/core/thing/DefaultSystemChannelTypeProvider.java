@@ -219,7 +219,7 @@ public class DefaultSystemChannelTypeProvider implements ChannelTypeProvider {
             .state(SYSTEM_CHANNEL_TYPE_UID_BRIGHTNESS, "Brightness", CoreItemFactory.DIMMER)
             .withDescription("Controls the brightness and switches the light on and off").withCategory("Light")
             .withStateDescriptionFragment(StateDescriptionFragmentBuilder.create().withMinimum(BigDecimal.ZERO)
-                    .withMaximum(new BigDecimal(100)).withPattern("%d %%").build())
+                    .withMaximum(new BigDecimal(100)).withPattern("%.0f %%").build())
             .withTags(Point.CONTROL, Property.BRIGHTNESS).build();
 
     /**
