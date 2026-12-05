@@ -202,7 +202,7 @@ public class FeatureInstaller implements ConfigurationListener {
 
         try {
             if (changed) {
-                featuresService.refreshFeatures(EnumSet.noneOf(FeaturesService.Option.class));
+                featuresService.refreshFeatures(EnumSet.of(FeaturesService.Option.NoAutoManageBundles));
             }
         } catch (Exception e) {
             logger.error("Failed to refresh bundles after processing config update", e);
@@ -458,8 +458,10 @@ public class FeatureInstaller implements ConfigurationListener {
             if (logger.isDebugEnabled()) {
                 logger.debug("Installing '{}'", String.join(", ", addons));
             }
-            featuresService.installFeatures(addons, EnumSet.of(FeaturesService.Option.NoAutoRefreshBundles,
-                    FeaturesService.Option.Upgrade, FeaturesService.Option.NoFailOnFeatureNotFound));
+            featuresService.installFeatures(addons,
+                    EnumSet.of(FeaturesService.Option.NoAutoRefreshBundles, FeaturesService.Option.Upgrade,
+                            FeaturesService.Option.NoFailOnFeatureNotFound,
+                            FeaturesService.Option.NoAutoManageBundles));
             try {
                 Feature[] features = featuresService.listInstalledFeatures();
                 Set<String> installed = new HashSet<>();
@@ -495,7 +497,7 @@ public class FeatureInstaller implements ConfigurationListener {
         try {
             Feature[] features = featuresService.listInstalledFeatures();
             if (anyMatchingFeature(features, withName(name))) {
-                featuresService.uninstallFeature(name);
+                featuresService.uninstallFeature(name, EnumSet.of(FeaturesService.Option.NoAutoManageBundles));
                 logger.debug("Uninstalled '{}'", name);
                 postUninstalledEvent(name);
             }
