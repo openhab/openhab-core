@@ -12,7 +12,7 @@
  */
 package org.openhab.core.addon.marketplace;
 
-import java.util.List;
+import java.util.Set;
 
 import org.openhab.core.addon.AddonType;
 
@@ -36,10 +36,10 @@ public class MarketplaceConstants {
     /**
      * The add-on types that the community marketplace installs as bundles or KAR files.
      * <p>
-     * This list is not derived from {@link AddonType#DEFAULT_TYPES}. A new add-on type becomes installable from the
+     * This set is not derived from {@link AddonType#DEFAULT_TYPES}. A new add-on type becomes installable from the
      * community marketplace only after it is added here on purpose.
      */
-    public static final List<String> COMMUNITY_ADDON_TYPES = List.of(AddonType.AUTOMATION.getId(),
+    public static final Set<String> COMMUNITY_ADDON_TYPES = Set.of(AddonType.AUTOMATION.getId(),
             AddonType.BINDING.getId(), AddonType.MISC.getId(), AddonType.PERSISTENCE.getId(),
             AddonType.TRANSFORMATION.getId(), AddonType.UI.getId(), AddonType.VOICE.getId());
 }
