@@ -33,6 +33,7 @@ import org.slf4j.LoggerFactory;
  * {@link ConfigDescription}.
  *
  * @author Thomas Höfer - Initial contribution
+ * @author Christopher Smith - Added message keys that are safe to log
  */
 public final class ConfigValidationException extends RuntimeException {
 
@@ -74,6 +75,22 @@ public final class ConfigValidationException extends RuntimeException {
         for (ConfigValidationMessage configValidationMessage : configValidationMessages) {
             ret.put(configValidationMessage.parameterName,
                     MessageFormat.format(configValidationMessage.defaultMessage, configValidationMessage.content));
+        }
+        return Collections.unmodifiableMap(ret);
+    }
+
+    /**
+     * Retrieves the message keys (cp. {@link ConfigValidationMessage#messageKey}) for this exception, for example
+     * <code>pattern_violated</code>. Unlike the messages, the keys never contain a configuration value, so they can
+     * be logged.
+     *
+     * @return an immutable map of message keys having affected configuration parameter name as key and the message
+     *         key as value
+     */
+    public Map<String, String> getValidationMessageKeys() {
+        Map<String, String> ret = new HashMap<>();
+        for (ConfigValidationMessage configValidationMessage : configValidationMessages) {
+            ret.put(configValidationMessage.parameterName, configValidationMessage.messageKey);
         }
         return Collections.unmodifiableMap(ret);
     }

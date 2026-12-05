@@ -39,9 +39,7 @@ final class OptionsValidator implements ConfigDescriptionParameterValidator {
 
         if (param.getType() == ConfigDescriptionParameter.Type.DECIMAL
                 || param.getType() == ConfigDescriptionParameter.Type.INTEGER) {
-            BigDecimal bdValue = new BigDecimal(value.toString());
-            invalid = param.getOptions().stream().map(o -> new BigDecimal(o.getValue()))
-                    .noneMatch(v -> v.compareTo(bdValue) == 0);
+            invalid = !matchesDecimalOption(param, value);
         } else {
             invalid = param.getOptions().stream().map(ParameterOption::getValue)
                     .noneMatch(v -> v.equals(value.toString()));
@@ -50,9 +48,27 @@ final class OptionsValidator implements ConfigDescriptionParameterValidator {
         if (invalid) {
             MessageKey messageKey = MessageKey.OPTIONS_VIOLATED;
             return new ConfigValidationMessage(param.getName(), messageKey.defaultMessage, messageKey.key,
-                    String.valueOf(value), param.getOptions());
+                    ValidationMessageValues.format(param, value), param.getOptions());
         }
 
         return null;
+    }
+
+    private static boolean matchesDecimalOption(ConfigDescriptionParameter param, Object value) {
+        BigDecimal number = parseDecimal(value.toString());
+        if (number == null) {
+            return false;
+        }
+        // An option that is not a number, which is a mistake in the config description, matches no value
+        return param.getOptions().stream().map(option -> parseDecimal(option.getValue()))
+                .anyMatch(option -> option != null && option.compareTo(number) == 0);
+    }
+
+    private static @Nullable BigDecimal parseDecimal(String text) {
+        try {
+            return new BigDecimal(text);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }
