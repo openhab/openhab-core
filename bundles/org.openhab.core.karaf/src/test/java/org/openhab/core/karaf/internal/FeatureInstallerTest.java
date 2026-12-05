@@ -262,6 +262,8 @@ public class FeatureInstallerTest {
             installer.modified(Map.of("binding", "broken,broken2"));
             Thread.sleep(50);
         }
+        // a request is recorded when it starts, so wait for the second pass to finish before taking the snapshot
+        verify(featuresService, timeout(TIMEOUT_MS).atLeast(2)).refreshFeatures(any());
 
         List<Set<String>> requests = List.copyOf(installRequests);
         assertEquals(3, firstPassRequests);
