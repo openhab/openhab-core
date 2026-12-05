@@ -100,6 +100,13 @@ public class ConfigurationResolverImpl implements ConfigurationResolver {
         try {
             resolver.addChangeListener(changeListener);
         } catch (RuntimeException e) {
+            // The resolver may have stored the listener before it failed. A later unbind does not remove it, because
+            // the registration is ignored.
+            try {
+                resolver.removeChangeListener(changeListener);
+            } catch (RuntimeException removeFailure) {
+                e.addSuppressed(removeFailure);
+            }
             markIgnored(serviceId);
             throw e;
         }

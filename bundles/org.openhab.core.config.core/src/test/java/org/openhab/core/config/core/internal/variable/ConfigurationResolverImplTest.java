@@ -467,6 +467,60 @@ public class ConfigurationResolverImplTest {
     }
 
     @Test
+    public void removesListenerWhenRegistrationFailsAfterStoringIt() {
+        class StoringFailingResolver extends MapResolver {
+            StoringFailingResolver() {
+                super("SECRET", Map.of("pw", "value"));
+            }
+
+            @Override
+            public void addChangeListener(Runnable listener) {
+                super.addChangeListener(listener);
+                throw new IllegalStateException("listener registration failed");
+            }
+        }
+        MapResolver resolver = new StoringFailingResolver();
+        Map<String, Object> properties = properties(0);
+
+        assertThrows(IllegalStateException.class,
+                () -> configurationResolver.addVariableResolver(resolver, properties));
+
+        assertTrue(resolver.changeListeners.isEmpty());
+        configurationResolver.removeVariableResolver(resolver, properties);
+        assertEquals(List.of(), notifications);
+    }
+
+    @Test
+    public void keepsRegistrationFailureWhenListenerRemovalAlsoFails() {
+        class DoubleFailingResolver extends MapResolver {
+            DoubleFailingResolver() {
+                super("SECRET", Map.of("pw", "value"));
+            }
+
+            @Override
+            public void addChangeListener(Runnable listener) {
+                throw new IllegalStateException("listener registration failed");
+            }
+
+            @Override
+            public void removeChangeListener(Runnable listener) {
+                throw new IllegalArgumentException("listener removal failed");
+            }
+        }
+        DoubleFailingResolver resolver = new DoubleFailingResolver();
+        Map<String, Object> properties = properties(0);
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> configurationResolver.addVariableResolver(resolver, properties));
+
+        assertEquals("listener registration failed", e.getMessage());
+        assertEquals(1, e.getSuppressed().length);
+        assertInstanceOf(IllegalArgumentException.class, e.getSuppressed()[0]);
+        assertEquals(Reason.NO_RESOLVER, assertThrows(VariableResolutionException.class,
+                () -> configurationResolver.resolve(config("p", "${SECRET:pw}"), TARGET)).getReason());
+    }
+
+    @Test
     public void distinguishesResolversThatAreEqual() {
         class AlwaysEqualResolver extends MapResolver {
             AlwaysEqualResolver(String value) {
