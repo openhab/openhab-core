@@ -52,7 +52,7 @@ public class VoiceManagerConfiguration {
         var configDescription = configDescriptionRegistry
                 .getConfigDescription(URI.create(VoiceConfigurationConstants.CONFIG_URI));
         if (configDescription == null) {
-            logger.warn("No configuration description found for {}, unable to apply defaults!",
+            logger.debug("No configuration description found for {}, unable to apply defaults!",
                     VoiceConfigurationConstants.CONFIG_URI);
         } else {
             ConfigUtil.applyDefaultConfiguration(properties, configDescription);
