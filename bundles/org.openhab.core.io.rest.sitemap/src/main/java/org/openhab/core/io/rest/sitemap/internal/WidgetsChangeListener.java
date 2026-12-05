@@ -26,6 +26,7 @@ import org.eclipse.jdt.annotation.NonNull;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.events.Event;
+import org.openhab.core.events.EventFilter;
 import org.openhab.core.events.EventSubscriber;
 import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.io.rest.core.item.EnrichedItemDTOMapper;
@@ -68,7 +69,8 @@ public class WidgetsChangeListener implements EventSubscriber {
     private final TimeZoneProvider timeZoneProvider;
     private List<Widget> widgets;
     private Set<Item> items;
-    private final HashSet<String> filterItems = new HashSet<>();
+    private volatile Set<String> filterItems = Set.of();
+    private final EventFilter eventFilter = this::isRelevant;
     private final List<SitemapSubscriptionCallback> callbacks = Collections.synchronizedList(new ArrayList<>());
     private Set<SitemapSubscriptionCallback> distinctCallbacks = Set.of();
 
@@ -93,8 +95,7 @@ public class WidgetsChangeListener implements EventSubscriber {
     private void updateItemsAndWidgets(List<Widget> widgets) {
         this.widgets = widgets;
         items = getAllItems(widgets);
-        filterItems.clear();
-        filterItems.addAll(items.stream().map(Item::getName).collect(Collectors.toSet()));
+        filterItems = items.stream().map(Item::getName).collect(Collectors.toUnmodifiableSet());
     }
 
     public String getSitemapName() {
@@ -355,6 +356,15 @@ public class WidgetsChangeListener implements EventSubscriber {
     @Override
     public Set<String> getSubscribedEventTypes() {
         return Set.of(ItemStateChangedEvent.TYPE, GroupStateUpdatedEvent.TYPE);
+    }
+
+    @Override
+    public EventFilter getEventFilter() {
+        return eventFilter;
+    }
+
+    private boolean isRelevant(Event event) {
+        return event instanceof ItemEvent itemEvent && filterItems.contains(itemEvent.getItemName());
     }
 
     @Override
