@@ -15,6 +15,7 @@ package org.openhab.core.automation.internal.module.handler;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -25,11 +26,13 @@ import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventFilter;
 import org.openhab.core.events.EventSubscriber;
+import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.events.ItemAddedEvent;
 import org.openhab.core.items.events.ItemCommandEvent;
 import org.openhab.core.items.events.ItemRemovedEvent;
+import org.openhab.core.items.events.ItemUpdatedEvent;
 import org.openhab.core.types.Command;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
@@ -54,6 +57,7 @@ public class GroupCommandTriggerHandler extends BaseTriggerModuleHandler impleme
     private final Set<String> types;
     private final ItemRegistry itemRegistry;
     private final EventFilter eventFilter = this::isRelevant;
+    private volatile Set<String> memberNames = Set.of();
 
     public static final String MODULE_TYPE_ID = "core.GroupCommandTrigger";
 
@@ -72,7 +76,7 @@ public class GroupCommandTriggerHandler extends BaseTriggerModuleHandler impleme
                     module.getId(), ruleUID);
         }
         this.command = (String) module.getConfiguration().get(CFG_COMMAND);
-        this.types = Set.of(ItemCommandEvent.TYPE, ItemAddedEvent.TYPE, ItemRemovedEvent.TYPE);
+        this.types = Set.of(ItemCommandEvent.TYPE, ItemAddedEvent.TYPE, ItemRemovedEvent.TYPE, ItemUpdatedEvent.TYPE);
         this.itemRegistry = itemRegistry;
         this.ruleUID = ruleUID;
         eventSubscriberRegistration = bundleContext.registerService(EventSubscriber.class.getName(), this, null);
@@ -81,6 +85,8 @@ public class GroupCommandTriggerHandler extends BaseTriggerModuleHandler impleme
             logger.warn("Group '{}' needed for rule '{}' is missing. Trigger '{}' will not work.", groupName, ruleUID,
                     module.getId());
         }
+
+        updateMemberNames();
     }
 
     @Override
@@ -94,31 +100,42 @@ public class GroupCommandTriggerHandler extends BaseTriggerModuleHandler impleme
     }
 
     private boolean isRelevant(Event event) {
-        if (event instanceof ItemAddedEvent addedEvent) {
-            return groupName.equals(addedEvent.getItem().name);
-        } else if (event instanceof ItemRemovedEvent removedEvent) {
-            return groupName.equals(removedEvent.getItem().name);
-        } else if (event instanceof ItemCommandEvent commandEvent) {
-            Item item = itemRegistry.get(commandEvent.getItemName());
-            return item != null && item.getGroupNames().contains(groupName);
+        // Lifecycle events may change the group membership, so always deliver them to refresh the snapshot.
+        if (isLifecycleEvent(event)) {
+            return true;
         }
-        return false;
+
+        // Command events are matched against an immutable snapshot of the member names. This runs inline on the event
+        // dispatch thread, so it must not take registry locks or throw.
+        return event instanceof ItemCommandEvent commandEvent && memberNames.contains(commandEvent.getItemName());
+    }
+
+    private static boolean isLifecycleEvent(Event event) {
+        return event instanceof ItemAddedEvent || event instanceof ItemRemovedEvent
+                || event instanceof ItemUpdatedEvent;
+    }
+
+    private void updateMemberNames() {
+        Item group = itemRegistry.get(groupName);
+        memberNames = group instanceof GroupItem groupItem
+                ? groupItem.getMembers().stream().map(Item::getName).collect(Collectors.toUnmodifiableSet())
+                : Set.of();
     }
 
     @Override
     public void receive(Event event) {
-        if (event instanceof ItemAddedEvent addedEvent) {
-            if (groupName.equals(addedEvent.getItem().name)) {
+        if (isLifecycleEvent(event)) {
+            updateMemberNames();
+
+            if (event instanceof ItemAddedEvent addedEvent && groupName.equals(addedEvent.getItem().name)) {
                 logger.info("Group '{}' needed for rule '{}' added. Trigger '{}' will now work.", groupName, ruleUID,
                         module.getId());
-                return;
-            }
-        } else if (event instanceof ItemRemovedEvent removedEvent) {
-            if (groupName.equals(removedEvent.getItem().name)) {
+            } else if (event instanceof ItemRemovedEvent removedEvent
+                    && groupName.equals(removedEvent.getItem().name)) {
                 logger.warn("Group '{}' needed for rule '{}' removed. Trigger '{}' will no longer work.", groupName,
                         ruleUID, module.getId());
-                return;
             }
+            return;
         }
 
         if (callback instanceof TriggerHandlerCallback cb) {

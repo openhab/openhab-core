@@ -79,41 +79,67 @@ class GroupCommandTriggerHandlerTest extends JavaTest {
 
     @Test
     public void testFilterAcceptsCommandToMember() {
-        EventFilter filter = createFilter();
-        when(itemRegistryMock.get("member")).thenReturn(item("member", "group"));
+        EventFilter filter = createFilter(group("group", "member"));
 
         assertTrue(filter.apply(ItemEventFactory.createCommandEvent("member", OnOffType.ON)));
     }
 
     @Test
     public void testFilterRejectsCommandToNonMember() {
-        EventFilter filter = createFilter();
-        when(itemRegistryMock.get("other")).thenReturn(item("other", "otherGroup"));
+        EventFilter filter = createFilter(group("group", "member"));
 
         assertFalse(filter.apply(ItemEventFactory.createCommandEvent("other", OnOffType.ON)));
     }
 
     @Test
     public void testFilterRejectsCommandToUnknownItem() {
-        EventFilter filter = createFilter();
+        EventFilter filter = createFilter(group("group", "member"));
 
         assertFalse(filter.apply(ItemEventFactory.createCommandEvent("unknown", OnOffType.ON)));
     }
 
     @Test
-    public void testFilterAcceptsOnlyAddedOrRemovedGroup() {
-        EventFilter filter = createFilter();
+    public void testFilterPassesItemLifecycleEvents() {
+        EventFilter filter = createFilter(group("group", "member"));
 
         assertTrue(filter.apply(ItemEventFactory.createAddedEvent(new GroupItem("group"))));
         assertTrue(filter.apply(ItemEventFactory.createRemovedEvent(new GroupItem("group"))));
-        assertFalse(filter.apply(ItemEventFactory.createAddedEvent(item("member", "group"))));
+        assertTrue(filter.apply(ItemEventFactory.createAddedEvent(item("member", "group"))));
+        assertTrue(filter.apply(ItemEventFactory.createUpdateEvent(item("member", "group"), item("member", "group"))));
     }
 
-    private EventFilter createFilter() {
+    @Test
+    public void testFilterTracksGroupMembershipChanges() {
         when(moduleMock.getConfiguration())
                 .thenReturn(new Configuration(Map.of(GroupCommandTriggerHandler.CFG_GROUPNAME, "group")));
+        GroupItem group = group("group");
+        when(itemRegistryMock.get("group")).thenReturn(group);
+        GroupCommandTriggerHandler handler = new GroupCommandTriggerHandler(moduleMock, "ruleId", contextMock,
+                itemRegistryMock);
+        EventFilter filter = Objects.requireNonNull(handler.getEventFilter());
+
+        assertFalse(filter.apply(ItemEventFactory.createCommandEvent("member", OnOffType.ON)));
+
+        group.addMember(item("member", "group"));
+        handler.receive(ItemEventFactory.createAddedEvent(item("member", "group")));
+
+        assertTrue(filter.apply(ItemEventFactory.createCommandEvent("member", OnOffType.ON)));
+    }
+
+    private EventFilter createFilter(GroupItem group) {
+        when(moduleMock.getConfiguration())
+                .thenReturn(new Configuration(Map.of(GroupCommandTriggerHandler.CFG_GROUPNAME, group.getName())));
+        when(itemRegistryMock.get(group.getName())).thenReturn(group);
         return Objects.requireNonNull(
                 new GroupCommandTriggerHandler(moduleMock, "ruleId", contextMock, itemRegistryMock).getEventFilter());
+    }
+
+    private static GroupItem group(String name, String... memberNames) {
+        GroupItem group = new GroupItem(name);
+        for (String memberName : memberNames) {
+            group.addMember(item(memberName, name));
+        }
+        return group;
     }
 
     private static Item item(String name, String groupName) {
