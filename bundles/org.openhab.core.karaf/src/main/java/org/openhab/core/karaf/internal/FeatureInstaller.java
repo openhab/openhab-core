@@ -16,6 +16,7 @@ import static java.util.function.Predicate.not;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -58,6 +59,7 @@ import org.openhab.core.events.EventPublisher;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.InvalidSyntaxException;
+import org.osgi.framework.startlevel.BundleStartLevel;
 import org.osgi.framework.wiring.BundleRevision;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -264,16 +266,22 @@ public class FeatureInstaller implements ConfigurationListener {
             if (!(dir instanceof String addonsDirectory) || addonsDirectory.isBlank()) {
                 return;
             }
-            String addonsPath = Path.of(addonsDirectory).toAbsolutePath().normalize().toString();
+            Path addonsPath = Path.of(addonsDirectory).toAbsolutePath().normalize();
             logger.debug("Checking JAR bundles of the add-ons folder '{}'", addonsPath);
             for (Bundle bundle : bundleContext.getBundles()) {
-                String location = bundle.getLocation();
-                if (!location.endsWith(".jar") || !location.contains(addonsPath)) {
+                if (!isJarInDirectory(bundle.getLocation(), addonsPath)) {
                     continue;
                 }
                 int state = bundle.getState();
                 BundleRevision revision = bundle.adapt(BundleRevision.class);
                 if (revision != null && (revision.getTypes() & BundleRevision.TYPE_FRAGMENT) != 0) {
+                    continue;
+                }
+                BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
+                if (startLevel == null || !startLevel.isPersistentlyStarted()) {
+                    // never started or explicitly stopped, respect that
+                    logger.debug("Bundle '{}' from the add-ons folder is not marked as started, nothing to do.",
+                            bundle.getSymbolicName());
                     continue;
                 }
                 if (state == Bundle.INSTALLED || state == Bundle.RESOLVED) {
@@ -292,6 +300,16 @@ public class FeatureInstaller implements ConfigurationListener {
             }
         } catch (Exception e) {
             logger.warn("Failed to check JAR bundles of the add-ons folder: {}", e.getMessage(), debugException(e));
+        }
+    }
+
+    private static boolean isJarInDirectory(String location, Path directory) {
+        try {
+            URI uri = URI.create(location);
+            return "file".equals(uri.getScheme()) && location.endsWith(".jar")
+                    && directory.equals(Path.of(uri).toAbsolutePath().normalize().getParent());
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 
