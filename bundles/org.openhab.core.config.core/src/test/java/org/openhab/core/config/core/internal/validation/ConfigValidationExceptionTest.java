@@ -141,6 +141,18 @@ public class ConfigValidationExceptionTest {
     }
 
     @Test
+    public void assertThatMessageKeysAreProvided() {
+        ConfigValidationException configValidationException = new ConfigValidationException(BUNDLE,
+                TRANSLATION_PROVIDER, ALL);
+
+        Map<String, String> keys = configValidationException.getValidationMessageKeys();
+
+        assertThat(keys.size(), is(2));
+        assertThat(keys.get(PARAM1), is(MessageKey.PARAMETER_REQUIRED.key));
+        assertThat(keys.get(PARAM2), is(MessageKey.MAX_VALUE_TXT_VIOLATED.key));
+    }
+
+    @Test
     public void assertThatNPEIsThrownForNullConfigValidationMessages() {
         assertThrows(NullPointerException.class,
                 () -> new ConfigValidationException(BUNDLE, TRANSLATION_PROVIDER, null));
