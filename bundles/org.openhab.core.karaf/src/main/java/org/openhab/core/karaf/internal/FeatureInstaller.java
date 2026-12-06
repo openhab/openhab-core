@@ -293,7 +293,7 @@ public class FeatureInstaller implements ConfigurationListener {
                     logger.info("Starting bundle '{}' ({}) from the add-ons folder, it was not active after add-on "
                             + "installation (state {}).", bundle.getSymbolicName(), bundle.getVersion(), state);
                     try {
-                        bundle.start();
+                        bundle.start(startLevel.isActivationPolicyUsed() ? Bundle.START_ACTIVATION_POLICY : 0);
                     } catch (Exception e) {
                         logger.warn("Failed to start bundle '{}' from the add-ons folder: {}", bundle.getSymbolicName(),
                                 e.getMessage(), debugException(e));
