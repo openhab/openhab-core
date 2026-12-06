@@ -24,7 +24,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.eclipse.jetty.client.InputStreamRequestContent;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
@@ -101,8 +100,9 @@ public class HttpUtilTest extends BaseHttpUtilTest {
         verify(httpClientMock).newRequest(URI.create(URL));
         verify(requestMock).method(HttpMethod.PATCH);
         verify(requestMock).timeout(500, TimeUnit.MILLISECONDS);
-        verify(requestMock).body(argThat(content -> content instanceof InputStreamRequestContent inputStreamContent
-                && "text/plain".equals(inputStreamContent.getContentType())));
+        // the length has to be known, otherwise Jetty sends the body with chunked transfer encoding
+        verify(requestMock).body(argThat(content -> "text/plain".equals(content.getContentType())
+                && content.getLength() == payload.getBytes(StandardCharsets.UTF_8).length));
         verify(requestMock).send();
     }
 }

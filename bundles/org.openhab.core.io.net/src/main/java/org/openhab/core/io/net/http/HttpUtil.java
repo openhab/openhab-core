@@ -31,10 +31,10 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.jetty.client.Authentication;
 import org.eclipse.jetty.client.AuthenticationStore;
 import org.eclipse.jetty.client.BasicAuthentication;
+import org.eclipse.jetty.client.BytesRequestContent;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.HttpProxy;
-import org.eclipse.jetty.client.InputStreamRequestContent;
 import org.eclipse.jetty.client.ProxyConfiguration;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.http.HttpHeader;
@@ -240,8 +240,14 @@ public class HttpUtil {
         // add content if a valid method is given ...
         if (content != null && (HttpMethod.POST.equals(method) || HttpMethod.PUT.equals(method)
                 || HttpMethod.PATCH.equals(method))) {
-            request.body(contentType != null ? new InputStreamRequestContent(contentType, content)
-                    : new InputStreamRequestContent(content));
+            // A stream body has no known length, so Jetty 12 would always send it with chunked transfer encoding,
+            // which many embedded devices cannot parse. Buffering it lets Jetty send a Content-Length header.
+            final byte[] body;
+            try (content) {
+                body = content.readAllBytes();
+            }
+            request.body(
+                    contentType != null ? new BytesRequestContent(contentType, body) : new BytesRequestContent(body));
         }
 
         if (LOGGER.isDebugEnabled()) {
