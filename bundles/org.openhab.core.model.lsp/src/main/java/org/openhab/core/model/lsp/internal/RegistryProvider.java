@@ -61,7 +61,7 @@ public class RegistryProvider implements Provider<IResourceServiceProvider.Regis
 
     @Override
     public synchronized IResourceServiceProvider.Registry get() {
-        IResourceServiceProvider.Registry registry = Objects.requireNonNullElse(this.registry, createRegistry());
+        IResourceServiceProvider.Registry registry = Objects.requireNonNullElseGet(this.registry, this::createRegistry);
         this.registry = registry;
         return registry;
     }

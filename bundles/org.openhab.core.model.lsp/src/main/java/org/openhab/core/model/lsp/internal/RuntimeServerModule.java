@@ -28,6 +28,7 @@ import org.eclipse.xtext.ide.server.concurrent.IRequestManager;
 import org.eclipse.xtext.ide.server.concurrent.RequestManager;
 import org.eclipse.xtext.resource.IContainer;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
+import org.eclipse.xtext.resource.XtextResourceSet;
 import org.eclipse.xtext.resource.containers.ProjectDescriptionBasedContainerManager;
 import org.openhab.core.OpenHAB;
 import org.openhab.core.model.script.ScriptServiceUtil;
@@ -59,6 +60,7 @@ public class RuntimeServerModule extends AbstractModule {
         bind(IRequestManager.class).to(RequestManager.class);
         bind(LanguageServer.class).to(LanguageServerImpl.class);
         bind(IResourceServiceProvider.Registry.class).toProvider(new RegistryProvider(scriptServiceUtil, scriptEngine));
+        bind(XtextResourceSet.class).to(ModelResourceSet.class);
         bind(IMultiRootWorkspaceConfigFactory.class).to(MultiRootWorkspaceConfigFactory.class);
         bind(IProjectDescriptionFactory.class).to(DefaultProjectDescriptionFactory.class);
         bind(IContainer.Manager.class).to(ProjectDescriptionBasedContainerManager.class);

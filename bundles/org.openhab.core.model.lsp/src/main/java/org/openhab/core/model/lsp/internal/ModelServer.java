@@ -23,6 +23,9 @@ import java.util.concurrent.Future;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
+import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.eclipse.lsp4j.launch.LSPLauncher;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.eclipse.xtext.ide.server.LanguageServerImpl;
@@ -115,12 +118,14 @@ public class ModelServer {
         }
     }
 
-    private void handleConnection(final Socket client) {
+    void handleConnection(final Socket client) {
         logger.debug("Client {} connected", client.getRemoteSocketAddress());
         try {
             LanguageServerImpl languageServer = injector.getInstance(LanguageServerImpl.class);
-            Launcher<LanguageClient> launcher = LSPLauncher.createServerLauncher(languageServer,
-                    client.getInputStream(), client.getOutputStream());
+            Launcher<LanguageClient> launcher = new LSPLauncher.Builder<LanguageClient>()
+                    .setLocalService(languageServer).setRemoteInterface(LanguageClient.class)
+                    .setInput(client.getInputStream()).setOutput(client.getOutputStream())
+                    .setExceptionHandler(ModelServer::toResponseError).create();
             languageServer.connect(launcher.getRemoteProxy());
             Future<?> future = launcher.startListening();
             future.get();
@@ -132,5 +137,16 @@ public class ModelServer {
             logger.error("Error running the Language Server", e);
         }
         logger.debug("Client {} disconnected", client.getRemoteSocketAddress());
+    }
+
+    /**
+     * Hides the stack trace of unexpected errors from clients, since it can contain the text of config files.
+     */
+    static ResponseError toResponseError(Throwable throwable) {
+        ResponseError error = RemoteEndpoint.DEFAULT_EXCEPTION_HANDLER.apply(throwable);
+        if (error.getCode() == ResponseErrorCode.InternalError.getValue()) {
+            error.setData(null);
+        }
+        return error;
     }
 }
