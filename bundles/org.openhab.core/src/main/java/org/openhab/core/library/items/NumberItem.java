@@ -170,6 +170,22 @@ public class NumberItem extends GenericItem implements MetadataAwareItem {
     }
 
     private @Nullable State getInternalState(State state) {
+        if (state instanceof UnDefType) {
+            return null;
+        }
+        State convertedState = convertNumberState(state);
+        if (convertedState == null && state instanceof QuantityType<?>) {
+            logger.warn("Failed to update item '{}' because '{}' could not be converted to the item unit '{}'", name,
+                    state, unit);
+        }
+        return convertedState;
+    }
+
+    @Nullable
+    State convertNumberState(State state) {
+        if (state instanceof UnDefType) {
+            return state;
+        }
         if (state instanceof QuantityType<?> quantityType) {
             if (dimension == null) {
                 // QuantityType update to a NumberItem without unit, strip unit
@@ -177,15 +193,9 @@ public class NumberItem extends GenericItem implements MetadataAwareItem {
             } else {
                 // QuantityType update to a NumberItem with unit, convert to item unit (if possible)
                 Unit<?> stateUnit = quantityType.getUnit();
-                State convertedState = (stateUnit.isCompatible(unit) || stateUnit.inverse().isCompatible(unit))
+                return (stateUnit.isCompatible(unit) || stateUnit.inverse().isCompatible(unit))
                         ? quantityType.toInvertibleUnit(unit)
                         : null;
-                if (convertedState != null) {
-                    return convertedState;
-                } else {
-                    logger.warn("Failed to update item '{}' because '{}' could not be converted to the item unit '{}'",
-                            name, state, unit);
-                }
             }
         } else if (state instanceof DecimalType decimalType) {
             if (dimension == null) {
@@ -201,14 +211,10 @@ public class NumberItem extends GenericItem implements MetadataAwareItem {
 
     @Override
     public void setState(State state, @Nullable String source) {
-        if (state instanceof DecimalType || state instanceof QuantityType<?>) {
-            State internalState = getInternalState(state);
-            if (internalState != null) {
-                applyState(internalState, source);
-            }
-        } else if (state instanceof UnDefType) {
-            applyState(state, source);
-        } else {
+        State internalState = state instanceof UnDefType ? state : getInternalState(state);
+        if (internalState != null) {
+            applyState(internalState, source);
+        } else if (!(state instanceof QuantityType<?>)) {
             logSetTypeError(state);
         }
     }

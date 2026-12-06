@@ -118,17 +118,21 @@ public class RollershutterItem extends GenericItem {
 
     @Override
     public void setState(State state, @Nullable String source) {
-        if (isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
-            // try conversion
-            State convertedState = state.as(PercentType.class);
-            if (convertedState != null) {
-                applyState(convertedState, source);
-            } else {
-                applyState(state, source);
-            }
+        State convertedState = convertRollershutterState(state);
+        if (convertedState != null) {
+            applyState(convertedState, source);
         } else {
             logSetTypeError(state);
         }
+    }
+
+    @Nullable
+    State convertRollershutterState(State state) {
+        if (!isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
+            return null;
+        }
+        State convertedState = state.as(PercentType.class);
+        return convertedState != null ? convertedState : state;
     }
 
     @Override

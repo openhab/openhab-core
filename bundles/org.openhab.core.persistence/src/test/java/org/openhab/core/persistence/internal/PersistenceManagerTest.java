@@ -48,9 +48,12 @@ import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.StringItem;
 import org.openhab.core.library.types.DecimalType;
+import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.persistence.FilterCriteria;
 import org.openhab.core.persistence.HistoricItem;
@@ -524,6 +527,32 @@ public class PersistenceManagerTest {
 
         // verify new restore future is properly created
         inOrder.verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time5));
+    }
+
+    @Test
+    public void storesOnlyAcceptedBindingTimeSeriesStates() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        DimmerItem dimmer = new DimmerItem("HistoricalDimmer");
+        dimmer.setState(PercentType.ZERO);
+        ZonedDateTime now = ZonedDateTime.now();
+        ZonedDateTime first = now.minusMinutes(3);
+        ZonedDateTime rejected = now.minusMinutes(2);
+        ZonedDateTime last = now.minusMinutes(1);
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(first.toInstant(), OnOffType.ON);
+        series.add(rejected.toInstant(), new DecimalType(50));
+        series.add(last.toInstant(), new PercentType(75));
+
+        manager.timeSeriesUpdated(dimmer, series);
+
+        verify(service).store(dimmer, first, PercentType.HUNDRED);
+        verify(service, never()).store(eq(dimmer), eq(rejected), any());
+        verify(service).store(dimmer, last, new PercentType(75));
+        assertThat(dimmer.getState(), is(PercentType.ZERO));
     }
 
     @Test

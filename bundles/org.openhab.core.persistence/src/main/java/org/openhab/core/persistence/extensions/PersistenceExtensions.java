@@ -32,6 +32,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
+import org.openhab.core.library.items.HistoricalStateConverter;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.QuantityType;
@@ -172,8 +173,8 @@ public class PersistenceExtensions {
         }
         PersistenceService service = getService(effectiveServiceId);
         if (service instanceof ModifiablePersistenceService modifiableService) {
-            modifiableService.store(item, timestamp, state, getAlias(item, effectiveServiceId));
-            if (manager != null) {
+            if (storeHistoricalState(modifiableService, item, timestamp, state, getAlias(item, effectiveServiceId))
+                    && manager != null) {
                 manager.handleExternalPersistenceDataChange(service, item);
             }
             return;
@@ -288,8 +289,8 @@ public class PersistenceExtensions {
         if (state != null) {
             internalPersist(item, timestamp, state, serviceId);
         } else {
-            LoggerFactory.getLogger(PersistenceExtensions.class).warn("State '{}' cannot be parsed for item '{}'.",
-                    stateString, item.getName());
+            LoggerFactory.getLogger(PersistenceExtensions.class)
+                    .warn("State '{}' cannot be parsed for item '{}' at '{}'.", stateString, item.getName(), timestamp);
         }
     }
 
@@ -324,20 +325,37 @@ public class PersistenceExtensions {
         TimeZoneProvider tzProvider = timeZoneProvider;
         ZoneId timeZone = tzProvider != null ? tzProvider.getTimeZone() : ZoneId.systemDefault();
         if (service instanceof ModifiablePersistenceService modifiableService) {
-            if (timeSeries.getPolicy() == TimeSeries.Policy.REPLACE) {
+            boolean changed = timeSeries.getPolicy() == TimeSeries.Policy.REPLACE;
+            if (changed) {
                 internalRemoveAllStatesBetween(item, timeSeries.getBegin().atZone(timeZone),
                         timeSeries.getEnd().atZone(timeZone), modifiableService, getAlias(item, effectiveServiceId));
             }
             String alias = getAlias(item, effectiveServiceId);
-            timeSeries.getStates()
-                    .forEach(s -> modifiableService.store(item, s.timestamp().atZone(timeZone), s.state(), alias));
-            if (manager != null) {
+            var entries = timeSeries.getStates().iterator();
+            while (entries.hasNext()) {
+                var entry = entries.next();
+                changed |= storeHistoricalState(modifiableService, item, entry.timestamp().atZone(timeZone),
+                        entry.state(), alias);
+            }
+            if (changed && manager != null) {
                 manager.handleExternalPersistenceDataChange(service, item);
             }
             return;
         }
         LoggerFactory.getLogger(PersistenceExtensions.class)
                 .warn("There is no modifiable persistence service registered with the id '{}'", effectiveServiceId);
+    }
+
+    private static boolean storeHistoricalState(ModifiablePersistenceService service, Item item,
+            ZonedDateTime timestamp, State state, @Nullable String alias) {
+        State converted = HistoricalStateConverter.convert(item, state);
+        if (converted == null) {
+            LoggerFactory.getLogger(PersistenceExtensions.class)
+                    .warn("Cannot persist state '{}' for item '{}' at '{}'.", state, item.getName(), timestamp);
+            return false;
+        }
+        service.store(item, timestamp, converted, alias);
+        return true;
     }
 
     /**

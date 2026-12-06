@@ -565,7 +565,14 @@ public abstract class GenericItem implements ActiveItem {
      * @return true if state is an acceptedDataType or subclass thereof
      */
     public boolean isAcceptedState(List<Class<? extends State>> acceptedDataTypes, State state) {
-        return acceptedDataTypes.stream().anyMatch(clazz -> clazz.isAssignableFrom(state.getClass()));
+        return acceptsStateType(acceptedDataTypes, state);
+    }
+
+    /**
+     * Checks whether a state is an instance of an accepted type, including its subclasses.
+     */
+    public static boolean acceptsStateType(List<Class<? extends State>> acceptedDataTypes, State state) {
+        return acceptedDataTypes.stream().anyMatch(type -> type.isInstance(state));
     }
 
     protected void logSetTypeError(State state) {

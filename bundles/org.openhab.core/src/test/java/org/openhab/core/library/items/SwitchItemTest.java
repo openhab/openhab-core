@@ -13,6 +13,7 @@
 package org.openhab.core.library.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,16 @@ import org.openhab.core.library.types.PercentType;
  */
 @NonNullByDefault
 public class SwitchItemTest {
+
+    @Test
+    public void acceptsSwitchStateWithoutUpdatingTheItem() {
+        SwitchItem item = new SwitchItem("Test");
+        item.setState(OnOffType.OFF);
+
+        assertEquals(OnOffType.ON, item.convertSwitchState(OnOffType.ON));
+        assertNull(item.convertSwitchState(new DecimalType(1)));
+        assertEquals(OnOffType.OFF, item.getState());
+    }
 
     @Test
     public void getAsPercentFromSwitch() {

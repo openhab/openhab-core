@@ -46,6 +46,7 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.ItemRegistryChangeListener;
 import org.openhab.core.items.StateChangeListener;
 import org.openhab.core.items.TimeSeriesListener;
+import org.openhab.core.library.items.HistoricalStateConverter;
 import org.openhab.core.persistence.FilterCriteria;
 import org.openhab.core.persistence.HistoricItem;
 import org.openhab.core.persistence.ModifiablePersistenceService;
@@ -386,8 +387,16 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                 }
                             }
                             // store time series
-                            timeSeries.getStates().forEach(e -> service.store(item,
-                                    e.timestamp().atZone(ZoneId.systemDefault()), e.state(), container.getAlias(item)));
+                            timeSeries.getStates().forEach(entry -> {
+                                ZonedDateTime timestamp = entry.timestamp().atZone(ZoneId.systemDefault());
+                                State converted = HistoricalStateConverter.convert(item, entry.state());
+                                if (converted == null) {
+                                    logger.warn("Cannot persist state '{}' for item '{}' at '{}'.", entry.state(),
+                                            item.getName(), timestamp);
+                                } else {
+                                    service.store(item, timestamp, converted, container.getAlias(item));
+                                }
+                            });
                             // update item states in the future
                             Instant now = Instant.now();
                             timeSeries.getStates().filter(s -> s.timestamp().isAfter(now)).findFirst().ifPresent(s -> {
