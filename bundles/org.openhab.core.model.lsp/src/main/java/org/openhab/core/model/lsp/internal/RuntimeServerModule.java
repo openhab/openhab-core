@@ -43,12 +43,14 @@ import com.google.inject.AbstractModule;
 @NonNullByDefault
 public class RuntimeServerModule extends AbstractModule {
 
-    private final ScriptServiceUtil scriptServiceUtil;
-    private final ScriptEngine scriptEngine;
+    private final RegistryProvider registryProvider;
 
     public RuntimeServerModule(ScriptServiceUtil scriptServiceUtil, ScriptEngine scriptEngine) {
-        this.scriptServiceUtil = scriptServiceUtil;
-        this.scriptEngine = scriptEngine;
+        this.registryProvider = new RegistryProvider(scriptServiceUtil, scriptEngine);
+    }
+
+    public RegistryProvider getRegistryProvider() {
+        return registryProvider;
     }
 
     @Override
@@ -58,7 +60,7 @@ public class RuntimeServerModule extends AbstractModule {
         bind(UriExtensions.class).toInstance(new MappingUriExtensions(OpenHAB.getConfigFolder()));
         bind(IRequestManager.class).to(RequestManager.class);
         bind(LanguageServer.class).to(LanguageServerImpl.class);
-        bind(IResourceServiceProvider.Registry.class).toProvider(new RegistryProvider(scriptServiceUtil, scriptEngine));
+        bind(IResourceServiceProvider.Registry.class).toProvider(registryProvider);
         bind(IMultiRootWorkspaceConfigFactory.class).to(MultiRootWorkspaceConfigFactory.class);
         bind(IProjectDescriptionFactory.class).to(DefaultProjectDescriptionFactory.class);
         bind(IContainer.Manager.class).to(ProjectDescriptionBasedContainerManager.class);

@@ -82,4 +82,6 @@ Fragment-Host: org.openhab.core.model.sitemap
 	org.glassfish.jaxb.core;version='[4.0.9,4.0.10)',\
 	org.glassfish.jaxb.runtime;version='[4.0.9,4.0.10)',\
 	org.glassfish.jaxb.txw2;version='[4.0.9,4.0.10)',\
-	org.ops4j.pax.web.pax-web-compatibility-servlet;version='[11.1.4,11.1.5)'
+	org.ops4j.pax.web.pax-web-compatibility-servlet;version='[11.1.4,11.1.5)',\
+	io.github.classgraph.classgraph;version='[4.8.192,4.8.193)',\
+	org.eclipse.xtext.common.types;version='[2.44.0,2.44.1)'
