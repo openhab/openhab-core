@@ -110,6 +110,7 @@ public class FeatureInstaller implements ConfigurationListener {
     private final EventPublisher eventPublisher;
     private final ScheduledExecutorService scheduler;
     private final AtomicBoolean processingConfigQueue = new AtomicBoolean();
+    private volatile boolean deactivated = false;
 
     private final LinkedBlockingQueue<Map<String, Object>> configQueue = new LinkedBlockingQueue<>();
 
@@ -140,6 +141,7 @@ public class FeatureInstaller implements ConfigurationListener {
 
     @Deactivate
     protected void deactivate() {
+        deactivated = true;
         scheduler.shutdown();
     }
 
@@ -269,6 +271,10 @@ public class FeatureInstaller implements ConfigurationListener {
             Path addonsPath = Path.of(addonsDirectory).toAbsolutePath().normalize();
             logger.debug("Checking JAR bundles of the add-ons folder '{}'", addonsPath);
             for (Bundle bundle : bundleContext.getBundles()) {
+                if (deactivated) {
+                    logger.debug("FeatureInstaller was deactivated, stopping the check of add-ons folder bundles.");
+                    return;
+                }
                 if (!isJarInDirectory(bundle.getLocation(), addonsPath)) {
                     continue;
                 }
