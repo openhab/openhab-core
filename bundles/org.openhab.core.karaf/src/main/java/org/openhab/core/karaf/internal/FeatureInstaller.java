@@ -55,7 +55,10 @@ import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
+import org.osgi.framework.Bundle;
+import org.osgi.framework.BundleContext;
 import org.osgi.framework.InvalidSyntaxException;
+import org.osgi.framework.wiring.BundleRevision;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.osgi.service.cm.ConfigurationEvent;
@@ -97,6 +100,7 @@ public class FeatureInstaller implements ConfigurationListener {
 
     private final Logger logger = LoggerFactory.getLogger(FeatureInstaller.class);
 
+    private final BundleContext bundleContext;
     private final ConfigurationAdmin configurationAdmin;
     private final FeaturesService featuresService;
     private final KarService karService;
@@ -115,9 +119,10 @@ public class FeatureInstaller implements ConfigurationListener {
     private @Nullable Map<String, Object> configMapCache;
 
     @Activate
-    public FeatureInstaller(final @Reference ConfigurationAdmin configurationAdmin,
+    public FeatureInstaller(final BundleContext bundleContext, final @Reference ConfigurationAdmin configurationAdmin,
             final @Reference FeaturesService featuresService, final @Reference KarService karService,
             final @Reference EventPublisher eventPublisher, Map<String, Object> config) {
+        this.bundleContext = bundleContext;
         this.configurationAdmin = configurationAdmin;
         this.featuresService = featuresService;
         this.karService = karService;
@@ -208,6 +213,8 @@ public class FeatureInstaller implements ConfigurationListener {
             logger.error("Failed to refresh bundles after processing config update", e);
         }
 
+        startAddonsFolderBundles();
+
         processingConfigQueue.set(false);
     }
 
@@ -236,6 +243,56 @@ public class FeatureInstaller implements ConfigurationListener {
 
     private @Nullable Exception debugException(Exception e) {
         return logger.isDebugEnabled() ? e : null;
+    }
+
+    /**
+     * Starts bundles installed from JAR files in the add-ons folder that are not active yet.
+     *
+     * Felix FileInstall installs and starts these JARs immediately, i.e. before the add-ons configured in addons.cfg
+     * are installed. A JAR importing packages of such an add-on stays unresolved and is not retried by FileInstall.
+     */
+    private void startAddonsFolderBundles() {
+        try {
+            Configuration[] configurations = configurationAdmin
+                    .listConfigurations("(service.factoryPid=org.apache.felix.fileinstall)");
+            if (configurations == null || configurations.length == 0) {
+                logger.debug("No FileInstall configuration found, not checking JAR bundles of the add-ons folder.");
+                return;
+            }
+            Dictionary<String, Object> felixProperties = configurations[0].getProperties();
+            Object dir = felixProperties == null ? null : felixProperties.get("felix.fileinstall.dir");
+            if (!(dir instanceof String addonsDirectory) || addonsDirectory.isBlank()) {
+                return;
+            }
+            String addonsPath = Path.of(addonsDirectory).toAbsolutePath().normalize().toString();
+            logger.debug("Checking JAR bundles of the add-ons folder '{}'", addonsPath);
+            for (Bundle bundle : bundleContext.getBundles()) {
+                String location = bundle.getLocation();
+                if (!location.endsWith(".jar") || !location.contains(addonsPath)) {
+                    continue;
+                }
+                int state = bundle.getState();
+                BundleRevision revision = bundle.adapt(BundleRevision.class);
+                if (revision != null && (revision.getTypes() & BundleRevision.TYPE_FRAGMENT) != 0) {
+                    continue;
+                }
+                if (state == Bundle.INSTALLED || state == Bundle.RESOLVED) {
+                    logger.info("Starting bundle '{}' ({}) from the add-ons folder, it was not active after add-on "
+                            + "installation (state {}).", bundle.getSymbolicName(), bundle.getVersion(), state);
+                    try {
+                        bundle.start();
+                    } catch (Exception e) {
+                        logger.warn("Failed to start bundle '{}' from the add-ons folder: {}", bundle.getSymbolicName(),
+                                e.getMessage(), debugException(e));
+                    }
+                } else {
+                    logger.debug("Bundle '{}' from the add-ons folder is in state {}, nothing to do.",
+                            bundle.getSymbolicName(), state);
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to check JAR bundles of the add-ons folder: {}", e.getMessage(), debugException(e));
+        }
     }
 
     private boolean allKarsInstalled() {
