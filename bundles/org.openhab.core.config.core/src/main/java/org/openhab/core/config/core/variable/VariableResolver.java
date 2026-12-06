@@ -58,13 +58,18 @@ public interface VariableResolver {
      * The resolver can call the listener from any thread. The listener can call {@link #resolve} before it returns,
      * so the resolver must not hold a lock that {@link #resolve} needs while it calls the listener.
      *
+     * <p>
+     * An implementation that overrides this method and keeps the listener must also override
+     * {@link #removeChangeListener(Runnable)}. Otherwise the listener stays registered after its removal.
+     *
      * @param listener the listener to add
      */
     default void addChangeListener(Runnable listener) {
     }
 
     /**
-     * Removes a listener added with {@link #addChangeListener(Runnable)}.
+     * Removes a listener added with {@link #addChangeListener(Runnable)}. The default implementation does nothing,
+     * which is correct only together with the default {@link #addChangeListener(Runnable)}.
      *
      * @param listener the listener to remove
      */
