@@ -58,9 +58,9 @@ import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
+import org.osgi.framework.Constants;
 import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.framework.startlevel.BundleStartLevel;
-import org.osgi.framework.wiring.BundleRevision;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.osgi.service.cm.ConfigurationEvent;
@@ -273,8 +273,7 @@ public class FeatureInstaller implements ConfigurationListener {
                     continue;
                 }
                 int state = bundle.getState();
-                BundleRevision revision = bundle.adapt(BundleRevision.class);
-                if (revision != null && (revision.getTypes() & BundleRevision.TYPE_FRAGMENT) != 0) {
+                if (bundle.getHeaders().get(Constants.FRAGMENT_HOST) != null) {
                     continue;
                 }
                 BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
