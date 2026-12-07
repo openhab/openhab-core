@@ -110,6 +110,7 @@ public class FeatureInstaller implements ConfigurationListener {
     private final ExecutorService bundleStartExecutor;
     private final AtomicBoolean processingConfigQueue = new AtomicBoolean();
     private volatile boolean deactivated = false;
+    private boolean refreshPending = false;
 
     private final LinkedBlockingQueue<Map<String, Object>> configQueue = new LinkedBlockingQueue<>();
 
@@ -210,14 +211,18 @@ public class FeatureInstaller implements ConfigurationListener {
             }
         }
 
-        // a failed installation resets the cache to retry later, the JAR bundles are checked after that retry
+        // a failed installation or refresh resets the cache to retry later,
+        // the JAR bundles are checked after that retry
         boolean applied = configMapCache != null;
         try {
-            if (changed) {
+            if (changed || refreshPending) {
                 featuresService.refreshFeatures(EnumSet.noneOf(FeaturesService.Option.class));
+                refreshPending = false;
             }
         } catch (Exception e) {
             logger.error("Failed to refresh bundles after processing config update", e);
+            refreshPending = true;
+            configMapCache = null; // make sure we retry
             applied = false;
         }
 
