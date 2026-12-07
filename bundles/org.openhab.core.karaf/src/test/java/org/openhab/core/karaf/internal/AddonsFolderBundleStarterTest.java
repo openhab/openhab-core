@@ -173,6 +173,19 @@ public class AddonsFolderBundleStarterTest {
         verify(second, never()).start(anyInt());
     }
 
+    @Test
+    public void continuesWithNextBundleIfBundleWasUninstalledDuringScan() throws Exception {
+        Bundle first = bundle(createJar(addonsDirectory, "a.jar"), Bundle.RESOLVED, true, true);
+        Bundle second = bundle(createJar(addonsDirectory, "b.jar"), Bundle.RESOLVED, true, true);
+        when(first.adapt(BundleStartLevel.class)).thenThrow(new IllegalStateException("uninstalled"));
+        bundles(first, second);
+
+        starter.startBundles(addonsDirectory);
+
+        verify(first, never()).start(anyInt());
+        verify(second).start(Bundle.START_ACTIVATION_POLICY);
+    }
+
     private Path createJar(Path directory, String name) throws IOException {
         return Files.createFile(directory.resolve(name));
     }

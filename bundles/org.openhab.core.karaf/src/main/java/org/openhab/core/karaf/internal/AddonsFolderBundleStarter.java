@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Constants;
@@ -54,7 +55,8 @@ class AddonsFolderBundleStarter {
      * Starts the bundles of JAR files in the given folder that are marked as started but are not active.
      *
      * Fragments, bundles which are not marked as started (e.g. stopped by the user) and bundles whose JAR file does not
-     * exist anymore are ignored. The activation policy of a bundle is preserved.
+     * exist anymore are ignored. The activation policy of a bundle is preserved. A bundle which cannot be handled, e.g.
+     * because it was uninstalled in the meantime, does not prevent the remaining bundles from being started.
      *
      * @param addonsDirectory the absolute and normalized add-ons folder
      */
@@ -65,32 +67,43 @@ class AddonsFolderBundleStarter {
                 logger.debug("Stopping the check of add-ons folder bundles, the add-on installer was deactivated.");
                 return;
             }
-            if (!isJarInDirectory(bundle.getLocation(), addonsDirectory)
-                    || bundle.getHeaders().get(Constants.FRAGMENT_HOST) != null) {
-                continue;
-            }
-            BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
-            if (startLevel == null || !startLevel.isPersistentlyStarted()) {
-                // never started or explicitly stopped, respect that
-                logger.debug("Bundle '{}' from the add-ons folder is not marked as started, nothing to do.",
-                        bundle.getSymbolicName());
-                continue;
-            }
-            int state = bundle.getState();
-            if (state != Bundle.INSTALLED && state != Bundle.RESOLVED) {
-                logger.debug("Bundle '{}' from the add-ons folder is in state {}, nothing to do.",
-                        bundle.getSymbolicName(), state);
-                continue;
-            }
-            logger.info("Starting bundle '{}' ({}) from the add-ons folder, it was not active after add-on "
-                    + "installation (state {}).", bundle.getSymbolicName(), bundle.getVersion(), state);
             try {
-                bundle.start(startLevel.isActivationPolicyUsed() ? Bundle.START_ACTIVATION_POLICY : 0);
+                startBundle(bundle, addonsDirectory);
+            } catch (IllegalStateException e) {
+                logger.debug("Skipping a bundle of the add-ons folder, it was uninstalled in the meantime: {}",
+                        e.getMessage());
             } catch (Exception e) {
                 logger.warn("Failed to start bundle '{}' from the add-ons folder: {}", bundle.getSymbolicName(),
-                        e.getMessage(), logger.isDebugEnabled() ? e : null);
+                        e.getMessage(), debugException(e));
             }
         }
+    }
+
+    private void startBundle(Bundle bundle, Path addonsDirectory) throws Exception {
+        if (!isJarInDirectory(bundle.getLocation(), addonsDirectory)
+                || bundle.getHeaders().get(Constants.FRAGMENT_HOST) != null) {
+            return;
+        }
+        @Nullable BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
+        if (startLevel == null || !startLevel.isPersistentlyStarted()) {
+            // never started or explicitly stopped, respect that
+            logger.debug("Bundle '{}' from the add-ons folder is not marked as started, nothing to do.",
+                    bundle.getSymbolicName());
+            return;
+        }
+        int state = bundle.getState();
+        if (state != Bundle.INSTALLED && state != Bundle.RESOLVED) {
+            logger.debug("Bundle '{}' from the add-ons folder is in state {}, nothing to do.",
+                    bundle.getSymbolicName(), state);
+            return;
+        }
+        logger.info("Starting bundle '{}' ({}) from the add-ons folder, it was not active after add-on "
+                + "installation (state {}).", bundle.getSymbolicName(), bundle.getVersion(), state);
+        bundle.start(startLevel.isActivationPolicyUsed() ? Bundle.START_ACTIVATION_POLICY : 0);
+    }
+
+    private @Nullable Exception debugException(Exception e) {
+        return logger.isDebugEnabled() ? e : null;
     }
 
     private static boolean isJarInDirectory(String location, Path directory) {
