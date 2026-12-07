@@ -311,8 +311,11 @@ public class FeatureInstaller implements ConfigurationListener {
     private static boolean isJarInDirectory(String location, Path directory) {
         try {
             URI uri = URI.create(location);
-            return "file".equals(uri.getScheme()) && location.endsWith(".jar")
-                    && directory.equals(Path.of(uri).toAbsolutePath().normalize().getParent());
+            if (!"file".equals(uri.getScheme()) || !location.endsWith(".jar")) {
+                return false;
+            }
+            Path jar = Path.of(uri).toAbsolutePath().normalize();
+            return directory.equals(jar.getParent()) && Files.isRegularFile(jar);
         } catch (IllegalArgumentException e) {
             return false;
         }
