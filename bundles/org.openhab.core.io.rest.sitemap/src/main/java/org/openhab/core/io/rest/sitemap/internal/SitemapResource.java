@@ -569,7 +569,7 @@ public class SitemapResource
         // This allows you to not disable proxy buffering in nginx and still have working sse
         response.addHeader(X_ACCEL_BUFFERING_HEADER, "no");
 
-        broadcaster.add(sseEventSink, sinkInfo);
+        broadcaster.add(sseEventSink, sinkInfo, request);
     }
 
     private PageDTO getPageBean(String sitemapName, String pageId, URI uri, Locale locale, boolean timeout,

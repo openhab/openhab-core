@@ -56,6 +56,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.security.RolesAllowed;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -180,15 +181,16 @@ public class SseResource implements RESTResource, SsePublisher {
     @Operation(operationId = "getEvents", summary = "Get events.", description = "Clients without the administrator role only receive Item, web audio, chat conversation and Channel trigger events.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "400", description = "Topic is empty or contains invalid characters") })
-    public void listen(@Context final SseEventSink sseEventSink, @Context final HttpServletResponse response,
-            @Context final SecurityContext securityContext,
+    public void listen(@Context final SseEventSink sseEventSink, @Context final HttpServletRequest request,
+            @Context final HttpServletResponse response, @Context final SecurityContext securityContext,
             @QueryParam("topics") @Parameter(description = "topics") String eventFilter) {
         if (!SseUtil.isValidTopicFilter(eventFilter)) {
             response.setStatus(Status.BAD_REQUEST.getStatusCode());
             return;
         }
 
-        topicBroadcaster.add(sseEventSink, new SseSinkTopicInfo(eventFilter, securityContext.isUserInRole(Role.ADMIN)));
+        topicBroadcaster.add(sseEventSink, new SseSinkTopicInfo(eventFilter, securityContext.isUserInRole(Role.ADMIN)),
+                request);
 
         addCommonResponseHeaders(response);
     }
@@ -209,9 +211,10 @@ public class SseResource implements RESTResource, SsePublisher {
     @Produces(MediaType.SERVER_SENT_EVENTS)
     @Operation(operationId = "initNewStateTacker", summary = "Initiates a new item state tracker connection", responses = {
             @ApiResponse(responseCode = "200", description = "OK") })
-    public void getStateEvents(@Context final SseEventSink sseEventSink, @Context final HttpServletResponse response) {
+    public void getStateEvents(@Context final SseEventSink sseEventSink, @Context final HttpServletRequest request,
+            @Context final HttpServletResponse response) {
         final SseSinkItemInfo sinkItemInfo = new SseSinkItemInfo();
-        itemStatesBroadcaster.add(sseEventSink, sinkItemInfo);
+        itemStatesBroadcaster.add(sseEventSink, sinkItemInfo, request);
 
         addCommonResponseHeaders(response);
 

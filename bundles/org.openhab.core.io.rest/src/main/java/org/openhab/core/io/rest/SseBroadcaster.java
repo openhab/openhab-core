@@ -28,6 +28,9 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import jakarta.servlet.AsyncEvent;
+import jakarta.servlet.AsyncListener;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.sse.OutboundSseEvent;
 import jakarta.ws.rs.sse.SseEventSink;
 
@@ -36,6 +39,7 @@ import jakarta.ws.rs.sse.SseEventSink;
  * connection.
  *
  * @author Markus Rathgeb - Initial contribution
+ * @author Holger Friedrich - Close sinks when the servlet container reports a failed request
  *
  * @param <I> the type of the SSE event sink specific information
  */
@@ -61,6 +65,47 @@ public class SseBroadcaster<@NonNull I> implements Closeable {
 
     public @Nullable I add(final SseEventSink sink, final I info) {
         return sinks.put(sink, info);
+    }
+
+    /**
+     * Adds a sink and closes and removes it as soon as the servlet container reports that its request failed or
+     * timed out.
+     * <p>
+     * The container can learn that a client is gone before the next event is sent, e.g. when the client resets an
+     * HTTP/2 stream. It then completes the exchange, and a later write to the sink reaches an already completed
+     * response. Closing the sink while the container still reports the failure avoids that write.
+     *
+     * @param sink the SSE event sink
+     * @param info the sink specific information
+     * @param request the request the sink belongs to, which has to be the one handled by the calling thread
+     * @return the information previously associated with the sink, or {@code null} if there was none
+     */
+    public @Nullable I add(final SseEventSink sink, final I info, final HttpServletRequest request) {
+        final @Nullable I previous = add(sink, info);
+        if (request.isAsyncStarted()) {
+            request.getAsyncContext().addListener(new AsyncListener() {
+                @Override
+                public void onError(@Nullable AsyncEvent event) {
+                    logger.debug("Request of SSE event sink failed");
+                    closeAndRemove(sink);
+                }
+
+                @Override
+                public void onTimeout(@Nullable AsyncEvent event) {
+                    logger.debug("Request of SSE event sink timed out");
+                    closeAndRemove(sink);
+                }
+
+                @Override
+                public void onComplete(@Nullable AsyncEvent event) {
+                }
+
+                @Override
+                public void onStartAsync(@Nullable AsyncEvent event) {
+                }
+            });
+        }
+        return previous;
     }
 
     public @Nullable I remove(final SseEventSink sink) {
@@ -120,6 +165,10 @@ public class SseBroadcaster<@NonNull I> implements Closeable {
     private void handleSendFailure(final SseEventSink sink, final Throwable throwable) {
         logger.debug("Sending event to sink failed", throwable);
 
+        closeAndRemove(sink);
+    }
+
+    private void closeAndRemove(final SseEventSink sink) {
         close(sink);
 
         // We are using a concurrent collection, so we are allowed to modify the collection asynchronous (we
