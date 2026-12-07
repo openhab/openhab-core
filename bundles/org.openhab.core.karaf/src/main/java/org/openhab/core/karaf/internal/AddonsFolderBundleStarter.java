@@ -84,7 +84,8 @@ class AddonsFolderBundleStarter {
                 || bundle.getHeaders().get(Constants.FRAGMENT_HOST) != null) {
             return;
         }
-        @Nullable BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
+        @Nullable
+        BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
         if (startLevel == null || !startLevel.isPersistentlyStarted()) {
             // never started or explicitly stopped, respect that
             logger.debug("Bundle '{}' from the add-ons folder is not marked as started, nothing to do.",
@@ -93,8 +94,8 @@ class AddonsFolderBundleStarter {
         }
         int state = bundle.getState();
         if (state != Bundle.INSTALLED && state != Bundle.RESOLVED) {
-            logger.debug("Bundle '{}' from the add-ons folder is in state {}, nothing to do.",
-                    bundle.getSymbolicName(), state);
+            logger.debug("Bundle '{}' from the add-ons folder is in state {}, nothing to do.", bundle.getSymbolicName(),
+                    state);
             return;
         }
         logger.info("Starting bundle '{}' ({}) from the add-ons folder, it was not active after add-on "
