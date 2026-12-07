@@ -16,7 +16,6 @@ import static java.util.function.Predicate.not;
 
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -33,8 +32,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -56,11 +57,8 @@ import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
-import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
-import org.osgi.framework.Constants;
 import org.osgi.framework.InvalidSyntaxException;
-import org.osgi.framework.startlevel.BundleStartLevel;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.osgi.service.cm.ConfigurationEvent;
@@ -102,13 +100,14 @@ public class FeatureInstaller implements ConfigurationListener {
 
     private final Logger logger = LoggerFactory.getLogger(FeatureInstaller.class);
 
-    private final BundleContext bundleContext;
+    private final AddonsFolderBundleStarter bundleStarter;
     private final ConfigurationAdmin configurationAdmin;
     private final FeaturesService featuresService;
     private final KarService karService;
     private final KarExtractionTracker karExtractionTracker;
     private final EventPublisher eventPublisher;
     private final ScheduledExecutorService scheduler;
+    private final ExecutorService bundleStartExecutor;
     private final AtomicBoolean processingConfigQueue = new AtomicBoolean();
     private volatile boolean deactivated = false;
 
@@ -125,7 +124,7 @@ public class FeatureInstaller implements ConfigurationListener {
     public FeatureInstaller(final BundleContext bundleContext, final @Reference ConfigurationAdmin configurationAdmin,
             final @Reference FeaturesService featuresService, final @Reference KarService karService,
             final @Reference EventPublisher eventPublisher, Map<String, Object> config) {
-        this.bundleContext = bundleContext;
+        this.bundleStarter = new AddonsFolderBundleStarter(bundleContext, () -> deactivated);
         this.configurationAdmin = configurationAdmin;
         this.featuresService = featuresService;
         this.karService = karService;
@@ -133,6 +132,7 @@ public class FeatureInstaller implements ConfigurationListener {
         this.eventPublisher = eventPublisher;
 
         scheduler = Executors.newSingleThreadScheduledExecutor(new NamedThreadFactory("karaf-addons"));
+        bundleStartExecutor = Executors.newSingleThreadExecutor(new NamedThreadFactory("karaf-addons-jars"));
         setOnlineRepoUrl();
         modified(config);
 
@@ -143,6 +143,7 @@ public class FeatureInstaller implements ConfigurationListener {
     protected void deactivate() {
         deactivated = true;
         scheduler.shutdown();
+        bundleStartExecutor.shutdown();
     }
 
     @Modified
@@ -217,9 +218,13 @@ public class FeatureInstaller implements ConfigurationListener {
             logger.error("Failed to refresh bundles after processing config update", e);
         }
 
-        startAddonsFolderBundles();
-
         processingConfigQueue.set(false);
+
+        try {
+            bundleStartExecutor.execute(this::startAddonsFolderBundles);
+        } catch (RejectedExecutionException e) {
+            logger.debug("Not checking JAR bundles of the add-ons folder, the add-on installer is deactivated.");
+        }
     }
 
     public void addAddon(String type, String id) {
@@ -268,56 +273,9 @@ public class FeatureInstaller implements ConfigurationListener {
             if (!(dir instanceof String addonsDirectory) || addonsDirectory.isBlank()) {
                 return;
             }
-            Path addonsPath = Path.of(addonsDirectory).toAbsolutePath().normalize();
-            logger.debug("Checking JAR bundles of the add-ons folder '{}'", addonsPath);
-            for (Bundle bundle : bundleContext.getBundles()) {
-                if (deactivated) {
-                    logger.debug("FeatureInstaller was deactivated, stopping the check of add-ons folder bundles.");
-                    return;
-                }
-                if (!isJarInDirectory(bundle.getLocation(), addonsPath)) {
-                    continue;
-                }
-                int state = bundle.getState();
-                if (bundle.getHeaders().get(Constants.FRAGMENT_HOST) != null) {
-                    continue;
-                }
-                BundleStartLevel startLevel = bundle.adapt(BundleStartLevel.class);
-                if (startLevel == null || !startLevel.isPersistentlyStarted()) {
-                    // never started or explicitly stopped, respect that
-                    logger.debug("Bundle '{}' from the add-ons folder is not marked as started, nothing to do.",
-                            bundle.getSymbolicName());
-                    continue;
-                }
-                if (state == Bundle.INSTALLED || state == Bundle.RESOLVED) {
-                    logger.info("Starting bundle '{}' ({}) from the add-ons folder, it was not active after add-on "
-                            + "installation (state {}).", bundle.getSymbolicName(), bundle.getVersion(), state);
-                    try {
-                        bundle.start(startLevel.isActivationPolicyUsed() ? Bundle.START_ACTIVATION_POLICY : 0);
-                    } catch (Exception e) {
-                        logger.warn("Failed to start bundle '{}' from the add-ons folder: {}", bundle.getSymbolicName(),
-                                e.getMessage(), debugException(e));
-                    }
-                } else {
-                    logger.debug("Bundle '{}' from the add-ons folder is in state {}, nothing to do.",
-                            bundle.getSymbolicName(), state);
-                }
-            }
+            bundleStarter.startBundles(Path.of(addonsDirectory).toAbsolutePath().normalize());
         } catch (Exception e) {
             logger.warn("Failed to check JAR bundles of the add-ons folder: {}", e.getMessage(), debugException(e));
-        }
-    }
-
-    private static boolean isJarInDirectory(String location, Path directory) {
-        try {
-            URI uri = URI.create(location);
-            if (!"file".equals(uri.getScheme()) || !location.endsWith(".jar")) {
-                return false;
-            }
-            Path jar = Path.of(uri).toAbsolutePath().normalize();
-            return directory.equals(jar.getParent()) && Files.isRegularFile(jar);
-        } catch (IllegalArgumentException e) {
-            return false;
         }
     }
 
