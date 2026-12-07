@@ -51,6 +51,7 @@ import jakarta.ws.rs.core.SecurityContext;
 @Component(immediate = true, service = { PCMWebSocketAdapter.class, WebSocketAdapter.class })
 public class PCMWebSocketAdapter implements WebSocketAdapter {
     public static final String ADAPTER_ID = "audio-pcm";
+    private static final String COMPRESSION_EXTENSION = "permessage-deflate";
 
     private final Logger logger = LoggerFactory.getLogger(PCMWebSocketAdapter.class);
     private final ScheduledExecutorService executor = ThreadPoolManager.getScheduledPool("audio-pcm-websocket");
@@ -103,6 +104,9 @@ public class PCMWebSocketAdapter implements WebSocketAdapter {
     public @Nullable Object createWebSocket(JettyServerUpgradeRequest servletUpgradeRequest,
             JettyServerUpgradeResponse servletUpgradeResponse, SecurityContext securityContext) {
         logger.debug("creating connection");
+        // Removes compression which can cause audio streams to fail
+        servletUpgradeResponse.setExtensions(servletUpgradeResponse.getExtensions().stream()
+                .filter(extension -> !COMPRESSION_EXTENSION.equals(extension.getName())).toList());
         return new PCMWebSocketConnection(this, executor);
     }
 
