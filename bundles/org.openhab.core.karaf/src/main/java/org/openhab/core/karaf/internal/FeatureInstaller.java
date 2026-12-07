@@ -210,16 +210,23 @@ public class FeatureInstaller implements ConfigurationListener {
             }
         }
 
+        // a failed installation resets the cache to retry later, the JAR bundles are checked after that retry
+        boolean applied = configMapCache != null;
         try {
             if (changed) {
                 featuresService.refreshFeatures(EnumSet.noneOf(FeaturesService.Option.class));
             }
         } catch (Exception e) {
             logger.error("Failed to refresh bundles after processing config update", e);
+            applied = false;
         }
 
         processingConfigQueue.set(false);
 
+        if (!applied) {
+            logger.debug("Not checking JAR bundles of the add-ons folder, the add-on installation is not complete.");
+            return;
+        }
         try {
             bundleStartExecutor.execute(this::startAddonsFolderBundles);
         } catch (RejectedExecutionException e) {
