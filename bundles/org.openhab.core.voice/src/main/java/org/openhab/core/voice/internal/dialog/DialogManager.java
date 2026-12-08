@@ -99,6 +99,7 @@ public interface DialogManager {
      *
      * @param registration dialog registration
      * @throws IllegalStateException if the registration already exists
+     * @throws IllegalArgumentException if the registration has an invalid conversation id
      */
     void registerDialog(DialogRegistration registration) throws IllegalStateException;
 

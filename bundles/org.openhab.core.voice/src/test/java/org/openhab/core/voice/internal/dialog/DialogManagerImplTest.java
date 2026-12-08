@@ -214,6 +214,19 @@ public class DialogManagerImplTest {
     }
 
     @Test
+    public void registerDialogRejectsInvalidConversationId() {
+        DialogRegistration reg = new DialogRegistration("source-1", "sink-1");
+        reg.conversationId = "kitchen.panel";
+
+        assertThrows(IllegalArgumentException.class, () -> dialogManager.registerDialog(reg));
+        assertEquals(0, dialogManager.getDialogRegistrations().size());
+
+        reg.conversationId = "kitchen-panel";
+        dialogManager.registerDialog(reg);
+        assertEquals(1, dialogManager.getDialogRegistrations().size());
+    }
+
+    @Test
     public void unregisterDialogRemovesFromStorage() {
         DialogRegistration reg = new DialogRegistration("source-1", "sink-1");
 

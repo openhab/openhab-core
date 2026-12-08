@@ -204,7 +204,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
                     }
                     try {
                         voiceManager.registerDialog(dialogRegistration);
-                    } catch (IllegalStateException e) {
+                    } catch (IllegalStateException | IllegalArgumentException e) {
                         console.println(Objects.requireNonNullElse(e.getMessage(),
                                 "An error occurred while registering the dialog"));
                     }

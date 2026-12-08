@@ -153,8 +153,7 @@ public interface VoiceManager {
      *
      * @param text The text to interpret
      * @param args instance of {@link InterpretationArguments} with the options for this execution.
-     * @throws InterpretationException when unable to succeed, e.g. because a new conversation would have to be
-     *             created with an ID not matching
+     * @throws InterpretationException when unable to succeed, e.g. because the conversation ID doesn't match
      *             {@link org.openhab.core.voice.text.conversation.ConversationManager#CONVERSATION_ID_REGEX}.
      * @return a human language response
      */
@@ -242,6 +241,8 @@ public interface VoiceManager {
      *
      * @param registration with the desired services ids and options for the dialog
      * @throws IllegalStateException if there is another registration for the same source
+     * @throws IllegalArgumentException if the registration has a non-blank conversation id that doesn't match
+     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#CONVERSATION_ID_REGEX}
      */
     void registerDialog(DialogRegistration registration) throws IllegalStateException;
 

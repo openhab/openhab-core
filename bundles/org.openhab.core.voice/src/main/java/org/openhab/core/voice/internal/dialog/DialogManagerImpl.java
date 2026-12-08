@@ -48,6 +48,7 @@ import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.internal.VoiceI18nProvider;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
 import org.openhab.core.voice.internal.text.InterpretationService;
+import org.openhab.core.voice.internal.text.conversation.ConversationManagerImpl;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.stt.STTServiceRegistry;
@@ -425,6 +426,10 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
 
     @Override
     public void registerDialog(DialogRegistration registration) throws IllegalStateException {
+        String conversationId = registration.conversationId;
+        if (conversationId != null) {
+            ConversationManagerImpl.validateConversationId(conversationId);
+        }
         synchronized (dialogRegistrationStorage) {
             if (dialogRegistrationStorage.containsKey(registration.sourceId)) {
                 throw new IllegalStateException(
