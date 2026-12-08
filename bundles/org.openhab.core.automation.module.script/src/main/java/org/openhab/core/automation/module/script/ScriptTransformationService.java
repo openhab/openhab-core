@@ -17,8 +17,11 @@ import static org.openhab.core.automation.module.script.profile.ScriptProfileFac
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -130,7 +133,7 @@ public class ScriptTransformationService
         if (configMatcher.matches()) {
             inlineScript = configMatcher.group("inlineScript");
             // prefix with | to avoid clashing with a real filename
-            scriptUid = "|" + Integer.toString(inlineScript.hashCode());
+            scriptUid = "|" + sha256Hex(inlineScript);
         } else {
             configMatcher = SCRIPT_CONFIG_PATTERN.matcher(function);
             if (!configMatcher.matches()) {
@@ -226,6 +229,16 @@ public class ScriptTransformationService
             }
         } finally {
             scriptRecord.lock.unlock();
+        }
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 MessageDigest not available", e);
         }
     }
 
