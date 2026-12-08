@@ -13,7 +13,7 @@
 package org.openhab.core.io.rest.sse;
 
 import static org.openhab.core.io.rest.sse.internal.SseSinkItemInfo.*;
-import static org.openhab.core.io.rest.sse.internal.SseSinkTopicInfo.matchesTopic;
+import static org.openhab.core.io.rest.sse.internal.SseSinkTopicInfo.*;
 
 import java.io.IOException;
 import java.util.Optional;
@@ -69,6 +69,7 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
+import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.sse.OutboundSseEvent;
 import jakarta.ws.rs.sse.Sse;
 import jakarta.ws.rs.sse.SseEventSink;
@@ -176,17 +177,18 @@ public class SseResource implements RESTResource, SsePublisher {
 
     @GET
     @Produces(MediaType.SERVER_SENT_EVENTS)
-    @Operation(operationId = "getEvents", summary = "Get all events.", responses = {
+    @Operation(operationId = "getEvents", summary = "Get events.", description = "Clients without the administrator role only receive Item, web audio, chat conversation and Channel trigger events.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "400", description = "Topic is empty or contains invalid characters") })
     public void listen(@Context final SseEventSink sseEventSink, @Context final HttpServletResponse response,
+            @Context final SecurityContext securityContext,
             @QueryParam("topics") @Parameter(description = "topics") String eventFilter) {
         if (!SseUtil.isValidTopicFilter(eventFilter)) {
             response.setStatus(Status.BAD_REQUEST.getStatusCode());
             return;
         }
 
-        topicBroadcaster.add(sseEventSink, new SseSinkTopicInfo(eventFilter));
+        topicBroadcaster.add(sseEventSink, new SseSinkTopicInfo(eventFilter, securityContext.isUserInRole(Role.ADMIN)));
 
         addCommonResponseHeaders(response);
     }
@@ -195,7 +197,7 @@ public class SseResource implements RESTResource, SsePublisher {
         final EventDTO eventDTO = SseUtil.buildDTO(event);
         final OutboundSseEvent sseEvent = SseUtil.buildEvent(sse.newEventBuilder(), eventDTO);
 
-        topicBroadcaster.sendIf(sseEvent, matchesTopic(eventDTO.topic));
+        topicBroadcaster.sendIf(sseEvent, matchesTopic(eventDTO.topic).and(mayReceive(eventDTO.type)));
     }
 
     /**

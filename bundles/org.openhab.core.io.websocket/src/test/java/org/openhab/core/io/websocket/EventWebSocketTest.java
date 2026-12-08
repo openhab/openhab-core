@@ -24,6 +24,7 @@ import static org.openhab.core.io.websocket.event.EventWebSocket.WEBSOCKET_TOPIC
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.time.Instant;
 import java.util.Objects;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -37,6 +38,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.events.AbstractEvent;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.io.websocket.event.EventDTO;
@@ -48,6 +50,7 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.events.ItemEventFactory;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.types.DecimalType;
+import org.openhab.core.types.TimeSeries;
 
 import com.google.gson.Gson;
 
@@ -56,6 +59,7 @@ import com.google.gson.Gson;
  *
  * @author Jan N. Klug - Initial contribution
  * @author Florian Hotze - Add topic filter tests
+ * @author Dan Cunningham - Add tests for clients without the administrator role
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -66,6 +70,8 @@ public class EventWebSocketTest {
     private static final String TEST_ITEM_NAME = "testItem";
     private static final String REX_TEST_ITEM_NAME = "rexTestItem";
     private static final NumberItem TEST_ITEM = new NumberItem(TEST_ITEM_NAME);
+    private static final String THING_ADDED_EVENT = "ThingAddedEvent";
+    private static final String THING_ADDED_PAYLOAD = "{\"configuration\":{\"password\":\"secret\"}}";
 
     private Gson gson = new Gson();
 
@@ -80,7 +86,7 @@ public class EventWebSocketTest {
     @BeforeEach
     public void setup() throws ItemNotFoundException {
         itemEventUtility = new ItemEventUtility(gson, itemRegistry);
-        eventWebSocket = new EventWebSocket(gson, servlet, itemEventUtility, eventPublisher);
+        eventWebSocket = new EventWebSocket(gson, servlet, itemEventUtility, eventPublisher, false);
 
         when(session.getRemoteSocketAddress()).thenReturn(new InetSocketAddress(47115));
 
@@ -149,6 +155,31 @@ public class EventWebSocketTest {
     }
 
     @Test
+    public void timeSeriesEventFromUserNotPublishedAndResponseSent() throws IOException {
+        Event timeSeriesEvent = ItemEventFactory.createTimeSeriesEvent(TEST_ITEM_NAME, createTimeSeries(),
+                REMOTE_WEBSOCKET_IMPLEMENTATION);
+        EventDTO eventDTO = new EventDTO(timeSeriesEvent);
+        eventDTO.eventId = "id-1";
+        EventDTO expectedResponse = new EventDTO(WEBSOCKET_EVENT_TYPE, WEBSOCKET_TOPIC_PREFIX + "response/failed",
+                "Processing error: ItemTimeSeriesEvent requires the administrator role.", null, eventDTO.eventId);
+
+        assertEventProcessing(eventDTO, null, expectedResponse);
+    }
+
+    @Test
+    public void timeSeriesEventFromAdminIsPublishedAndConfirmed() throws IOException {
+        eventWebSocket = openWebSocket(true);
+        Event expectedEvent = ItemEventFactory.createTimeSeriesEvent(TEST_ITEM_NAME, createTimeSeries(),
+                REMOTE_WEBSOCKET_IMPLEMENTATION);
+        EventDTO eventDTO = new EventDTO(expectedEvent);
+        eventDTO.eventId = "id-1";
+        EventDTO expectedResponse = new EventDTO(WEBSOCKET_EVENT_TYPE, WEBSOCKET_TOPIC_PREFIX + "response/success", "",
+                null, eventDTO.eventId);
+
+        assertEventProcessing(eventDTO, expectedEvent, expectedResponse);
+    }
+
+    @Test
     public void illegalStateEventNotPublishedAndResponseSent() throws IOException {
         Event expectedEvent = ItemEventFactory.createStateEvent(TEST_ITEM_NAME, DecimalType.ZERO,
                 REMOTE_WEBSOCKET_IMPLEMENTATION);
@@ -197,6 +228,85 @@ public class EventWebSocketTest {
         EventDTO eventDTO = new EventDTO(event);
 
         verify(session).sendText(eq(gson.toJson(eventDTO)), any());
+    }
+
+    @Test
+    public void thingAndUnknownEventsFromBusNotSentToUser() throws IOException {
+        eventWebSocket
+                .processEvent(createEvent(THING_ADDED_EVENT, "openhab/things/test:thing:1/added", THING_ADDED_PAYLOAD));
+        eventWebSocket.processEvent(createEvent("SomeFutureEvent", "openhab/future/1/added", "{}"));
+
+        verify(session, never()).sendText(any(), any());
+    }
+
+    @Test
+    public void thingEventFromBusSentToAdmin() throws IOException {
+        EventWebSocket adminWebSocket = openWebSocket(true);
+        Event event = createEvent(THING_ADDED_EVENT, "openhab/things/test:thing:1/added", THING_ADDED_PAYLOAD);
+
+        adminWebSocket.processEvent(event);
+
+        verify(session).sendText(eq(gson.toJson(new EventDTO(event))), any());
+    }
+
+    @Test
+    public void actorsRemovedFromSourceForUser() throws IOException {
+        Event event = ItemEventFactory.createCommandEvent(TEST_ITEM_NAME, DecimalType.ZERO,
+                "org.openhab.ui=>org.openhab.core.io.rest$alice=>org.openhab.core.thing$binding:type:id:channel");
+        EventDTO expectedEventDTO = new EventDTO(event);
+        expectedEventDTO.source = "org.openhab.ui=>org.openhab.core.io.rest=>org.openhab.core.thing";
+
+        eventWebSocket.processEvent(event);
+
+        verify(session).sendText(eq(gson.toJson(expectedEventDTO)), any());
+    }
+
+    @Test
+    public void actorsKeptInSourceForAdmin() throws IOException {
+        EventWebSocket adminWebSocket = openWebSocket(true);
+        Event event = ItemEventFactory.createCommandEvent(TEST_ITEM_NAME, DecimalType.ZERO,
+                "org.openhab.core.io.rest$alice");
+
+        adminWebSocket.processEvent(event);
+
+        verify(session).sendText(eq(gson.toJson(new EventDTO(event))), any());
+    }
+
+    @Test
+    public void sourceFilterOfUserStillHidesOwnEventsWithActor() throws IOException {
+        String source = REMOTE_WEBSOCKET_IMPLEMENTATION + "$abc";
+        setSourceFilter(eventWebSocket, source);
+
+        eventWebSocket.processEvent(ItemEventFactory.createStateEvent(TEST_ITEM_NAME, DecimalType.ZERO, source));
+
+        verify(session, never()).sendText(any(), any());
+    }
+
+    @Test
+    public void sourceFilterOfUserIgnoresActors() throws IOException {
+        setSourceFilter(eventWebSocket, "org.openhab.core.io.rest$alice");
+
+        eventWebSocket.processEvent(ItemEventFactory.createCommandEvent(TEST_ITEM_NAME, DecimalType.ZERO,
+                "org.openhab.core.io.rest$alice"));
+        eventWebSocket.processEvent(ItemEventFactory.createCommandEvent(TEST_ITEM_NAME, new DecimalType(1),
+                "org.openhab.core.io.rest$bob"));
+
+        verify(session, never()).sendText(any(), any());
+    }
+
+    @Test
+    public void sourceFilterOfAdminComparesFullSource() throws IOException {
+        EventWebSocket adminWebSocket = openWebSocket(true);
+        setSourceFilter(adminWebSocket, "org.openhab.core.io.rest$alice");
+
+        adminWebSocket.processEvent(ItemEventFactory.createCommandEvent(TEST_ITEM_NAME, DecimalType.ZERO,
+                "org.openhab.core.io.rest$alice"));
+        Event fromBob = ItemEventFactory.createCommandEvent(TEST_ITEM_NAME, new DecimalType(1),
+                "org.openhab.core.io.rest$bob");
+        adminWebSocket.processEvent(fromBob);
+
+        verify(session).sendText(any(), any());
+        verify(session).sendText(eq(gson.toJson(new EventDTO(fromBob))), any());
     }
 
     @Test
@@ -355,6 +465,35 @@ public class EventWebSocketTest {
         event = ItemEventFactory.createCommandEvent(TEST_ITEM_NAME, DecimalType.ZERO, REMOTE_WEBSOCKET_IMPLEMENTATION);
         eventWebSocket.processEvent(event);
         verify(session, times(2)).sendText(any(), any());
+    }
+
+    private EventWebSocket openWebSocket(boolean admin) {
+        EventWebSocket webSocket = new EventWebSocket(gson, servlet, itemEventUtility, eventPublisher, admin);
+        webSocket.onOpen(session);
+        return webSocket;
+    }
+
+    private void setSourceFilter(EventWebSocket webSocket, String source) {
+        EventDTO filter = new EventDTO(WEBSOCKET_EVENT_TYPE, WEBSOCKET_TOPIC_PREFIX + "filter/source",
+                "[\"" + source + "\"]", null, null);
+        webSocket.onText(gson.toJson(filter));
+        clearInvocations(session);
+    }
+
+    private static Event createEvent(String type, String topic, String payload) {
+        return new AbstractEvent(topic, payload, null) {
+            @Override
+            public String getType() {
+                return type;
+            }
+        };
+    }
+
+    private static TimeSeries createTimeSeries() {
+        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.REPLACE);
+        timeSeries.add(Instant.parse("2020-01-01T00:00:00Z"), DecimalType.ZERO);
+        timeSeries.add(Instant.parse("2030-01-01T00:00:00Z"), new DecimalType(1));
+        return timeSeries;
     }
 
     private void assertEventProcessing(EventDTO incoming, @Nullable Event expectedEvent,

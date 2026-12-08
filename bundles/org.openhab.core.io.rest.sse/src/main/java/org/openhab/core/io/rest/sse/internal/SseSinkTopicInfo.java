@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.function.Predicate;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.openhab.core.io.rest.EventStreamAccess;
 import org.openhab.core.io.rest.sse.internal.util.SseUtil;
 
 /**
@@ -27,12 +28,18 @@ import org.openhab.core.io.rest.sse.internal.util.SseUtil;
 public class SseSinkTopicInfo {
 
     private final List<String> regexFilters;
+    private final boolean admin;
 
-    public SseSinkTopicInfo(String topicFilter) {
+    public SseSinkTopicInfo(String topicFilter, boolean admin) {
         this.regexFilters = SseUtil.convertToRegex(topicFilter);
+        this.admin = admin;
     }
 
     public static Predicate<SseSinkTopicInfo> matchesTopic(final String topic) {
         return info -> info.regexFilters.stream().anyMatch(topic::matches);
+    }
+
+    public static Predicate<SseSinkTopicInfo> mayReceive(final String eventType) {
+        return info -> EventStreamAccess.mayReceive(eventType, info.admin);
     }
 }

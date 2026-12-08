@@ -58,6 +58,16 @@ public class ValidationMessageValuesTest {
     }
 
     @Test
+    public void patternValidatorMasksPasswordCreateValue() {
+        ConfigDescriptionParameter parameter = patternParameter().withContext("password-create").build();
+
+        ConfigValidationMessage message = new PatternValidator().validate(parameter, VALUE);
+
+        assertNotNull(message);
+        assertEquals(ValidationMessageValues.MASK, firstContent(message));
+    }
+
+    @Test
     public void patternValidatorKeepsOtherValues() {
         ConfigValidationMessage message = new PatternValidator().validate(patternParameter().build(), VALUE);
 
@@ -68,6 +78,16 @@ public class ValidationMessageValuesTest {
     @Test
     public void optionsValidatorMasksPasswordValue() {
         ConfigDescriptionParameter parameter = optionsParameter().withContext("Password").build();
+
+        ConfigValidationMessage message = new OptionsValidator().validate(parameter, VALUE);
+
+        assertNotNull(message);
+        assertEquals(ValidationMessageValues.MASK, firstContent(message));
+    }
+
+    @Test
+    public void optionsValidatorMasksPasswordCreateValue() {
+        ConfigDescriptionParameter parameter = optionsParameter().withContext("password-create").build();
 
         ConfigValidationMessage message = new OptionsValidator().validate(parameter, VALUE);
 

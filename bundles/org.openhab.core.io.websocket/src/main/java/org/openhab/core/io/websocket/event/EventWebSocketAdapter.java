@@ -19,6 +19,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.ee10.websocket.server.JettyServerUpgradeRequest;
 import org.eclipse.jetty.ee10.websocket.server.JettyServerUpgradeResponse;
+import org.openhab.core.auth.Role;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.events.EventSubscriber;
@@ -79,6 +80,7 @@ public class EventWebSocketAdapter implements EventSubscriber, WebSocketAdapter 
     @Override
     public @Nullable Object createWebSocket(JettyServerUpgradeRequest servletUpgradeRequest,
             JettyServerUpgradeResponse servletUpgradeResponse, SecurityContext securityContext) {
-        return new EventWebSocket(gson, EventWebSocketAdapter.this, itemEventUtility, eventPublisher);
+        return new EventWebSocket(gson, EventWebSocketAdapter.this, itemEventUtility, eventPublisher,
+                securityContext.isUserInRole(Role.ADMIN));
     }
 }
