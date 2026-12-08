@@ -14,6 +14,7 @@ package org.openhab.core.library.types;
 
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -26,21 +27,40 @@ import org.openhab.core.types.State;
  *
  * @author Kai Kreuzer - Initial contribution
  * @author Laurent Garnier - add MIME type
+ * @author Dan Cunningham - Validate the MIME type
  */
 @NonNullByDefault
 public class RawType implements PrimitiveType, State {
 
     public static final String DEFAULT_MIME_TYPE = "application/octet-stream";
 
+    // Type and subtype may only use the characters RFC 6838 allows. UIs put the MIME type into web pages, so quotes,
+    // angle brackets and spaces must not get through.
+    private static final Pattern MIME_TYPE_PATTERN = Pattern
+            .compile("[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*");
+
     protected byte[] bytes;
     protected String mimeType;
 
+    /**
+     * Creates a new instance.
+     * <p>
+     * Parameters of the MIME type, such as a charset, are removed, as {@link #valueOf(String)} does not keep them
+     * either. A MIME type that is not well-formed is replaced by {@link #DEFAULT_MIME_TYPE}, so the data is kept even
+     * if its source sent a broken type.
+     *
+     * @param bytes the binary data
+     * @param mimeType the MIME type of the data, such as {@code image/png}
+     * @throws IllegalArgumentException if the MIME type is empty
+     */
     public RawType(byte[] bytes, String mimeType) {
         if (mimeType.isEmpty()) {
             throw new IllegalArgumentException("mimeType argument must not be blank");
         }
+        int parametersStart = mimeType.indexOf(';');
+        String baseType = (parametersStart < 0 ? mimeType : mimeType.substring(0, parametersStart)).trim();
         this.bytes = bytes;
-        this.mimeType = mimeType;
+        this.mimeType = isValidMimeType(baseType) ? baseType : DEFAULT_MIME_TYPE;
     }
 
     public byte[] getBytes() {
@@ -51,6 +71,13 @@ public class RawType implements PrimitiveType, State {
         return mimeType;
     }
 
+    /**
+     * Creates a new instance from a data URI, such as {@code data:image/png;base64,iVBORw0KGgo=}.
+     *
+     * @param value a data URI with a MIME type and base64 encoded data
+     * @return the new instance
+     * @throws IllegalArgumentException if the value is not such a data URI, or its MIME type is not well-formed
+     */
     public static RawType valueOf(String value) {
         int idx, idx2;
         if (value.isEmpty()) {
@@ -60,7 +87,15 @@ public class RawType implements PrimitiveType, State {
         } else if ((idx2 = value.indexOf(";")) <= 5) {
             throw new IllegalArgumentException("Missing MIME type in argument " + value);
         }
-        return new RawType(Base64.getDecoder().decode(value.substring(idx + 1)), value.substring(5, idx2));
+        String mimeType = value.substring(5, idx2).trim();
+        if (!isValidMimeType(mimeType)) {
+            throw new IllegalArgumentException("Invalid MIME type in argument " + value);
+        }
+        return new RawType(Base64.getDecoder().decode(value.substring(idx + 1)), mimeType);
+    }
+
+    private static boolean isValidMimeType(String mimeType) {
+        return MIME_TYPE_PATTERN.matcher(mimeType).matches();
     }
 
     @Override

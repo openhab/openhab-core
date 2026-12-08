@@ -147,6 +147,7 @@ import jakarta.ws.rs.core.UriInfo;
  * @author Markus Rathgeb - Migrated to JAX-RS Whiteboard Specification
  * @author Wouter Born - Migrated to OpenAPI annotations
  * @author Mark Herwege - Added option to retrieve item groups with item REST call
+ * @author Dan Cunningham - Serve only images with their stored MIME type
  */
 @Component
 @JakartarsResource
@@ -421,6 +422,8 @@ public class ItemResource implements RESTResource {
     }
 
     /**
+     * Returns a {@link RawType} state as binary data. Only images are returned with their own MIME type, any other
+     * state only as {@code application/octet-stream}.
      *
      * @param itemName the item from which to get the binary state
      * @return the binary state of the item
@@ -446,11 +449,13 @@ public class ItemResource implements RESTResource {
             if (state instanceof RawType type) {
                 String mimeType = type.getMimeType();
                 byte[] data = type.getBytes();
-                if ((acceptedMediaTypes.contains("image/*") && mimeType.startsWith("image/"))
-                        || acceptedMediaTypes.contains(mimeType)) {
-                    return Response.ok(data).type(mimeType).build();
+                // Anyone who can update the item chooses this MIME type, and a browser would show a type such as
+                // text/html as a page of this site, so only images are served with it.
+                if (mimeType.startsWith("image/")
+                        && (acceptedMediaTypes.contains("image/*") || acceptedMediaTypes.contains(mimeType))) {
+                    return getBinaryStateResponse(data, mimeType);
                 } else if (acceptedMediaTypes.contains(MediaType.APPLICATION_OCTET_STREAM)) {
-                    return Response.ok(data).type(MediaType.APPLICATION_OCTET_STREAM).build();
+                    return getBinaryStateResponse(data, MediaType.APPLICATION_OCTET_STREAM);
                 } else {
                     return Response.status(Status.UNSUPPORTED_MEDIA_TYPE).build();
                 }
@@ -459,6 +464,13 @@ public class ItemResource implements RESTResource {
         } else {
             return Response.status(Status.NOT_FOUND).build();
         }
+    }
+
+    private static Response getBinaryStateResponse(byte[] data, String mimeType) {
+        // SVG images can contain scripts. The sandbox keeps them from running when the image is opened directly, and
+        // nosniff keeps the browser from guessing another type from the data.
+        return Response.ok(data).type(mimeType).header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox").build();
     }
 
     @PUT
