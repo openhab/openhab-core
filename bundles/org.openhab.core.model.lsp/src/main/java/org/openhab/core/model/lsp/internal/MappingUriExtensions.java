@@ -13,9 +13,12 @@
 package org.openhab.core.model.lsp.internal;
 
 import java.io.File;
+import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -31,57 +34,123 @@ import org.slf4j.LoggerFactory;
  * file system location might be different due to remote access via SMB, SSH and the like.
  *
  * @author Simon Kaufmann - Initial contribution
+ * @author Dan Cunningham - Keep mapped paths inside the config folder
  */
 @NonNullByDefault
 public class MappingUriExtensions extends UriExtensions {
+
+    // Mapping a long URI is slow, and real paths are far shorter.
+    private static final int MAX_URI_LENGTH = 4096;
+    // Config files are never this deep in the config folder, and every step of a guess costs time.
+    private static final int MAX_GUESSED_DEPTH = 16;
 
     private final Logger logger = LoggerFactory.getLogger(MappingUriExtensions.class);
 
     private final String rawConfigFolder;
     private final String serverLocation;
+    private final String decodedServerLocation;
+    private final Path serverPath;
 
-    private @Nullable String clientLocation;
+    // The client's name for the config folder, decoded like the URIs it is compared with.
+    private volatile @Nullable String clientLocation;
+    private boolean clientRootSet;
 
     public MappingUriExtensions(String configFolder) {
         this.rawConfigFolder = configFolder;
         this.serverLocation = calcServerLocation(configFolder);
+        this.decodedServerLocation = decode(serverLocation);
+        this.serverPath = Path.of(java.net.URI.create(serverLocation)).normalize();
         logger.debug("The language server is using '{}' as its workspace", serverLocation);
     }
 
     protected String calcServerLocation(String configFolder) {
         Path configPath = Path.of(configFolder);
-        Path absoluteConfigPath = configPath.toAbsolutePath();
+        Path absoluteConfigPath = configPath.toAbsolutePath().normalize();
         java.net.URI configPathURI = absoluteConfigPath.toUri();
         return removeTrailingSlash(configPathURI.toString());
     }
 
+    /**
+     * Sets the client's name for the config folder from the workspace folders it sent with initialize. A single folder
+     * is taken as it is. Of several folders only the server's own config folder is taken, and otherwise the name is
+     * guessed from the first document found in the config folder. Only the first call counts.
+     */
+    synchronized void setClientRoot(List<String> rootUris) {
+        if (clientRootSet) {
+            return;
+        }
+        clientRootSet = true;
+        List<String> roots = new ArrayList<>();
+        for (String rootUri : rootUris) {
+            try {
+                String decodedRootUri = decodeAndCheck(rootUri);
+                if (hasPath(decodedRootUri)) {
+                    roots.add(removeTrailingSlash(decodedRootUri));
+                    continue;
+                }
+            } catch (IllegalArgumentException e) {
+                // Requests for this root fail later, since it is not taken as the client's name for the config folder.
+            }
+            logger.debug("Ignoring the client root '{}'", rootUri);
+        }
+        if (roots.size() == 1) {
+            clientLocation = roots.getFirst();
+        } else if (roots.contains(decodedServerLocation)) {
+            clientLocation = decodedServerLocation;
+        }
+    }
+
+    /**
+     * Returns the config folder in the form that client folders are mapped to.
+     */
+    URI getConfigFolderUri() {
+        return URI.createURI(toPathAsInXtext212(serverPath.toUri()));
+    }
+
     @Override
     public URI toUri(@NonNullByDefault({}) String pathWithScheme) {
-        String decodedPathWithScheme = URLDecoder.decode(pathWithScheme, StandardCharsets.UTF_8);
+        try {
+            String decodedPathWithScheme = decodeAndCheck(pathWithScheme);
+            String localClientLocation = clientLocation;
+            return localClientLocation == null ? guessAndMap(decodedPathWithScheme)
+                    : mapInFolder(decodedPathWithScheme, localClientLocation);
+        } catch (UnmappableUriException e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
+            // Such as a wrong escape sequence or a NUL character. Xtext would log each of these requests as an error.
+            throw new UnmappableUriException("URI is not valid", e);
+        }
+    }
+
+    private URI mapInFolder(String decodedPathWithScheme, String localClientLocation) {
+        if (!isInFolder(decodedPathWithScheme, localClientLocation)) {
+            throw new UnmappableUriException("URI is outside of the client's config folder");
+        }
+        return map(decodedPathWithScheme, localClientLocation);
+    }
+
+    private synchronized URI guessAndMap(String decodedPathWithScheme) {
         String localClientLocation = clientLocation;
-        if (localClientLocation != null && decodedPathWithScheme.startsWith(localClientLocation)) {
-            return map(decodedPathWithScheme);
-        }
-
-        localClientLocation = clientLocation = guessClientPath(decodedPathWithScheme);
         if (localClientLocation != null) {
-            logger.debug("Identified client workspace as '{}'", localClientLocation);
-            return map(decodedPathWithScheme);
+            return mapInFolder(decodedPathWithScheme, localClientLocation);
         }
-
-        clientLocation = pathWithScheme;
-
-        logger.debug("Path mapping could not be done for '{}', leaving it untouched", pathWithScheme);
-        java.net.URI javaNetUri = java.net.URI.create(pathWithScheme);
-        return URI.createURI(toPathAsInXtext212(javaNetUri));
+        String guessedLocation = guessClientPath(decodedPathWithScheme);
+        if (guessedLocation == null || !hasPath(guessedLocation)) {
+            throw new UnmappableUriException("URI is outside of the client workspace");
+        }
+        URI mapped = map(decodedPathWithScheme, guessedLocation);
+        logger.debug("Identified client workspace as '{}'", guessedLocation);
+        clientLocation = guessedLocation;
+        return mapped;
     }
 
     @Override
     public String toUriString(@NonNullByDefault({}) URI uri) {
-        if (clientLocation == null) {
+        String localClientLocation = clientLocation;
+        if (localClientLocation == null) {
             return uri.toString();
         }
-        return mapToClientPath(uri.toString());
+        return mapToClientPath(uri.toString(), localClientLocation);
     }
 
     @Override
@@ -89,13 +158,85 @@ public class MappingUriExtensions extends UriExtensions {
         return toUriString(URI.createURI(uri.toString()));
     }
 
-    private String mapToClientPath(String pathWithScheme) {
-        String clientLocation = this.clientLocation;
-        String uriString = clientLocation == null ? serverLocation
-                : pathWithScheme.replace(serverLocation, clientLocation);
-        String clientPath = toPathAsInXtext212(java.net.URI.create(uriString));
+    private String mapToClientPath(String pathWithScheme, String localClientLocation) {
+        String decodedPath = decode(pathWithScheme);
+        String clientUri = isInFolder(decodedPath, decodedServerLocation)
+                ? localClientLocation + decodedPath.substring(decodedServerLocation.length())
+                : decodedPath;
+        java.net.URI encodedClientUri = encode(clientUri);
+        // A client path on another host, such as a Windows share, is not a path the server can resolve.
+        String clientPath = encodedClientUri.getRawAuthority() != null ? encodedClientUri.toString()
+                : toPathAsInXtext212(encodedClientUri);
         logger.trace("Mapping server path {} to client path {}", pathWithScheme, clientPath);
         return clientPath;
+    }
+
+    private String decodeAndCheck(String pathWithScheme) {
+        String decodedPathWithScheme = URLDecoder.decode(pathWithScheme, StandardCharsets.UTF_8);
+        if (decodedPathWithScheme.length() > MAX_URI_LENGTH) {
+            throw new UnmappableUriException("URI exceeds the maximum length of " + MAX_URI_LENGTH + " characters");
+        }
+        // Editors send normalized paths, and a parent folder reached through a symbolic link can be outside conf.
+        if (List.of(decodedPathWithScheme.split("/")).contains("..")) {
+            throw new UnmappableUriException("URI must not contain '..' segments");
+        }
+        return decodedPathWithScheme;
+    }
+
+    private static boolean isInFolder(String uri, String folder) {
+        return uri.equals(folder) || uri.startsWith(folder.endsWith("/") ? folder : folder + "/");
+    }
+
+    /**
+     * Decodes a URI of the server into the form that client URIs are compared in.
+     */
+    private static String decode(String uri) {
+        try {
+            java.net.URI javaNetUri = java.net.URI.create(uri);
+            String authority = javaNetUri.getAuthority();
+            String path = javaNetUri.getPath();
+            if (path != null) {
+                return javaNetUri.getScheme() + "://" + (authority == null ? "" : authority) + path;
+            }
+        } catch (IllegalArgumentException e) {
+            // Not a URI of the server, so it is used as it is.
+        }
+        return uri;
+    }
+
+    /**
+     * Checks that a client folder has a path, since a folder such as file:// cannot be mapped back.
+     */
+    private static boolean hasPath(String location) {
+        try {
+            String path = encode(location).getPath();
+            return path != null && path.length() > 1;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Turns a decoded URI back into a valid one, so names with spaces and the like work in both directions.
+     */
+    private static java.net.URI encode(String decodedUri) {
+        int colon = decodedUri.indexOf(':');
+        if (colon <= 0) {
+            throw new IllegalArgumentException("URI has no scheme");
+        }
+        String rest = decodedUri.substring(colon + 1);
+        String authority = null;
+        String path = rest;
+        if (rest.startsWith("//")) {
+            int pathStart = rest.indexOf('/', 2);
+            authority = pathStart < 0 ? rest.substring(2) : rest.substring(2, pathStart);
+            path = pathStart < 0 ? "" : rest.substring(pathStart);
+        }
+        try {
+            return new java.net.URI(decodedUri.substring(0, colon), authority, path, null, null);
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException(e.getMessage(), e);
+        }
     }
 
     protected final String removeTrailingSlash(String path) {
@@ -125,11 +266,10 @@ public class MappingUriExtensions extends UriExtensions {
 
         String currentPath = pathWithScheme;
         int nextIndex = getLastPathSegmentIndex(currentPath);
-        while (nextIndex > -1) {
+        for (int depth = 0; nextIndex > -1 && depth < MAX_GUESSED_DEPTH; depth++) {
             currentPath = currentPath.substring(0, nextIndex);
             java.net.URI uri = toURI(pathWithScheme, currentPath);
-            File realFile = new File(uri);
-            if (realFile.exists()) {
+            if (isInConfigFolder(Path.of(uri)) && new File(uri).exists()) {
                 return currentPath;
             }
 
@@ -151,17 +291,29 @@ public class MappingUriExtensions extends UriExtensions {
         return removeTrailingSlash(currentPath).lastIndexOf("/");
     }
 
-    private URI map(String pathWithScheme) {
-        java.net.URI javaNetUri = toURI(pathWithScheme, clientLocation);
+    private URI map(String pathWithScheme, String location) {
+        java.net.URI javaNetUri = toURI(pathWithScheme, location);
         logger.trace("Going to map path {}", javaNetUri);
-        URI ret = URI.createURI(toPathAsInXtext212(javaNetUri));
+        Path path = Path.of(javaNetUri);
+        if (!isInConfigFolder(path)) {
+            throw new UnmappableUriException("URI points outside of the config folder");
+        }
+        URI ret = URI.createURI(toPathAsInXtext212(path.normalize().toUri()));
         logger.trace("Mapped path {} to {}", pathWithScheme, ret);
         return ret;
     }
 
-    private java.net.URI toURI(String pathWithScheme, @Nullable String currentPath) {
-        String path = currentPath == null ? pathWithScheme : pathWithScheme.replace(currentPath, serverLocation);
-        return java.net.URI.create(path);
+    private boolean isInConfigFolder(Path path) {
+        for (Path name : path) {
+            if ("..".equals(name.toString())) {
+                return false;
+            }
+        }
+        return path.normalize().startsWith(serverPath);
+    }
+
+    private java.net.URI toURI(String pathWithScheme, String currentPath) {
+        return encode(decodedServerLocation + pathWithScheme.substring(currentPath.length()));
     }
 
     private String toPathAsInXtext212(java.net.URI uri) {
@@ -184,5 +336,21 @@ public class MappingUriExtensions extends UriExtensions {
 
         // We use this method now to keep the old behavior.
         return Path.of(uri).toUri().toString();
+    }
+
+    /**
+     * Thrown for a client URI that is not valid or does not map into the client's config folder.
+     */
+    static class UnmappableUriException extends IllegalArgumentException {
+
+        private static final long serialVersionUID = 1L;
+
+        UnmappableUriException(String message) {
+            super(message);
+        }
+
+        UnmappableUriException(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 }

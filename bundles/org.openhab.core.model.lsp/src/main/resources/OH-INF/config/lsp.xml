@@ -6,10 +6,22 @@
 	https://openhab.org/schemas/config-description-1.0.0.xsd">
 
 	<config-description uri="system:lsp">
+		<parameter name="enabled" type="boolean">
+			<label>Enabled</label>
+			<description>Runs the language server, which editors such as VS Code use to check and complete DSL configuration
+				files. The language server does not authenticate its clients, so once it is on, anyone on the network who can reach
+				its port can use it. Use the Address setting to restrict it, for example to 127.0.0.1.</description>
+			<default>false</default>
+		</parameter>
 		<parameter name="port" type="integer" min="1" max="65535">
 			<label>Port</label>
 			<description>The port the language server listens to.</description>
 			<default>5007</default>
+		</parameter>
+		<parameter name="address" type="text">
+			<label>Address</label>
+			<description>The network address the language server listens on. Leave it empty to listen on all network interfaces.
+				Use 127.0.0.1 to only accept connections from the same machine, for example through an SSH tunnel.</description>
 		</parameter>
 	</config-description>
 

@@ -16,23 +16,19 @@ import java.util.concurrent.ExecutorService;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.lsp4j.services.LanguageServer;
-import org.eclipse.xtext.ide.ExecutorServiceProvider;
 import org.eclipse.xtext.ide.server.DefaultProjectDescriptionFactory;
 import org.eclipse.xtext.ide.server.ILanguageServerShutdownAndExitHandler;
 import org.eclipse.xtext.ide.server.IMultiRootWorkspaceConfigFactory;
 import org.eclipse.xtext.ide.server.IProjectDescriptionFactory;
 import org.eclipse.xtext.ide.server.LanguageServerImpl;
-import org.eclipse.xtext.ide.server.MultiRootWorkspaceConfigFactory;
 import org.eclipse.xtext.ide.server.UriExtensions;
+import org.eclipse.xtext.ide.server.WorkspaceManager;
 import org.eclipse.xtext.ide.server.concurrent.IRequestManager;
-import org.eclipse.xtext.ide.server.concurrent.RequestManager;
 import org.eclipse.xtext.resource.IContainer;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.resource.XtextResourceSet;
 import org.eclipse.xtext.resource.containers.ProjectDescriptionBasedContainerManager;
 import org.openhab.core.OpenHAB;
-import org.openhab.core.model.script.ScriptServiceUtil;
-import org.openhab.core.model.script.engine.ScriptEngine;
 
 import com.google.inject.AbstractModule;
 
@@ -44,26 +40,31 @@ import com.google.inject.AbstractModule;
 @NonNullByDefault
 public class RuntimeServerModule extends AbstractModule {
 
-    private final ScriptServiceUtil scriptServiceUtil;
-    private final ScriptEngine scriptEngine;
+    private final RegistryProvider registryProvider;
+    private final ClientSession session;
 
-    public RuntimeServerModule(ScriptServiceUtil scriptServiceUtil, ScriptEngine scriptEngine) {
-        this.scriptServiceUtil = scriptServiceUtil;
-        this.scriptEngine = scriptEngine;
+    public RuntimeServerModule(RegistryProvider registryProvider, ClientSession session) {
+        this.registryProvider = registryProvider;
+        this.session = session;
     }
 
     @Override
     protected void configure() {
-        binder().bind(ExecutorService.class).toProvider(ExecutorServiceProvider.class);
+        binder().bind(ExecutorService.class).toProvider(ClientExecutorServiceProvider.class);
 
-        bind(UriExtensions.class).toInstance(new MappingUriExtensions(OpenHAB.getConfigFolder()));
-        bind(IRequestManager.class).to(RequestManager.class);
+        MappingUriExtensions uriExtensions = new MappingUriExtensions(OpenHAB.getConfigFolder());
+        bind(UriExtensions.class).toInstance(uriExtensions);
+        bind(IRequestManager.class).to(ReleasingRequestManager.class);
         bind(LanguageServer.class).to(LanguageServerImpl.class);
-        bind(IResourceServiceProvider.Registry.class).toProvider(new RegistryProvider(scriptServiceUtil, scriptEngine));
+        bind(IResourceServiceProvider.Registry.class).toProvider(registryProvider);
         bind(XtextResourceSet.class).to(ModelResourceSet.class);
-        bind(IMultiRootWorkspaceConfigFactory.class).to(MultiRootWorkspaceConfigFactory.class);
+        bind(IMultiRootWorkspaceConfigFactory.class).to(ConfigFolderWorkspaceConfigFactory.class);
         bind(IProjectDescriptionFactory.class).to(DefaultProjectDescriptionFactory.class);
         bind(IContainer.Manager.class).to(ProjectDescriptionBasedContainerManager.class);
         bind(ILanguageServerShutdownAndExitHandler.class).to(ILanguageServerShutdownAndExitHandler.NullImpl.class);
+        bind(MappingUriExtensions.class).toInstance(uriExtensions);
+        bind(LanguageServerImpl.class).to(ConfigFolderLanguageServer.class);
+        bind(WorkspaceManager.class).to(LimitedWorkspaceManager.class);
+        bind(ClientSession.class).toInstance(session);
     }
 }

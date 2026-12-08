@@ -23,18 +23,16 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.UncheckedIOException;
-import java.net.InetAddress;
-import java.net.ServerSocket;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -67,8 +65,8 @@ public class ModelServerTest {
     private @TempDir @NonNullByDefault({}) Path configFolder;
     private @Nullable String previousConfigFolder;
 
-    private final ExecutorService connections = Executors.newCachedThreadPool();
     private final List<Socket> sockets = new ArrayList<>();
+    private @Nullable ModelServer server;
 
     @BeforeEach
     public void setUp() throws IOException {
@@ -86,7 +84,10 @@ public class ModelServerTest {
         for (Socket socket : sockets) {
             socket.close();
         }
-        connections.shutdownNow();
+        ModelServer server = this.server;
+        if (server != null) {
+            server.deactivate();
+        }
         String previousConfigFolder = this.previousConfigFolder;
         if (previousConfigFolder == null) {
             System.clearProperty(OpenHAB.CONFIG_DIR_PROG_ARGUMENT);
@@ -163,28 +164,17 @@ public class ModelServerTest {
     }
 
     /**
-     * Connects a client to a new {@link ModelServer} over a loopback socket and initializes it. The server creates its
+     * Starts a new {@link ModelServer}, connects a client to its port and initializes it. The server creates its
      * injector and launcher the same way as it does in openHAB.
      */
     private Socket connectAndInitialize() throws IOException {
         // The rule and script languages bind what ScriptServiceUtil returns, and Guice does not accept null.
         ModelServer server = new ModelServer(mock(ScriptServiceUtil.class, RETURNS_MOCKS), mock(ScriptEngine.class));
-        Socket client;
-        try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-            client = new Socket(listener.getInetAddress(), listener.getLocalPort());
-            sockets.add(client);
-            Socket serverSide = listener.accept();
-            sockets.add(serverSide);
-            connections.execute(() -> {
-                // Closing the socket when the server stops makes a broken server fail the test at once, instead of
-                // after the read timeout.
-                try (Socket socket = serverSide) {
-                    server.handleConnection(socket);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            });
-        }
+        this.server = server;
+        server.activate(Map.of("port", 0, "enabled", true, "address", "127.0.0.1"));
+        InetSocketAddress address = Objects.requireNonNull(server.getLocalAddress());
+        Socket client = new Socket(address.getAddress(), address.getPort());
+        sockets.add(client);
         client.setSoTimeout(READ_TIMEOUT_MS);
         send(client, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"processId\":null,"
                 + "\"rootUri\":\"" + CLIENT_ROOT + "\",\"capabilities\":{}}}");
