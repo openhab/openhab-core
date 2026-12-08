@@ -222,8 +222,6 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
     public void removeMember(Item item) {
         boolean removed = members.remove(item);
 
-        // counterpart to #addMember: in case membership is changed programmatically this sanitizes
-        // the group names on the item:
         if (removed && item instanceof GenericItem genericItem) {
             genericItem.removeGroupName(getName());
         }
