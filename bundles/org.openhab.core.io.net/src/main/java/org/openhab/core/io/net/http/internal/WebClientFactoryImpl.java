@@ -437,6 +437,7 @@ public class WebClientFactoryImpl implements HttpClientFactory, WebSocketFactory
             }
 
             HTTP2Client http2Client = new HTTP2Client();
+            http2Client.setIdleTimeout(HttpClientFactory.DEFAULT_IDLE_TIMEOUT.toMillis());
             http2Client.addBean(sslContextFactory != null ? sslContextFactory : createSslContextFactory());
             http2Client.setExecutor(
                     createThreadPool(consumerName, minThreadsCustom, maxThreadsCustom, keepAliveTimeoutCustom));
