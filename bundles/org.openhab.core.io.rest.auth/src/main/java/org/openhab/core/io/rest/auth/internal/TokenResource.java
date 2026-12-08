@@ -393,7 +393,7 @@ public class TokenResource implements RESTResource {
         return response.build();
     }
 
-    private Response processRefreshTokenGrant(String clientId, @Nullable String refreshToken,
+    private Response processRefreshTokenGrant(@Nullable String clientId, @Nullable String refreshToken,
             @Nullable Cookie sessionCookie) throws TokenEndpointException {
         if (refreshToken == null) {
             throw new TokenEndpointException(ErrorType.INVALID_REQUEST);
@@ -432,9 +432,16 @@ public class TokenResource implements RESTResource {
                     session.getSessionId(), refreshTokenAuthenticatedUser.getName());
             throw new TokenEndpointException(ErrorType.INVALID_GRANT);
         }
+        String sessionClientId = session.getClientId();
+        // Public clients may leave out client_id when refreshing, so only a different one is refused.
+        if (clientId != null && !sessionClientId.equals(clientId)) {
+            logger.warn("Not refreshing token for user {}, client_id '{}' doesn't match the session's '{}'",
+                    refreshTokenAuthenticatedUser.getName(), clientId, sessionClientId);
+            throw new TokenEndpointException(ErrorType.INVALID_GRANT);
+        }
 
         // issue a new access token
-        String refreshedAccessToken = jwtHelper.getJwtAccessToken(refreshTokenAuthenticatedUser, clientId,
+        String refreshedAccessToken = jwtHelper.getJwtAccessToken(refreshTokenAuthenticatedUser, sessionClientId,
                 session.getScope(), TOKEN_LIFETIME);
 
         logger.debug("Refreshing session {} of user {}", session.getSessionId(),

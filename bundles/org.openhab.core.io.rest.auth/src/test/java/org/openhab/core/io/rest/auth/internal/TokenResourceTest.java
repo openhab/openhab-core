@@ -30,6 +30,8 @@ import org.jose4j.base64url.Base64Url;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -57,6 +59,8 @@ public class TokenResourceTest {
     /** PKCE code verifier and its S256 code challenge, taken from RFC 7636 Appendix B. */
     private static final String CODE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
     private static final String CODE_CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+    private static final String MAIN_UI = "http://openhab.local:8080";
 
     private @NonNullByDefault({}) TokenResource tokenResource;
 
@@ -334,6 +338,7 @@ public class TokenResourceTest {
                 sessionCookie);
 
         assertEquals(200, response.getStatus());
+        verify(jwtHelperMock).getJwtAccessToken(user, "test-client", "admin", TokenResource.TOKEN_LIFETIME);
     }
 
     @Test
@@ -368,6 +373,43 @@ public class TokenResourceTest {
                 wrongCookie);
 
         assertTokenError(response, "invalid_grant");
+    }
+
+    /**
+     * RFC 6749 lets a public client leave out client_id when refreshing. The new token is still issued for the client
+     * the session belongs to.
+     */
+    @Test
+    public void refreshTokenGrantWithoutClientIdUsesTheSessionsClient() {
+        String refreshToken = UUID.randomUUID().toString().replace("-", "");
+        String sessionId = UUID.randomUUID().toString();
+        ManagedUser user = createUserWithSession("testuser", refreshToken, sessionId, MAIN_UI, MAIN_UI, "admin");
+        when(userRegistryMock.getAll()).thenReturn(List.of(user));
+
+        Response response = callGetToken("refresh_token", null, null, null, refreshToken, null, false, null);
+
+        assertEquals(200, response.getStatus());
+        verify(jwtHelperMock).getJwtAccessToken(user, MAIN_UI, "admin", TokenResource.TOKEN_LIFETIME);
+    }
+
+    /**
+     * A refresh token only works for the client it was issued to, even with the right session cookie.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = { "", "https://attacker.example", MAIN_UI + "/" })
+    public void refreshTokenGrantForAnotherClientFails(String clientId) {
+        String refreshToken = UUID.randomUUID().toString().replace("-", "");
+        String sessionId = UUID.randomUUID().toString();
+        ManagedUser user = createUserWithSession("testuser", refreshToken, sessionId, MAIN_UI, MAIN_UI, "admin");
+        user.getSessions().get(0).setSessionCookie(true);
+        when(userRegistryMock.getAll()).thenReturn(List.of(user));
+        Cookie sessionCookie = new Cookie.Builder(TokenResource.SESSIONID_COOKIE_NAME).value(sessionId).build();
+
+        Response response = callGetToken("refresh_token", null, MAIN_UI, clientId, refreshToken, null, false,
+                sessionCookie);
+
+        assertTokenError(response, "invalid_grant");
+        verify(jwtHelperMock, never()).getJwtAccessToken(any(), any(), any(), anyInt());
     }
 
     // --- Unsupported Grant Type ---

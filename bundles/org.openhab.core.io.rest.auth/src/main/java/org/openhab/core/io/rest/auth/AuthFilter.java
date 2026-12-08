@@ -23,7 +23,9 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -78,6 +80,7 @@ import jakarta.ws.rs.ext.Provider;
  * @author Sebastian Gerber - Add basic auth caching
  * @author Kai Kreuzer - Add null annotations, constructor initialization
  * @author Miguel Álvarez - Add trusted networks for implicit user role
+ * @author Dan Cunningham - Check access tokens against the current user
  */
 @PreMatching
 @Component(configurationPid = "org.openhab.restauth", property = Constants.SERVICE_PID
@@ -201,7 +204,18 @@ public class AuthFilter implements ContainerRequestFilter {
             return new UserSecurityContext(user, auth, "ApiToken");
         } else {
             Authentication auth = jwtHelper.verifyAndParseJwtAccessToken(token);
-            return new JwtSecurityContext(auth);
+            User user = userRegistry.get(auth.getUsername());
+            if (user == null) {
+                throw new AuthenticationException("User not found in registry");
+            }
+            // A user read from a hand-edited users.json can lack its roles.
+            Set<String> userRoles = Optional.ofNullable(user.getRoles())
+                    .orElseThrow(() -> new AuthenticationException("User has no roles in registry"));
+            // The token lists the roles the user had when it was issued, and some may have been taken away since.
+            String[] roles = auth.getRoles().stream().filter(userRoles::contains).toArray(String[]::new);
+            String scope = auth.getScope();
+            return new JwtSecurityContext(scope != null ? new Authentication(auth.getUsername(), roles, scope)
+                    : new Authentication(auth.getUsername(), roles));
         }
     }
 

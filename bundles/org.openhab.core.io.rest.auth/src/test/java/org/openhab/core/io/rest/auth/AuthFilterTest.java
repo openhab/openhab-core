@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;
@@ -29,6 +30,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
@@ -38,15 +40,19 @@ import org.mockito.quality.Strictness;
 import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.Credentials;
+import org.openhab.core.auth.GenericUser;
 import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.Role;
+import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
+import org.openhab.core.io.rest.auth.internal.AuthenticationSecurityContext;
 import org.openhab.core.io.rest.auth.internal.JwtHelper;
 import org.openhab.core.io.rest.auth.internal.JwtSecurityContext;
 import org.openhab.core.io.rest.auth.internal.UserSecurityContext;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.container.ContainerRequestContext;
+import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 
 /**
@@ -55,6 +61,7 @@ import jakarta.ws.rs.core.SecurityContext;
  * @author Jan N. Klug - Initial contribution
  * @author Gabor Bicskei - Added regression tests for auth behavior
  * @author Holger Friedrich - Add tests for forwarded header handling
+ * @author Dan Cunningham - Tests for access tokens of removed or changed users
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -75,6 +82,10 @@ public class AuthFilterTest {
     public void setup() {
         MockitoAnnotations.openMocks(this);
         when(servletRequest.getRemoteAddr()).thenReturn("192.168.0.100");
+        // access tokens are only accepted for users that still exist
+        ManagedUser testUser = new ManagedUser("testuser", "salt", "hash");
+        testUser.setRoles(Set.of(Role.ADMIN, Role.USER));
+        when(userRegistryMock.get("testuser")).thenReturn(testUser);
     }
 
     @Test
@@ -165,6 +176,115 @@ public class AuthFilterTest {
         when(servletRequest.getHeader("Authorization")).thenReturn("Bearer bad.jwt.token");
 
         assertThrows(AuthenticationException.class, () -> filter.getSecurityContext(servletRequest, false));
+    }
+
+    /**
+     * The WebSocket servlet and add-ons pass the token in directly, so both getSecurityContext methods are checked.
+     */
+    @Test
+    public void jwtOfRemovedUserIsRefused() throws Exception {
+        AuthFilter filter = createAuthFilter();
+        filter.activate(Map.of(AuthFilter.CONFIG_IMPLICIT_USER_ROLE, true));
+        when(jwtHelperMock.verifyAndParseJwtAccessToken("removed.user.token"))
+                .thenReturn(new Authentication("removed", Role.ADMIN));
+        when(userRegistryMock.get("removed")).thenReturn(null);
+        when(servletRequest.getHeader("Authorization")).thenReturn("Bearer removed.user.token");
+
+        assertThrows(AuthenticationException.class, () -> filter.getSecurityContext(servletRequest, false));
+        assertThrows(AuthenticationException.class, () -> filter.getSecurityContext("removed.user.token"));
+    }
+
+    /**
+     * Anonymous requests get the user role here, and a removed user's token must not fall back to that.
+     */
+    @Test
+    public void filterAnswersTokenOfRemovedUserWith401() throws Exception {
+        AuthFilter filter = createAuthFilter();
+        // filled by the JAX-RS runtime in openHAB
+        Field requestField = AuthFilter.class.getDeclaredField("servletRequest");
+        requestField.setAccessible(true);
+        requestField.set(filter, servletRequest);
+        filter.activate(Map.of(AuthFilter.CONFIG_IMPLICIT_USER_ROLE, true));
+        when(jwtHelperMock.verifyAndParseJwtAccessToken("removed.user.token"))
+                .thenReturn(new Authentication("removed", Role.ADMIN));
+        when(userRegistryMock.get("removed")).thenReturn(null);
+        when(servletRequest.getHeader("Authorization")).thenReturn("Bearer removed.user.token");
+
+        filter.filter(containerRequestContext);
+
+        ArgumentCaptor<Response> response = ArgumentCaptor.forClass(Response.class);
+        verify(containerRequestContext).abortWith(response.capture());
+        assertEquals(401, response.getValue().getStatus());
+        verify(containerRequestContext, never()).setSecurityContext(any());
+    }
+
+    /**
+     * A user read from a hand-edited users.json can lack its roles. That is refused, not a server error.
+     */
+    @Test
+    public void jwtOfUserWithoutStoredRolesIsRefused() throws Exception {
+        AuthFilter filter = createAuthFilter();
+        filter.activate(Map.of());
+        when(jwtHelperMock.verifyAndParseJwtAccessToken("no.roles.token"))
+                .thenReturn(new Authentication("noroles", Role.USER));
+        User user = mock(User.class);
+        doReturn(null).when(user).getRoles();
+        when(userRegistryMock.get("noroles")).thenReturn(user);
+
+        assertThrows(AuthenticationException.class, () -> filter.getSecurityContext("no.roles.token"));
+    }
+
+    @Test
+    public void jwtLosesRolesTheUserNoLongerHas() throws Exception {
+        AuthFilter filter = createAuthFilter();
+        filter.activate(Map.of(AuthFilter.CONFIG_IMPLICIT_USER_ROLE, false));
+        when(jwtHelperMock.verifyAndParseJwtAccessToken("admin.token"))
+                .thenReturn(new Authentication("demoted", new String[] { Role.ADMIN, Role.USER }, "admin"));
+        ManagedUser user = new ManagedUser("demoted", "salt", "hash");
+        user.setRoles(Set.of(Role.USER));
+        when(userRegistryMock.get("demoted")).thenReturn(user);
+        when(servletRequest.getHeader("Authorization")).thenReturn("Bearer admin.token");
+
+        SecurityContext sc = filter.getSecurityContext(servletRequest, false);
+
+        assertNotNull(sc);
+        assertFalse(sc.isUserInRole(Role.ADMIN));
+        assertTrue(sc.isUserInRole(Role.USER));
+        Authentication auth = ((AuthenticationSecurityContext) sc).getAuthentication();
+        assertEquals(Set.of(Role.USER), auth.getRoles());
+        assertEquals("admin", auth.getScope());
+    }
+
+    @Test
+    public void jwtDoesNotGainRolesAddedAfterItWasIssued() throws Exception {
+        AuthFilter filter = createAuthFilter();
+        filter.activate(Map.of());
+        when(jwtHelperMock.verifyAndParseJwtAccessToken("user.token"))
+                .thenReturn(new Authentication("promoted", Role.USER));
+        ManagedUser user = new ManagedUser("promoted", "salt", "hash");
+        user.setRoles(Set.of(Role.ADMIN, Role.USER));
+        when(userRegistryMock.get("promoted")).thenReturn(user);
+
+        SecurityContext sc = filter.getSecurityContext("user.token");
+
+        assertNotNull(sc);
+        assertFalse(sc.isUserInRole(Role.ADMIN));
+        assertTrue(sc.isUserInRole(Role.USER));
+    }
+
+    @Test
+    public void jwtOfUserFromAnotherProviderIsCheckedToo() throws Exception {
+        AuthFilter filter = createAuthFilter();
+        filter.activate(Map.of());
+        when(jwtHelperMock.verifyAndParseJwtAccessToken("other.provider.token"))
+                .thenReturn(new Authentication("external", Role.ADMIN, Role.USER));
+        when(userRegistryMock.get("external")).thenReturn(new GenericUser("external", Set.of(Role.USER)));
+
+        SecurityContext sc = filter.getSecurityContext("other.provider.token");
+
+        assertNotNull(sc);
+        assertFalse(sc.isUserInRole(Role.ADMIN));
+        assertTrue(sc.isUserInRole(Role.USER));
     }
 
     // --- API Token (oh.*) Auth ---
