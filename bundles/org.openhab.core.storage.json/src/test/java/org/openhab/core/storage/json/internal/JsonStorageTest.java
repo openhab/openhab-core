@@ -13,16 +13,27 @@
 package org.openhab.core.storage.json.internal;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -33,7 +44,13 @@ import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.AfterEach;
@@ -42,33 +59,46 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.library.types.DateTimeType;
 import org.openhab.core.test.java.JavaTest;
+import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
 /**
  * This test makes sure that the JsonStorage loads all stored numbers as BigDecimal
  *
  * @author Stefan Triller - Initial contribution
  * @author Samie Salonen - test for ensuring ordering of keys in json
+ * @author Dan Cunningham - tests for safe writes and for reading stored data back
  */
 @NonNullByDefault
 public class JsonStorageTest extends JavaTest {
 
+    private static final int NO_AUTO_FLUSH = 1_000_000;
+
     private @NonNullByDefault({}) JsonStorage<DummyObject> objectStorage;
     private @NonNullByDefault({}) File tmpFile;
+    private @NonNullByDefault({}) Path tmpDir;
+    private @NonNullByDefault({}) Path backupDir;
 
     @BeforeEach
     public void setUp(@TempDir Path tmpDir) throws IOException {
+        this.tmpDir = tmpDir;
         // JsonStorage writes a backup copy into a "backup" folder next to the database file and stays dirty (and
         // thus rewrites the database file on every scheduled flush) if that fails
-        Files.createDirectory(tmpDir.resolve("backup"));
-        tmpFile = Files.createFile(tmpDir.resolve("storage-debug.json")).toFile();
+        backupDir = Files.createDirectory(tmpDir.resolve("backup"));
+        tmpFile = tmpDir.resolve("storage-debug.json").toFile();
         objectStorage = new JsonStorage<>(tmpFile, this.getClass().getClassLoader(), 0, 0, 0, List.of());
     }
 
@@ -163,6 +193,694 @@ public class JsonStorageTest extends JavaTest {
         String storageString2 = Files.readString(tmpFile.toPath());
 
         assertEquals(storageString1, storageString2);
+    }
+
+    @Test
+    public void flushReplacesTheFileInsteadOfRewritingIt() throws IOException {
+        objectStorage.put("DummyObject", new DummyObject());
+        objectStorage.flush();
+        Object fileKey = fileKey(tmpFile);
+
+        objectStorage.put("Another", new DummyObject());
+        objectStorage.flush();
+
+        assertNotEquals(fileKey, fileKey(tmpFile));
+        assertNoTempFiles();
+        persistAndReadAgain();
+        assertNotNull(objectStorage.get("Another"));
+    }
+
+    @Test
+    public void flushWritesInPlaceWhenTheFileCannotBeReplaced() throws IOException {
+        objectStorage = new JsonStorage<>(tmpFile, this.getClass().getClassLoader(), 0, 0, 0, List.of()) {
+            @Override
+            void replaceFile(Path source, Path target) throws IOException {
+                // Renaming over a file that is bind mounted on its own fails like this.
+                throw new FileSystemException(source.toString(), target.toString(), "Device or resource busy");
+            }
+        };
+        objectStorage.put("DummyObject", new DummyObject());
+        objectStorage.flush();
+        Object fileKey = fileKey(tmpFile);
+
+        objectStorage.put("Another", new DummyObject());
+        objectStorage.flush();
+
+        assertEquals(fileKey, fileKey(tmpFile));
+        assertNoTempFiles();
+        persistAndReadAgain();
+        assertNotNull(objectStorage.get("Another"));
+    }
+
+    @Test
+    public void flushWritesInPlaceWhenTheFolderDoesNotAllowNewFiles() throws IOException {
+        objectStorage = new JsonStorage<>(tmpFile, this.getClass().getClassLoader(), 0, 0, 0, List.of()) {
+            @Override
+            void createFile(Path path) throws IOException {
+                if (isTempFile(path)) {
+                    throw new AccessDeniedException(path.toString());
+                }
+                super.createFile(path);
+            }
+        };
+        objectStorage.put("DummyObject", new DummyObject());
+        objectStorage.flush();
+        Object fileKey = fileKey(tmpFile);
+
+        objectStorage.put("Another", new DummyObject());
+        objectStorage.flush();
+
+        assertEquals(fileKey, fileKey(tmpFile));
+        persistAndReadAgain();
+        assertNotNull(objectStorage.get("Another"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "create", "write" })
+    public void errorWritingTheNewFileLeavesTheFileUnchanged(String failingStep) throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        AtomicBoolean failing = new AtomicBoolean();
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void createFile(Path file) throws IOException {
+                if (failing.get() && "create".equals(failingStep) && isTempFile(file)) {
+                    throw new FileSystemException(file.toString(), null, "Input/output error");
+                }
+                super.createFile(file);
+            }
+
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                if (failing.get() && "write".equals(failingStep) && isTempFile(file)) {
+                    throw new IOException("Input/output error");
+                }
+                super.writeFile(file, data, sync);
+            }
+        };
+        storage.put("a", "old");
+        storage.flush();
+        String content = Files.readString(path);
+        Object fileKey = fileKey(path.toFile());
+        List<String> backups = listBackups();
+
+        failing.set(true);
+        storage.put("b", "new");
+        storage.flush();
+
+        assertEquals(content, Files.readString(path));
+        assertEquals(fileKey, fileKey(path.toFile()));
+        assertEquals(backups, listBackups());
+        assertNoTempFiles();
+
+        failing.set(false);
+        storage.flush();
+        assertEquals("new",
+                new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH, List.of()).get("b"));
+    }
+
+    @Test
+    public void failedInPlaceWriteLeavesTheDataInTheBackups() throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void replaceFile(Path source, Path target) throws IOException {
+                throw new FileSystemException(source.toString(), target.toString(), "Device or resource busy");
+            }
+
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                if (file.equals(path) && new String(data, StandardCharsets.UTF_8).contains("new")) {
+                    Files.writeString(path, "{");
+                    throw new IOException("No space left on device");
+                }
+                super.writeFile(file, data, sync);
+            }
+        };
+        storage.put("a", "old");
+        storage.flush();
+        storage.put("b", "new");
+        storage.flush();
+
+        assertEquals("{", Files.readString(path));
+        storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH, List.of());
+        assertEquals("old", storage.get("a"));
+        assertEquals("new", storage.get("b"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 2, 0 })
+    public void failingInPlaceWritesKeepTheNumberOfBackups(int backupFiles) throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, backupFiles, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void replaceFile(Path source, Path target) throws IOException {
+                throw new FileSystemException(source.toString(), target.toString(), "Device or resource busy");
+            }
+
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                if (file.equals(path)) {
+                    throw new FileSystemException(file.toString(), null, "Read-only file system");
+                }
+                super.writeFile(file, data, sync);
+            }
+        };
+        for (int i = 0; i < 5; i++) {
+            storage.put("a", "value " + i);
+            storage.flush();
+        }
+
+        List<String> backups = listBackups();
+        assertEquals(Math.max(backupFiles, 1), backups.size());
+        assertTrue(Files.readString(backupDir.resolve(backups.getLast())).contains("value 4"));
+    }
+
+    @Test
+    public void failedBackupBeforeAnInPlaceWriteIsDeleted() throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        AtomicBoolean failing = new AtomicBoolean();
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void replaceFile(Path source, Path target) throws IOException {
+                throw new FileSystemException(source.toString(), target.toString(), "Device or resource busy");
+            }
+
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                if (failing.get() && backupDir.equals(file.getParent())) {
+                    throw new IOException("No space left on device");
+                }
+                super.writeFile(file, data, sync);
+            }
+        };
+        storage.put("a", "old");
+        storage.flush();
+        String content = Files.readString(path);
+        List<String> backups = listBackups();
+
+        failing.set(true);
+        for (int i = 0; i < 3; i++) {
+            storage.put("a", "new " + i);
+            storage.flush();
+        }
+
+        assertEquals(content, Files.readString(path));
+        assertEquals(backups, listBackups());
+    }
+
+    @Test
+    public void failedBackupAfterAReplaceIsDeleted() throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        AtomicBoolean failing = new AtomicBoolean();
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                if (failing.get() && backupDir.equals(file.getParent())) {
+                    throw new IOException("No space left on device");
+                }
+                super.writeFile(file, data, sync);
+            }
+        };
+        storage.put("a", "old");
+        storage.flush();
+        List<String> backups = listBackups();
+
+        failing.set(true);
+        for (int i = 0; i < 3; i++) {
+            storage.put("a", "new " + i);
+            storage.flush();
+        }
+
+        assertTrue(Files.readString(path).contains("new 2"));
+        assertEquals(backups, listBackups());
+    }
+
+    @Test
+    public void inPlaceWriteIsRestoredEvenIfTheClockIsBehindTheNewestBackup() throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        // Written while the clock was set to the year 2100.
+        Files.writeString(backupDir.resolve("4102444800000--users.json"),
+                "{ \"a\": { \"class\": \"java.lang.String\", \"value\": \"old\" } }");
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void replaceFile(Path source, Path target) throws IOException {
+                throw new FileSystemException(source.toString(), target.toString(), "Device or resource busy");
+            }
+
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                if (file.equals(path)) {
+                    throw new IOException("No space left on device");
+                }
+                super.writeFile(file, data, sync);
+            }
+        };
+        assertEquals("old", storage.get("a"));
+        storage.put("a", "new");
+        storage.flush();
+
+        storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH, List.of());
+        assertEquals("new", storage.get("a"));
+    }
+
+    @Test
+    public void filesInTheBackupFolderThatAreNotBackupsAreLeftAlone() throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        // A file that macOS leaves on network shares, one that someone copied there, and one whose number does not
+        // fit in a long.
+        Path appleDouble = Files.writeString(backupDir.resolve("._4102444800000--users.json"), "not a backup");
+        Path copied = Files.writeString(backupDir.resolve("x--users.json"), "not a backup");
+        Path tooLong = Files.writeString(backupDir.resolve("99999999999999999999--users.json"), "not a backup");
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 2, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of());
+        for (int i = 0; i < 4; i++) {
+            storage.put("a", "value " + i);
+            storage.flush();
+        }
+
+        assertTrue(Files.readString(path).contains("value 3"));
+        List<String> backups = listBackups().stream().filter(name -> name.matches("[0-9]{13}--users\\.json")).toList();
+        assertEquals(2, backups.size());
+        // The time in the name of the macOS file must not count as the newest backup.
+        assertTrue(backups.stream().allMatch(name -> Long.parseLong(name.split("--")[0]) < 4102444800000L));
+        assertEquals("not a backup", Files.readString(appleDouble));
+        assertEquals("not a backup", Files.readString(copied));
+        assertEquals("not a backup", Files.readString(tooLong));
+        Files.writeString(path, "{");
+        storage = new JsonStorage<>(path.toFile(), null, 2, NO_AUTO_FLUSH, NO_AUTO_FLUSH, List.of());
+        assertEquals("value 3", storage.get("a"));
+    }
+
+    @Test
+    public void flushWritesThroughASymbolicLink() throws IOException {
+        Path target = Files.createDirectory(tmpDir.resolve("real")).resolve("users.json");
+        Files.writeString(target, "{}");
+        Path link = tmpDir.resolve("users.json");
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (UnsupportedOperationException | IOException e) {
+            assumeTrue(false, "Symbolic links cannot be created here");
+        }
+        JsonStorage<String> storage = new JsonStorage<>(link.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of());
+
+        storage.put("a", "new");
+        storage.flush();
+
+        assertTrue(Files.isSymbolicLink(link));
+        assertTrue(Files.readString(target).contains("new"));
+    }
+
+    @Test
+    public void flushKeepsOwnerGroupAndPermissionsOfTheFile() throws IOException {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        Path path = tmpFile.toPath();
+        objectStorage.put("DummyObject", new DummyObject());
+        objectStorage.flush();
+        Path probe = Files.createFile(tmpDir.resolve("probe"));
+        assertEquals(Files.getPosixFilePermissions(probe), Files.getPosixFilePermissions(path));
+
+        Set<PosixFilePermission> permissions = PosixFilePermissions.fromString("rw-r-----");
+        Files.setPosixFilePermissions(path, permissions);
+        PosixFileAttributes before = Files.readAttributes(path, PosixFileAttributes.class);
+        Object fileKey = fileKey(tmpFile);
+
+        objectStorage.put("Another", new DummyObject());
+        objectStorage.flush();
+
+        PosixFileAttributes after = Files.readAttributes(path, PosixFileAttributes.class);
+        assertNotEquals(fileKey, fileKey(tmpFile));
+        assertEquals(permissions, after.permissions());
+        assertEquals(before.owner(), after.owner());
+        assertEquals(before.group(), after.group());
+    }
+
+    @Test
+    public void newFileHasThePermissionsOfTheFileBeforeTheDataIsWritten() throws IOException {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        Path path = tmpDir.resolve("users.json");
+        List<Set<PosixFilePermission>> seen = new ArrayList<>();
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                if (isTempFile(file)) {
+                    seen.add(Files.getPosixFilePermissions(file));
+                }
+                super.writeFile(file, data, sync);
+            }
+        };
+        storage.put("a", "old");
+        storage.flush();
+        Set<PosixFilePermission> permissions = PosixFilePermissions.fromString("rwx------");
+        Files.setPosixFilePermissions(path, permissions);
+
+        storage.put("b", "new");
+        storage.flush();
+
+        assertEquals(permissions, seen.getLast());
+    }
+
+    @Test
+    public void failedEncodingLeavesTheFileAndBackupsUnchanged() throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        JsonStorage<Object> storage = new JsonStorage<>(path.toFile(), this.getClass().getClassLoader(), 5, 0, 0,
+                List.of());
+        storage.put("DummyObject", new DummyObject());
+        storage.flush();
+        String content = Files.readString(path);
+        List<String> backups = listBackups();
+
+        FailingNumber failingNumber = new FailingNumber();
+        storage.put("Failing", new NumberHolder(failingNumber));
+        assertThrows(OutOfMemoryError.class, storage::flush);
+
+        assertEquals(content, Files.readString(path));
+        assertEquals(backups, listBackups());
+        assertNoTempFiles();
+
+        failingNumber.failing = false;
+        storage.flush();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "", " \n", "null", "{\n  \"DummyObject\": {" })
+    public void unreadableFileWithUnreadableBackupsIsNotOpened(String content) throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        Files.writeString(path, content);
+        for (int i = 1; i <= 5; i++) {
+            Files.createFile(backupDir.resolve(i + "--users.json"));
+        }
+
+        assertThrows(IllegalStateException.class,
+                () -> new JsonStorage<>(path.toFile(), this.getClass().getClassLoader(), 5, 0, 0, List.of()));
+
+        assertEquals(content, Files.readString(path));
+        try (Stream<Path> backups = Files.list(backupDir)) {
+            assertTrue(backups.allMatch(backup -> backup.toFile().length() == 0));
+        }
+    }
+
+    @Test
+    public void unreadableFileIsRestoredFromNewestReadableBackup() throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        JsonStorage<DummyObject> storage = new JsonStorage<>(path.toFile(), this.getClass().getClassLoader(), 5, 0, 0,
+                List.of());
+        storage.put("Old", new DummyObject());
+        storage.flush();
+        String content = Files.readString(path);
+        Files.writeString(path, content.substring(0, content.length() / 2));
+        Files.createFile(backupDir.resolve("4102444800000--users.json"));
+
+        storage = new JsonStorage<>(path.toFile(), this.getClass().getClassLoader(), 5, 0, 0, List.of());
+        assertNotNull(storage.get("Old"));
+        storage.put("New", new DummyObject());
+        storage.flush();
+
+        storage = new JsonStorage<>(path.toFile(), this.getClass().getClassLoader(), 5, 0, 0, List.of());
+        assertNotNull(storage.get("Old"));
+        assertNotNull(storage.get("New"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{ \"admin\": { \"password\": \"secret-value\" } }",
+            "{ \"k\": { \"class\": null, \"value\": \"secret-value\" } }", "[ \"secret-value\" ]" })
+    public void fileOfTheWrongShapeIsRestoredFromBackupWithoutLoggingItsContent(String content) throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        JsonStorage<DummyObject> storage = new JsonStorage<>(path.toFile(), this.getClass().getClassLoader(), 5, 0, 0,
+                List.of());
+        storage.put("Old", new DummyObject());
+        storage.flush();
+        Files.writeString(path, content);
+
+        ListAppender<ILoggingEvent> log = captureLog();
+        try {
+            storage = new JsonStorage<>(path.toFile(), this.getClass().getClassLoader(), 5, 0, 0, List.of());
+        } finally {
+            stopCapturingLog(log);
+        }
+
+        assertNotNull(storage.get("Old"));
+        assertTrue(log.list.stream()
+                .anyMatch(event -> event.getFormattedMessage().startsWith("Error reading JsonDB from")));
+        assertTrue(log.list.stream().noneMatch(event -> event.getFormattedMessage().contains("secret-value")));
+        Gson gson = new GsonBuilder().registerTypeHierarchyAdapter(Map.class, new StorageEntryMapDeserializer())
+                .create();
+        RuntimeException e = assertThrows(RuntimeException.class, () -> gson.fromJson(content, Map.class));
+        assertFalse(String.valueOf(e.getMessage()).contains("secret-value"));
+    }
+
+    @Test
+    public void valueOfTheWrongTypeIsNotLoggedWithItsContent() throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        Files.writeString(path, "{ \"k\": { \"class\": \"" + DummyObject.class.getName()
+                + "\", \"value\": { \"innerSetWithComparableElements\": [ \"secret-value\" ] } } }");
+        JsonStorage<DummyObject> storage = new JsonStorage<>(path.toFile(), this.getClass().getClassLoader(), 0,
+                NO_AUTO_FLUSH, NO_AUTO_FLUSH, List.of());
+
+        ListAppender<ILoggingEvent> log = captureLog();
+        try {
+            assertNull(storage.get("k"));
+        } finally {
+            stopCapturingLog(log);
+        }
+
+        assertTrue(log.list.stream().anyMatch(event -> event.getFormattedMessage().startsWith("Couldn't deserialize")));
+        assertTrue(log.list.stream().noneMatch(event -> event.getFormattedMessage().contains("secret-value")));
+    }
+
+    @Test
+    public void leftoverTempFilesAreDeletedOnOpen() throws IOException {
+        Path leftover = Files.writeString(tmpDir.resolve("users.json.3fa9c1d2e4b5a6f7.tmp"), "{}");
+        Path otherStorage = Files.writeString(tmpDir.resolve("users.json.other.json.3fa9c1d2e4b5a6f7.tmp"), "{}");
+
+        new JsonStorage<>(tmpDir.resolve("users.json").toFile(), this.getClass().getClassLoader(), 5, 0, 0, List.of());
+
+        assertFalse(Files.exists(leftover));
+        assertTrue(Files.exists(otherStorage));
+    }
+
+    @Test
+    public void backupsAreWrittenWithoutReplacingAFile() throws IOException {
+        List<Path> replaced = new ArrayList<>();
+        JsonStorage<DummyObject> storage = new JsonStorage<>(tmpFile, this.getClass().getClassLoader(), 5, 0, 0,
+                List.of()) {
+            @Override
+            void replaceFile(Path source, Path target) throws IOException {
+                replaced.add(target);
+                super.replaceFile(source, target);
+            }
+        };
+
+        storage.put("DummyObject", new DummyObject());
+        storage.flush();
+
+        assertEquals(List.of(tmpFile.toPath()), replaced);
+        assertEquals(1, listBackups().size());
+        assertNoTempFiles();
+    }
+
+    @Test
+    public void backupDoesNotOverwriteABackupWithTheSameName() throws IOException {
+        Path path = tmpDir.resolve("users.json");
+        List<Path> taken = new ArrayList<>();
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void createFile(Path file) throws IOException {
+                // Another save took this name first.
+                if (backupDir.equals(file.getParent()) && taken.isEmpty()) {
+                    taken.add(Files.writeString(file, "taken"));
+                }
+                super.createFile(file);
+            }
+        };
+        storage.put("a", "new");
+        storage.flush();
+
+        assertEquals(1, taken.size());
+        assertEquals("taken", Files.readString(taken.getFirst()));
+        List<String> backups = listBackups();
+        assertEquals(2, backups.size());
+        assertTrue(Files.readString(backupDir.resolve(backups.get(1))).contains("new"));
+    }
+
+    @Test
+    public void openingAStoreWaitsForTheSaveOfAnotherStoreOfTheSameFile() throws Exception {
+        Path path = tmpDir.resolve("users.json");
+        CountDownLatch moving = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        List<IOException> moveErrors = new CopyOnWriteArrayList<>();
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void replaceFile(Path source, Path target) throws IOException {
+                moving.countDown();
+                try {
+                    release.await(DFL_TIMEOUT, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                try {
+                    super.replaceFile(source, target);
+                } catch (IOException e) {
+                    moveErrors.add(e);
+                    throw e;
+                }
+            }
+        };
+        storage.put("a", "new");
+        Thread save = new Thread(storage::flush);
+        save.setDaemon(true);
+        Thread open = new Thread(
+                () -> new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH, List.of()));
+        open.setDaemon(true);
+        try {
+            save.start();
+            assertTrue(moving.await(DFL_TIMEOUT, TimeUnit.MILLISECONDS));
+            open.start();
+            // Without the shared lock, the new store deletes the file that is about to be moved and finishes.
+            waitForAssert(() -> assertTrue(
+                    open.getState() == Thread.State.BLOCKED || open.getState() == Thread.State.TERMINATED));
+        } finally {
+            release.countDown();
+        }
+        save.join(DFL_TIMEOUT);
+        open.join(DFL_TIMEOUT);
+
+        assertFalse(save.isAlive());
+        assertFalse(open.isAlive());
+        assertEquals(List.of(), moveErrors);
+        assertNoTempFiles();
+        assertEquals("new",
+                new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH, List.of()).get("a"));
+    }
+
+    @Test
+    public void numbersTooLargeForADoubleAreLoadedAsStored() throws IOException {
+        BigDecimal huge = new BigDecimal("1E400");
+        BigDecimal hugeInteger = new BigDecimal(BigInteger.TEN.pow(400));
+        DummyObject dummyObject = new DummyObject();
+        dummyObject.innerMapWithComparableKeys.put(100, huge);
+        dummyObject.innerMapWithComparableKeys.put(101, huge.negate());
+        dummyObject.innerMapWithComparableKeys.put(102, BigInteger.TEN.pow(400));
+        dummyObject.innerMapWithComparableKeys.put(103, 2.5);
+        objectStorage.put("DummyObject", dummyObject);
+
+        DummyObject dummy = objectStorage.get("DummyObject");
+        assertNotNull(dummy);
+        assertEquals(huge, dummy.innerMapWithComparableKeys.get(100));
+        assertEquals(huge.negate(), dummy.innerMapWithComparableKeys.get(101));
+        assertEquals(hugeInteger, dummy.innerMapWithComparableKeys.get(102));
+
+        persistAndReadAgain();
+        dummy = objectStorage.get("DummyObject");
+        assertNotNull(dummy);
+        assertEquals(huge, dummy.innerMapWithComparableKeys.get(100));
+        assertEquals(huge.negate(), dummy.innerMapWithComparableKeys.get(101));
+        assertEquals(hugeInteger, dummy.innerMapWithComparableKeys.get(102));
+        // numbers that fit into a double are still read as Double
+        assertEquals(1.0, dummy.innerMapWithComparableKeys.get(3));
+        assertEquals(2.5, dummy.innerMapWithComparableKeys.get(103));
+
+        objectStorage.put("DummyObject", dummy);
+        persistAndReadAgain();
+        dummy = objectStorage.get("DummyObject");
+        assertNotNull(dummy);
+        assertEquals(huge, dummy.innerMapWithComparableKeys.get(100));
+        assertEquals(hugeInteger, dummy.innerMapWithComparableKeys.get(102));
+        assertTrue(Files.readString(tmpFile.toPath()).contains("1E+400"));
+    }
+
+    @Test
+    public void listWithNumberTooLargeForADoubleIsAValidConfiguration() {
+        DummyObject dummyObject = new DummyObject();
+        dummyObject.innerMapWithComparableKeys.put(100, List.of(BigInteger.TEN.pow(400), BigInteger.TEN.pow(30)));
+        objectStorage.put("DummyObject", dummyObject);
+        persistAndReadAgain();
+        DummyObject dummy = objectStorage.get("DummyObject");
+        assertNotNull(dummy);
+
+        Configuration configuration = new Configuration(
+                Map.of("command", Objects.requireNonNull(dummy.innerMapWithComparableKeys.get(100))));
+
+        List<?> command = assertInstanceOf(List.class, configuration.get("command"));
+        assertEquals(0, new BigDecimal(BigInteger.TEN.pow(400))
+                .compareTo(assertInstanceOf(BigDecimal.class, command.getFirst())));
+        assertEquals(0,
+                new BigDecimal(BigInteger.TEN.pow(30)).compareTo(assertInstanceOf(BigDecimal.class, command.get(1))));
+    }
+
+    @Test
+    public void deeplyNestedValueIsLoadedFromDisk() {
+        // deeper than the default nesting limit of Gson's JsonReader, which is 255
+        int depth = 300;
+        Object nested = "leaf";
+        for (int i = 0; i < depth; i++) {
+            nested = List.of(nested);
+        }
+        DummyObject dummyObject = new DummyObject();
+        dummyObject.innerMapWithComparableKeys.put(100, nested);
+
+        objectStorage.put("DummyObject", dummyObject);
+        persistAndReadAgain();
+        DummyObject dummy = objectStorage.get("DummyObject");
+
+        assertNotNull(dummy);
+        Object loaded = dummy.innerMapWithComparableKeys.get(100);
+        for (int i = 0; i < depth; i++) {
+            loaded = assertInstanceOf(List.class, loaded).getFirst();
+        }
+        assertEquals("leaf", loaded);
+    }
+
+    @Test
+    public void fileWithTrailingContentIsNotOpened() throws IOException {
+        objectStorage.put("DummyObject", new DummyObject());
+        objectStorage.flush();
+        Files.writeString(tmpFile.toPath(), "\n{}", StandardOpenOption.APPEND);
+
+        assertThrows(IllegalStateException.class,
+                () -> new JsonStorage<>(tmpFile, this.getClass().getClassLoader(), 0, 0, 0, List.of()));
+    }
+
+    private static Object fileKey(File file) throws IOException {
+        Object fileKey = Files.readAttributes(file.toPath(), BasicFileAttributes.class).fileKey();
+        assumeTrue(fileKey != null, "The file system does not identify files");
+        return Objects.requireNonNull(fileKey);
+    }
+
+    private List<String> listBackups() throws IOException {
+        try (Stream<Path> backups = Files.list(backupDir)) {
+            return backups.map(backup -> String.valueOf(backup.getFileName())).sorted().toList();
+        }
+    }
+
+    private static ListAppender<ILoggingEvent> captureLog() {
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        ((LoggerContext) LoggerFactory.getILoggerFactory()).getLogger(JsonStorage.class).addAppender(appender);
+        return appender;
+    }
+
+    private static void stopCapturingLog(ListAppender<ILoggingEvent> appender) {
+        ((LoggerContext) LoggerFactory.getILoggerFactory()).getLogger(JsonStorage.class).detachAppender(appender);
+    }
+
+    private static boolean isTempFile(Path path) {
+        return String.valueOf(path.getFileName()).endsWith(".tmp");
+    }
+
+    private void assertNoTempFiles() throws IOException {
+        try (Stream<Path> files = Files.walk(tmpDir)) {
+            assertEquals(List.of(), files.filter(file -> file.toString().endsWith(".tmp")).toList());
+        }
     }
 
     @SuppressWarnings({ "null", "unchecked" })
@@ -330,5 +1048,43 @@ public class JsonStorageTest extends JavaTest {
 
     private static class InnerObject {
         private final Configuration configuration = new Configuration();
+    }
+
+    private record NumberHolder(Number number) {
+    }
+
+    // Throws the error that encoding a very large storage can run into.
+    private static class FailingNumber extends Number {
+        private static final long serialVersionUID = 1L;
+
+        private volatile boolean failing = true;
+
+        @Override
+        public int intValue() {
+            return 1;
+        }
+
+        @Override
+        public long longValue() {
+            return 1;
+        }
+
+        @Override
+        public float floatValue() {
+            return 1;
+        }
+
+        @Override
+        public double doubleValue() {
+            return 1;
+        }
+
+        @Override
+        public String toString() {
+            if (failing) {
+                throw new OutOfMemoryError("Simulated");
+            }
+            return "1";
+        }
     }
 }

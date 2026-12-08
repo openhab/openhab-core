@@ -20,14 +20,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.openhab.core.storage.json.internal.migration.RenamingTypeMigrator;
 import org.openhab.core.storage.json.internal.migration.TypeMigrationException;
 import org.openhab.core.storage.json.internal.migration.TypeMigrator;
@@ -48,9 +48,8 @@ public class MigrationTest {
     private @NonNullByDefault({}) File tmpFile;
 
     @BeforeEach
-    public void setup() throws IOException {
-        tmpFile = Files.createTempFile("storage-debug", ".json").toFile();
-        tmpFile.deleteOnExit();
+    public void setup(@TempDir Path tmpDir) {
+        tmpFile = tmpDir.resolve("storage-debug.json").toFile();
 
         // store old class
         OldNameClass oldNameInstance = new OldNameClass(OBJECT_VALUE);

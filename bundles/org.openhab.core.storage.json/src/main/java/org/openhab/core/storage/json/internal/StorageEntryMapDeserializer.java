@@ -71,9 +71,9 @@ public class StorageEntryMapDeserializer implements JsonDeserializer<Map<String,
     @Override
     public @Nullable Map<String, StorageEntry> deserialize(JsonElement json, Type typeOfT,
             JsonDeserializationContext context) throws JsonParseException {
-        JsonObject obj = json.getAsJsonObject();
-        if (!isOuterMap(obj)) {
-            throw new IllegalArgumentException("Object {} is not an outer map: " + obj);
+        // The message ends up in the log, so it must not contain any stored values.
+        if (!(json instanceof JsonObject obj) || !isOuterMap(obj)) {
+            throw new JsonParseException("The JSON is not a map of storage entries");
         }
         return readOuterMap(obj, context);
     }

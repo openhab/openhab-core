@@ -13,21 +13,32 @@
 package org.openhab.core.storage.json.internal;
 
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -50,6 +61,8 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonIOException;
 import com.google.gson.JsonSyntaxException;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 
 /**
  * The JsonStorage is concrete implementation of the {@link Storage} interface.
@@ -66,6 +79,7 @@ import com.google.gson.JsonSyntaxException;
  * @author Sami Salonen - ordered inner and outer serialization of Maps,
  *         Sets and properties of Configuration
  * @author Jörg Sautter - use a scheduled thread pool
+ * @author Dan Cunningham - Replace files atomically and refuse to open unreadable files
  */
 @NonNullByDefault
 public class JsonStorage<T> implements Storage<T> {
@@ -79,7 +93,12 @@ public class JsonStorage<T> implements Storage<T> {
     static final String CLASS = "class";
     static final String VALUE = "value";
     private static final String BACKUP_EXTENSION = "backup";
+    private static final String TEMP_EXTENSION = ".tmp";
     private static final String SEPARATOR = "--";
+
+    // All stores of the same file share a lock, so that their saves do not overlap, and opening a store neither deletes
+    // the temporary file of a running save nor reads the file while another store writes it in place.
+    private static final Map<Path, Object> FILE_LOCKS = new ConcurrentHashMap<>();
 
     private final ScheduledExecutorService scheduledExecutorService;
     private @Nullable ScheduledFuture<?> commitScheduledFuture;
@@ -87,6 +106,7 @@ public class JsonStorage<T> implements Storage<T> {
     private long deferredSince = 0;
 
     private final File file;
+    private final Object fileLock;
     private final @Nullable ClassLoader classLoader;
     private final Map<String, StorageEntry> map = new ConcurrentHashMap<>();
     private final Map<String, TypeMigrator> typeMigrators;
@@ -96,9 +116,17 @@ public class JsonStorage<T> implements Storage<T> {
 
     private boolean dirty;
 
+    /**
+     * Opens the storage from the given file, or from its newest readable backup.
+     *
+     * @throws IllegalStateException if the file exists but neither the file nor one of its newest
+     *             {@code maxBackupFiles} backups can be read
+     */
     public JsonStorage(File file, @Nullable ClassLoader classLoader, int maxBackupFiles, int writeDelay,
             int maxDeferredPeriod, List<TypeMigrator> typeMigrators) {
         this.file = file;
+        this.fileLock = Objects.requireNonNull(
+                FILE_LOCKS.computeIfAbsent(file.getAbsoluteFile().toPath().normalize(), path -> new Object()));
         this.classLoader = classLoader;
         this.maxBackupFiles = maxBackupFiles;
         this.writeDelay = writeDelay;
@@ -118,15 +146,19 @@ public class JsonStorage<T> implements Storage<T> {
                 .registerTypeHierarchyAdapter(Set.class, new OrderingSetSerializer())//
                 .registerTypeAdapter(Configuration.class, new ConfigurationDeserializer()) //
                 .registerTypeAdapter(Instant.class, new InstantTypeAdapter()) //
+                .setObjectToNumberStrategy(JsonStorage::readUntypedNumber) //
                 .setPrettyPrinting() //
                 .create();
 
         scheduledExecutorService = ThreadPoolManager.getScheduledPool("JsonStorage");
 
         Map<String, StorageEntry> inputMap = null;
-        if (file.exists()) {
-            // Read the file
-            inputMap = readDatabase(file);
+        synchronized (fileLock) {
+            deleteLeftoverTempFiles();
+            if (file.exists()) {
+                // Read the file
+                inputMap = readDatabase(file);
+            }
         }
 
         // If there was an error reading the file, then try one of the backup files
@@ -155,6 +187,11 @@ public class JsonStorage<T> implements Storage<T> {
         if (inputMap != null) {
             map.putAll(inputMap);
             logger.debug("Opened Json storage file at '{}'.", file.getAbsolutePath());
+        } else if (file.exists()) {
+            // Starting empty would replace the stored data with nothing on the next write.
+            throw new IllegalStateException(String.format(
+                    "Json storage file at '%s' cannot be read and no readable backup was found. Repair the file, replace it with a backup, or delete it to start with an empty storage.",
+                    file.getAbsolutePath()));
         }
     }
 
@@ -257,7 +294,9 @@ public class JsonStorage<T> implements Storage<T> {
             logger.trace("deserialized value '{}' from Json", value);
             return value;
         } catch (JsonSyntaxException | JsonIOException | ClassNotFoundException e) {
-            logger.error("Couldn't deserialize value '{}'. Root cause is: {}", entry, e.getMessage());
+            // Gson's message can contain the stored value, so only the type of the error is logged.
+            logger.error("Couldn't deserialize a value of type '{}': {}", entry.getEntityClassName(),
+                    e.getClass().getSimpleName());
             return null;
         } catch (TypeMigrationException e) {
             logger.error("Type '{}' needs migration but migration failed: '{}'", entry.getEntityClassName(),
@@ -266,27 +305,42 @@ public class JsonStorage<T> implements Storage<T> {
         }
     }
 
-    @SuppressWarnings({ "unchecked", "null" })
+    @SuppressWarnings("null")
     private @Nullable Map<String, StorageEntry> readDatabase(File inputFile) {
         if (inputFile.length() == 0) {
             logger.warn("Json storage file at '{}' is empty - ignoring corrupt file.", inputFile.getAbsolutePath());
             return null;
         }
 
-        try {
-            final Map<String, StorageEntry> inputMap = new ConcurrentHashMap<>();
-
-            FileReader reader = new FileReader(inputFile);
+        try (FileReader fileReader = new FileReader(inputFile);
+                JsonReader reader = internalMapper.newJsonReader(fileReader)) {
+            // The file is written without a nesting limit, so it has to be read without one.
+            reader.setNestingLimit(Integer.MAX_VALUE);
+            @Nullable
             Map<String, StorageEntry> loadedMap = internalMapper.fromJson(reader, map.getClass());
-
-            if (loadedMap != null && !loadedMap.isEmpty()) {
-                inputMap.putAll(loadedMap);
+            if (loadedMap == null || reader.peek() != JsonToken.END_DOCUMENT) {
+                logger.error("Error reading JsonDB from {}. Cause: the file does not hold exactly one JSON object.",
+                        inputFile.getPath());
+                return null;
             }
-
-            return inputMap;
-        } catch (JsonSyntaxException | JsonIOException | FileNotFoundException e) {
+            return new ConcurrentHashMap<>(loadedMap);
+        } catch (IOException | RuntimeException e) {
             logger.error("Error reading JsonDB from {}. Cause {}.", inputFile.getPath(), e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * Reads a number of unknown type as a {@link Double}, like Gson does by default. A number that is too large for
+     * a double is read as a {@link BigDecimal} instead, since it would become infinite and could not be written again.
+     */
+    private static Number readUntypedNumber(JsonReader reader) throws IOException {
+        String value = reader.nextString();
+        try {
+            Double number = Double.valueOf(value);
+            return number.isInfinite() ? new BigDecimal(value) : number;
+        } catch (NumberFormatException e) {
+            throw new JsonSyntaxException("Cannot parse the number at path " + reader.getPreviousPath(), e);
         }
     }
 
@@ -304,17 +358,17 @@ public class JsonStorage<T> implements Storage<T> {
         if (!folder.isDirectory()) {
             return List.of();
         }
+        // Only names that this class writes count as backups, with a time of at most 18 digits so that it fits in a
+        // long. Other files in the folder, such as the "._" files that macOS leaves on network shares, are neither
+        // read, counted nor deleted.
+        Pattern backupName = Pattern.compile("(0|[1-9][0-9]{0,17})" + Pattern.quote(SEPARATOR + file.getName()));
         List<Long> fileTimes = new ArrayList<>();
         File[] files = folder.listFiles();
         if (files != null) {
             for (File value : files) {
-                if (value.isFile()) {
-                    String[] parts = value.getName().split(SEPARATOR);
-                    if (parts.length != 2 || !parts[1].equals(file.getName())) {
-                        continue;
-                    }
-                    long time = Long.parseLong(parts[0]);
-                    fileTimes.add(time);
+                Matcher matcher = backupName.matcher(value.getName());
+                if (value.isFile() && matcher.matches()) {
+                    fileTimes.add(Long.parseLong(matcher.group(1)));
                 }
             }
         }
@@ -322,13 +376,156 @@ public class JsonStorage<T> implements Storage<T> {
         return fileTimes;
     }
 
-    private void writeDatabaseFile(File dataFile, String data) throws IOException {
-        try (FileOutputStream outputStream = new FileOutputStream(dataFile, false)) {
-            outputStream.write(data.getBytes());
-            outputStream.flush();
+    private void writeDatabase(byte[] data) throws IOException {
+        Path target = file.toPath();
+        if (replaceWithNewFile(target, data)) {
+            writeBackup(data, false);
+        } else {
+            logger.debug("Writing '{}' in place", target);
+            // The backup is written and synced first, so that the new data is complete on disk even if writing in
+            // place fails half way.
+            writeBackup(data, true);
+            try {
+                writeFile(target, data, true);
+            } catch (IOException e) {
+                // A file that can never be written in place would otherwise get one more backup with every save, so
+                // the oldest are removed here. The newest backup holds the new data, so it is kept even when backups
+                // are turned off.
+                cleanupBackups(Math.max(maxBackupFiles, 1));
+                throw e;
+            }
+        }
+    }
+
+    private void writeBackup(byte[] data, boolean sync) throws IOException {
+        Path backupFile = createBackupFile();
+        try {
+            writeFile(backupFile, data, sync);
         } catch (IOException e) {
-            throw new IOException(
-                    String.format("Error writing JsonDB to %s. Cause %s.", dataFile.getPath(), e.getMessage()), e);
+            // An incomplete backup is of no use, and repeated failures would otherwise leave one with every save.
+            deleteFile(backupFile);
+            throw e;
+        }
+    }
+
+    /**
+     * Writes the data to a new file next to the target, with the permissions, group and owner of the target, and moves
+     * it over the target.
+     *
+     * @return {@code false} if the target cannot be replaced this way and has to be written in place
+     * @throws IOException if the data cannot be written; the target is then unchanged
+     */
+    private boolean replaceWithNewFile(Path target, byte[] data) throws IOException {
+        // Moving a file over a symbolic link would replace the link instead of the file it points to.
+        if (Files.isSymbolicLink(target)) {
+            return false;
+        }
+        Path tempFile = target.resolveSibling(
+                target.getFileName() + "." + Long.toHexString(ThreadLocalRandom.current().nextLong()) + TEMP_EXTENSION);
+        try {
+            createFile(tempFile);
+        } catch (AccessDeniedException e) {
+            // Of the errors when creating the file, only a missing permission leads to writing in place. Others, such
+            // as a full disk, fail the save and leave the file alone.
+            logger.debug("Not allowed to create '{}'", tempFile);
+            return false;
+        }
+        try {
+            try {
+                copyPosixAttributes(target, tempFile);
+            } catch (IOException e) {
+                logger.debug("Cannot give '{}' the owner and permissions of '{}': {}", tempFile, target,
+                        e.getMessage());
+                return false;
+            }
+            // Without the sync, a power cut right after the move can leave the target empty.
+            writeFile(tempFile, data, true);
+            try {
+                replaceFile(tempFile, target);
+                return true;
+            } catch (IOException e) {
+                // For example a file that is bind mounted on its own, or one that is held open on Windows.
+                logger.debug("Cannot move '{}' over '{}': {}", tempFile, target, e.getMessage());
+                return false;
+            }
+        } finally {
+            deleteFile(tempFile);
+        }
+    }
+
+    private Path createBackupFile() throws IOException {
+        Path folder = new File(file.getParent() + File.separator + BACKUP_EXTENSION).toPath();
+        List<Long> fileTimes = calculateFileTimes();
+        // Backups are restored by the time in their name, so a new one has to sort after all others, even if the
+        // clock was set back.
+        long first = Math.max(System.currentTimeMillis(), fileTimes.isEmpty() ? 0 : fileTimes.getLast() + 1);
+        for (long time = first;; time++) {
+            Path backupFile = folder.resolve(time + SEPARATOR + file.getName());
+            try {
+                createFile(backupFile);
+                return backupFile;
+            } catch (FileAlreadyExistsException e) {
+                // Another save took this name first, and its backup must not be overwritten.
+            }
+        }
+    }
+
+    // Package-private so that tests can make a write fail.
+    void writeFile(Path path, byte[] data, boolean sync) throws IOException {
+        // Unlike Files.write, a FileOutputStream does not stop writing when the thread has been interrupted.
+        try (FileOutputStream outputStream = new FileOutputStream(path.toFile())) {
+            outputStream.write(data);
+            if (sync) {
+                outputStream.getFD().sync();
+            }
+        }
+    }
+
+    private static void copyPosixAttributes(Path from, Path to) throws IOException {
+        if (!to.getFileSystem().supportedFileAttributeViews().contains("posix") || !Files.exists(from)) {
+            return;
+        }
+        PosixFileAttributeView toView = Files.getFileAttributeView(to, PosixFileAttributeView.class);
+        PosixFileAttributes fromAttributes = Files.readAttributes(from, PosixFileAttributes.class);
+        PosixFileAttributes toAttributes = toView.readAttributes();
+        toView.setPermissions(fromAttributes.permissions());
+        if (!fromAttributes.group().equals(toAttributes.group())) {
+            toView.setGroup(fromAttributes.group());
+        }
+        if (!fromAttributes.owner().equals(toAttributes.owner())) {
+            toView.setOwner(fromAttributes.owner());
+        }
+    }
+
+    // Package-private so that tests can make creating a file fail.
+    void createFile(Path path) throws IOException {
+        Files.createFile(path);
+    }
+
+    // Package-private so that tests can make the move fail.
+    void replaceFile(Path source, Path target) throws IOException {
+        Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    // A crash during a write can leave a temporary file with a full copy of the data behind.
+    private void deleteLeftoverTempFiles() {
+        File folder = file.getAbsoluteFile().getParentFile();
+        Pattern tempFileName = Pattern
+                .compile(Pattern.quote(file.getName()) + "\\.[0-9a-f]+" + Pattern.quote(TEMP_EXTENSION));
+        File[] leftovers = folder == null ? null
+                : folder.listFiles((dir, name) -> tempFileName.matcher(name).matches());
+        if (leftovers != null) {
+            for (File leftover : leftovers) {
+                deleteFile(leftover.toPath());
+            }
+        }
+    }
+
+    private void deleteFile(Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException e) {
+            logger.debug("Cannot delete '{}': {}", path, e.getMessage());
         }
     }
 
@@ -336,9 +533,7 @@ public class JsonStorage<T> implements Storage<T> {
      * Write out any outstanding data.
      * <p>
      * This creates the backup copy at the same time as writing the database file.
-     * This avoids having to either rename the file later (which may leave a small
-     * window for there to be no file if the system crashes during the write
-     * process), or to copy the file when writing the backup copy (which would
+     * This avoids having to copy the file when writing the backup copy (which would
      * require a read and write, and is thus slower).
      */
     public synchronized void flush() {
@@ -350,34 +545,30 @@ public class JsonStorage<T> implements Storage<T> {
         }
 
         if (dirty) {
-            String json = internalMapper.toJson(map);
+            // Encode before any file is opened, so that running out of memory cannot leave a file half written.
+            byte[] json = internalMapper.toJson(map).getBytes();
 
             synchronized (map) {
-                try {
-                    // Write the database file
-                    writeDatabaseFile(file, json);
-
-                    // And also write the backup
-                    writeDatabaseFile(new File(file.getParent() + File.separator + BACKUP_EXTENSION,
-                            System.currentTimeMillis() + SEPARATOR + file.getName()), json);
-
-                    cleanupBackups();
-
-                    dirty = false;
-                } catch (IOException e) {
-                    logger.error("{}", e.getMessage());
+                synchronized (fileLock) {
+                    try {
+                        writeDatabase(json);
+                        cleanupBackups(maxBackupFiles);
+                        dirty = false;
+                    } catch (IOException e) {
+                        logger.error("Error writing JsonDB to {}. Cause {}.", file.getPath(), e.toString());
+                    }
                 }
                 deferredSince = 0;
             }
         }
     }
 
-    private void cleanupBackups() {
+    private void cleanupBackups(int limit) {
         List<Long> fileTimes = calculateFileTimes();
 
         // delete the oldest
-        if (fileTimes.size() > maxBackupFiles) {
-            for (int counter = 0; counter < fileTimes.size() - maxBackupFiles; counter++) {
+        if (fileTimes.size() > limit) {
+            for (int counter = 0; counter < fileTimes.size() - limit; counter++) {
                 File deleter = new File(file.getParent() + File.separator + BACKUP_EXTENSION,
                         fileTimes.get(counter) + SEPARATOR + file.getName());
                 deleter.delete();
