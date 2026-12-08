@@ -55,9 +55,12 @@ public interface DialogManager {
 
     /**
      * Starts a persistent dialog sequence.
+     * <p>
+     * A dialog whose start fails is not kept, so it can be started again, and {@link #stopDialog(AudioSource)} for
+     * its audio source throws an {@link IllegalStateException}.
      *
      * @param context dialog context
-     * @return service handle or null
+     * @return service handle, or null if the trigger failed to start or the dialog was stopped while starting
      * @throws IllegalStateException if the dialog cannot be started
      */
     @Nullable

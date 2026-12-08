@@ -347,9 +347,9 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
 
         ksService.setExceptionExpected(true);
 
-        voiceManager.startDialog(voiceManager.getDialogContextBuilder().withSource(source).withSink(sink)
+        assertNull(voiceManager.startDialog(voiceManager.getDialogContextBuilder().withSource(source).withSink(sink)
                 .withKS(ksService).withSTT(sttService).withTTS(ttsService).withHLI(hliStub).withLocale(Locale.ENGLISH)
-                .withKeyword("word").build());
+                .withKeyword("word").build()));
 
         assertFalse(ksService.isWordSpotted());
         assertFalse(sttService.isRecognized());
@@ -358,7 +358,18 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         assertThat(ttsService.getSynthesized(), is(""));
         assertFalse(sink.getIsStreamProcessed());
 
+        // a dialog whose start failed isn't kept
+        assertThrows(IllegalStateException.class, () -> voiceManager.stopDialog(source));
+
+        ksService.setExceptionExpected(false);
+        assertNotNull(voiceManager.startDialog(voiceManager.getDialogContextBuilder().withSource(source).withSink(sink)
+                .withKS(ksService).withSTT(sttService).withTTS(ttsService).withHLI(hliStub).withLocale(Locale.ENGLISH)
+                .withKeyword("word").build()));
+        assertTrue(ksService.isWordSpotted());
+
         voiceManager.stopDialog(source);
+
+        assertTrue(ksService.isAborted());
     }
 
     @Test

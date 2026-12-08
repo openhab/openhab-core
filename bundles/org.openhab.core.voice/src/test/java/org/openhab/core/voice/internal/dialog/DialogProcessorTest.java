@@ -14,6 +14,7 @@ package org.openhab.core.voice.internal.dialog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -307,6 +308,7 @@ public class DialogProcessorTest {
         DialogContext context = createTestContext(List.of());
         DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
                 speechSynthesizer, i18nProvider, eventListener);
+        processor.startSimpleDialog();
 
         processor.stop();
 
@@ -561,6 +563,111 @@ public class DialogProcessorTest {
         verify(speechSynthesizer).say(eq("Error during recognition"), eq(context.tts()), eq(context.voice()),
                 eq(context.sink()), eq(null));
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+    }
+
+    @Test
+    public void startSimpleDialogReleasesGroupWhenSpeakingTheRecognitionStartFailureThrows() throws STTException {
+        when(i18nProvider.getFormattedText(eq("error.stt-exception"), any(), any()))
+                .thenReturn("Error during recognition");
+        when(audioDriver.startRecognition(any())).thenThrow(new STTException("broken"));
+        when(speechSynthesizer.say(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("sink"));
+        DialogContext context = createTestContext(List.of(), false);
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+
+        assertThrows(IllegalStateException.class, processor::startSimpleDialog);
+
+        verify(speechSynthesizer).say(eq("Error during recognition"), any(), any(), any(), any());
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+        verify(eventListener).onDialogStopped(context);
+    }
+
+    @Test
+    public void startSimpleDialogReleasesGroupWhenRecognitionStartThrowsUnexpectedly() throws STTException {
+        when(audioDriver.startRecognition(any())).thenThrow(new IllegalStateException("bug"));
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        processor.start();
+
+        assertThrows(IllegalStateException.class, processor::startSimpleDialog);
+
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+        verify(audioDriver).notifyTriggerIdle();
+    }
+
+    @Test
+    public void recognitionReleasesGroupWhenSpeakingTheAnswerThrows() throws STTException, InterpretationException {
+        when(speechSynthesizer.say(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("sink"));
+        DialogContext context = createTestContext(List.of(answeringInterpreter()));
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        processor.start();
+        processor.startSimpleDialog();
+
+        STTListener listener = recognitionListener();
+        assertThrows(IllegalStateException.class,
+                () -> listener.sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f)));
+
+        verify(speechSynthesizer).say(eq("answer"), any(), any(), any(), any());
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+        verify(audioDriver).notifyTriggerIdle();
+    }
+
+    @Test
+    public void recognitionReleasesGroupWhenInterpretationThrowsUnexpectedly()
+            throws STTException, InterpretationException {
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(hli.interpret(any(Locale.class), any(InterpreterContext.class)))
+                .thenThrow(new IllegalStateException("bug"));
+        DialogContext context = createTestContext(List.of(hli), false);
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        processor.startSimpleDialog();
+
+        STTListener listener = recognitionListener();
+        assertThrows(IllegalStateException.class,
+                () -> listener.sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f)));
+
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+        verify(eventListener).onDialogStopped(context);
+    }
+
+    @Test
+    public void recognitionErrorReleasesGroupWhenSpeakingTheErrorThrows() throws STTException {
+        when(speechSynthesizer.say(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("sink"));
+        DialogContext context = createTestContext(List.of(), false);
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        processor.startSimpleDialog();
+
+        STTListener listener = recognitionListener();
+        assertThrows(IllegalStateException.class,
+                () -> listener.sttEventReceived(new SpeechRecognitionErrorEvent("nothing heard")));
+
+        verify(speechSynthesizer).say(eq("nothing heard"), any(), any(), any(), any());
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+        verify(eventListener).onDialogStopped(context);
+    }
+
+    @Test
+    public void stopReleasesGroupWhenPlayingTheStopSoundThrows() {
+        doThrow(new IllegalStateException("sink")).when(feedbackService).playStopSound();
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        processor.startSimpleDialog();
+
+        assertThrows(IllegalStateException.class, processor::stop);
+
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+        verify(eventListener).onDialogStopped(context);
     }
 
     @Test
@@ -1071,6 +1178,184 @@ public class DialogProcessorTest {
         verify(audioDriver, times(1)).startRecognition(any());
         playback.complete(null);
         verify(audioDriver).startRecognition(any(), isNull(), any());
+    }
+
+    @Test
+    public void followUpEndedByTriggerReleasesGroupWhenStoppingRecognitionThrows()
+            throws DTException, STTException, InterpretationException {
+        when(eventListener.shouldListenForFollowUp(any())).thenReturn(true);
+        DialogContext context = createTestContext(List.of(answeringInterpreter()));
+        when(speechSynthesizer.say(eq("answer"), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        DialogProcessor processor = createFollowUpProcessor(context);
+
+        ArgumentCaptor<KSListener> ksListenerCaptor = ArgumentCaptor.forClass(KSListener.class);
+        processor.start();
+        verify(audioDriver).startTrigger(ksListenerCaptor.capture());
+        ksListenerCaptor.getValue().dtEventReceived(new DTTriggeredEvent());
+        recognitionListener().sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f));
+        verify(audioDriver).startRecognition(any(), isNull(), any());
+        assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+
+        doThrow(new IllegalStateException("bug")).when(audioDriver).stopRecognition(any(STTListener.class));
+        assertThrows(IllegalStateException.class,
+                () -> ksListenerCaptor.getValue().dtEventReceived(new DTTriggeredEvent()));
+
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+    }
+
+    @Test
+    public void followUpPlaysTheListeningSoundInTheBackground()
+            throws DTException, STTException, InterpretationException {
+        List<Runnable> tasks = new ArrayList<>();
+        DialogProcessor processor = startFollowUpWithQueuedTasks(tasks);
+
+        verify(feedbackService, never()).playListeningSound();
+        assertEquals(1, tasks.size());
+        tasks.removeFirst().run();
+        verify(feedbackService).playListeningSound();
+        assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+    }
+
+    @Test
+    public void followUpDoesNotPlayTheListeningSoundOnceItEnded()
+            throws DTException, STTException, InterpretationException {
+        List<Runnable> tasks = new ArrayList<>();
+        DialogProcessor processor = startFollowUpWithQueuedTasks(tasks);
+
+        processor.stop();
+        while (!tasks.isEmpty()) {
+            tasks.removeFirst().run();
+        }
+
+        verify(feedbackService, never()).playListeningSound();
+    }
+
+    /**
+     * Starts listening for a follow-up with a dialog executor that queues its tasks, leaving the follow-up's tasks
+     * queued.
+     */
+    private DialogProcessor startFollowUpWithQueuedTasks(List<Runnable> tasks)
+            throws DTException, STTException, InterpretationException {
+        when(eventListener.shouldListenForFollowUp(any())).thenReturn(true);
+        DialogContext context = createTestContext(List.of(answeringInterpreter()));
+        when(speechSynthesizer.say(eq("answer"), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener, scheduler, tasks::add);
+
+        ArgumentCaptor<KSListener> ksListenerCaptor = ArgumentCaptor.forClass(KSListener.class);
+        processor.start();
+        verify(audioDriver).startTrigger(ksListenerCaptor.capture());
+        ksListenerCaptor.getValue().dtEventReceived(new DTTriggeredEvent());
+        // the listening sound of the first interaction
+        tasks.clear();
+        recognitionListener().sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f));
+        // listening for the follow-up once the answer has played
+        assertEquals(1, tasks.size());
+        tasks.removeFirst().run();
+        verify(audioDriver).startRecognition(any(), isNull(), any());
+        assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+        return processor;
+    }
+
+    @Test
+    public void startCleansUpWhenPlayingTheStartSoundThrows() throws DTException {
+        doThrow(new IllegalStateException("sink")).when(feedbackService).playStartSound();
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+
+        assertThrows(IllegalStateException.class, processor::start);
+
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+        verify(audioDriver, never()).startTrigger(any());
+        verify(audioDriver).stopAll();
+        verify(feedbackService, never()).playStopSound();
+        verify(eventListener, never()).onDialogStopped(any());
+    }
+
+    @Test
+    public void startCleansUpWhenStartingTheTriggerThrowsUnexpectedly() throws DTException {
+        when(audioDriver.startTrigger(any())).thenThrow(new IllegalStateException("bug"));
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+
+        assertThrows(IllegalStateException.class, processor::start);
+
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+        verify(audioDriver).stopAll();
+    }
+
+    @Test
+    public void failedStartAfterStopLeavesTheCleanupToStop() throws DTException {
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        // a new dialog for the source may already be running when the start sound fails
+        doAnswer(invocation -> {
+            processor.stop();
+            throw new IllegalStateException("sink");
+        }).when(feedbackService).playStartSound();
+
+        assertThrows(IllegalStateException.class, processor::start);
+
+        verify(audioDriver, times(1)).stopAll();
+        verify(feedbackService, times(1)).setListening(false);
+        // the processor never held its group, which another processor with an equal context may hold
+        verify(eventListener, never()).onReleaseGroup(any());
+    }
+
+    @Test
+    public void failedStartEndsTheInteractionStartedMeanwhile()
+            throws DTException, STTException, InterpretationException {
+        HumanLanguageInterpreter hli = answeringInterpreter();
+        DialogContext context = createTestContext(List.of(hli));
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        // e.g. listenAndAnswer for the same source while the start sound plays
+        doAnswer(invocation -> {
+            processor.startSimpleDialog();
+            throw new IllegalStateException("sink");
+        }).when(feedbackService).playStartSound();
+
+        assertThrows(IllegalStateException.class, processor::start);
+
+        ArgumentCaptor<STTListener> sttListenerCaptor = ArgumentCaptor.forClass(STTListener.class);
+        verify(audioDriver).startRecognition(sttListenerCaptor.capture());
+        verify(audioDriver).stopAll();
+        verify(eventListener).onReleaseGroup(context);
+        verify(eventListener, never()).onDialogStopped(any());
+        verify(feedbackService, never()).playStopSound();
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+
+        // the result of the ended interaction is discarded, and the processor can't be used again
+        sttListenerCaptor.getValue().sttEventReceived(new SpeechRecognitionEvent("hello", 1.0f));
+        verify(hli, never()).interpret(any(Locale.class), any(InterpreterContext.class));
+        processor.startSimpleDialog();
+        verify(audioDriver, times(1)).startRecognition(any());
+    }
+
+    @Test
+    public void recognitionIsStoppedWhenSwitchingTheListeningItemOffThrows() throws STTException {
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        doThrow(new IllegalStateException("event bus")).when(feedbackService).setListening(false);
+
+        ArgumentCaptor<STTListener> sttListenerCaptor = ArgumentCaptor.forClass(STTListener.class);
+        processor.startSimpleDialog();
+        verify(audioDriver).startRecognition(sttListenerCaptor.capture());
+        STTListener listener = sttListenerCaptor.getValue();
+
+        assertThrows(IllegalStateException.class,
+                () -> listener.sttEventReceived(new SpeechRecognitionEvent("hello", 1.0f)));
+
+        verify(audioDriver).stopRecognition(listener);
+        verify(eventListener).onReleaseGroup(context);
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
     }
 
     private HumanLanguageInterpreter answeringInterpreter() throws InterpretationException {

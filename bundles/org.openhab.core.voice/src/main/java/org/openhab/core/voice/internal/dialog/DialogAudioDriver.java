@@ -63,6 +63,9 @@ public class DialogAudioDriver {
     private @Nullable AudioStream streamSTT;
     private @Nullable STTServiceHandle sttServiceHandle;
 
+    // set by stopAll() and never reset, checked under the respective lock when a start takes its epoch
+    private volatile boolean stopped;
+
     public DialogAudioDriver(DialogContext dialogContext) {
         this.dialogContext = dialogContext;
         this.ksFormat = dialogContext.dt() instanceof KSService ks
@@ -91,6 +94,9 @@ public class DialogAudioDriver {
         stopTrigger();
         final long epoch;
         synchronized (triggerLock) {
+            if (stopped) {
+                return null;
+            }
             epoch = ++triggerEpoch;
         }
 
@@ -196,7 +202,7 @@ public class DialogAudioDriver {
         final STTServiceHandle previousHandle;
         final AudioStream previousStream;
         synchronized (recognitionLock) {
-            if (cancelled.getAsBoolean()) {
+            if (stopped || cancelled.getAsBoolean()) {
                 return null;
             }
             epoch = ++recognitionEpoch;
@@ -337,10 +343,19 @@ public class DialogAudioDriver {
 
     /**
      * Stops both trigger and recognition, closing all streams and aborting all handles.
+     * <p>
+     * The driver can't be started again afterwards: later calls to {@link #startTrigger(KSListener)} and
+     * {@code startRecognition} return null without opening an audio stream.
      */
     public void stopAll() {
-        stopRecognition();
-        stopTrigger();
+        // before the epochs are advanced: a start that already took its epoch is cancelled by the epoch change, a
+        // start that takes it later sees the flag
+        stopped = true;
+        try {
+            stopRecognition();
+        } finally {
+            stopTrigger();
+        }
     }
 
     private void detachAndCloseStreamKS(AudioStream stream) {

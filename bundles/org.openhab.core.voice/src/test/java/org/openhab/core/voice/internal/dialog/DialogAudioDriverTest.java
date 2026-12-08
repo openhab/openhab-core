@@ -359,6 +359,80 @@ public class DialogAudioDriverTest {
     }
 
     @Test
+    public void stopAllStopsTheTriggerWhenStoppingRecognitionThrows() throws Exception {
+        AudioStream streamKS = mock(AudioStream.class);
+        AudioStream streamSTT = mock(AudioStream.class);
+        when(audioSource.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(ksService.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(sttService.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(audioSource.getInputStream(any())).thenReturn(streamKS, streamSTT);
+        when(ksService.spot(eq(ksListener), eq(streamKS), eq(Locale.ENGLISH), eq("keyword"))).thenReturn(ksHandle);
+        when(sttService.recognize(eq(sttListener), eq(streamSTT), eq(Locale.ENGLISH))).thenReturn(sttHandle);
+        doThrow(new IllegalStateException("bug")).when(sttHandle).abort();
+
+        DialogContext context = new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(audioSource)
+                .withSink(audioSink).withKS(ksService).withSTT(sttService).withTTS(ttsService).withHLI(hli).build();
+
+        DialogAudioDriver driver = new DialogAudioDriver(context);
+        driver.startTrigger(ksListener);
+        driver.startRecognition(sttListener);
+
+        assertThrows(IllegalStateException.class, driver::stopAll);
+        verify(ksHandle).abort();
+        verify(streamKS).close();
+    }
+
+    @Test
+    public void startTriggerAfterStopAllOpensNoStream() throws AudioException, DTException {
+        when(audioSource.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(ksService.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(audioSource.getInputStream(any())).thenReturn(audioStream);
+        when(ksService.spot(eq(ksListener), eq(audioStream), eq(Locale.ENGLISH), eq("keyword"))).thenReturn(ksHandle);
+
+        DialogContext context = new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(audioSource)
+                .withSink(audioSink).withKS(ksService).withSTT(sttService).withTTS(ttsService).withHLI(hli).build();
+
+        DialogAudioDriver driver = new DialogAudioDriver(context);
+        driver.stopAll();
+
+        assertNull(driver.startTrigger(ksListener));
+        verify(audioSource, never()).getInputStream(any());
+        verify(ksService, never()).spot(any(), any(), any(), any());
+    }
+
+    @Test
+    public void startTriggerWithBasicDTAfterStopAllRegistersNoListener() throws DTException {
+        BasicDTService basicDT = mock(BasicDTService.class);
+
+        DialogContext context = new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(audioSource)
+                .withSink(audioSink).withDT(basicDT).withSTT(sttService).withTTS(ttsService).withHLI(hli).build();
+
+        DialogAudioDriver driver = new DialogAudioDriver(context);
+        driver.stopAll();
+
+        assertNull(driver.startTrigger(ksListener));
+        verify(basicDT, never()).registerListener(any());
+    }
+
+    @Test
+    public void startRecognitionAfterStopAllOpensNoStream() throws AudioException, STTException {
+        when(audioSource.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(sttService.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(audioSource.getInputStream(any())).thenReturn(audioStream);
+        when(sttService.recognize(eq(sttListener), eq(audioStream), eq(Locale.ENGLISH))).thenReturn(sttHandle);
+
+        DialogContext context = new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(audioSource)
+                .withSink(audioSink).withKS(ksService).withSTT(sttService).withTTS(ttsService).withHLI(hli).build();
+
+        DialogAudioDriver driver = new DialogAudioDriver(context);
+        driver.stopAll();
+
+        assertNull(driver.startRecognition(sttListener));
+        verify(audioSource, never()).getInputStream(any());
+        verify(sttService, never()).recognize(any(), any(), any());
+    }
+
+    @Test
     public void startRecognitionWithAudioAfterKeywordStartsWhereTheKeywordEnded() throws Exception {
         byte[] audio = audio(3200);
         DialogAudioDriver driver = new DialogAudioDriver(keywordContext(audio, PCM));

@@ -255,36 +255,48 @@ public class DialogProcessor {
                     logger.debug("SpeechRecognitionEvent event received");
                     String question = sre.getTranscript();
                     logger.debug("Text recognized: {}", question);
-                    feedbackService.setListening(false);
-                    audioDriver.stopRecognition(this);
-                    if (!transitionSession(this, DialogState.INTERPRETING)) {
-                        logger.debug("Recognition session was cancelled before interpretation, discarding result");
-                        return;
-                    }
-                    eventListener.onBeforeDialogInterpretation(dialogContext);
-
-                    String answer;
-                    boolean interpreted = true;
+                    // finishDialog ignores sessions that are no longer current, so it is safe on every path except
+                    // the follow-up, which keeps the dialog group and finishes the dialog itself
+                    boolean followUp = false;
                     try {
-                        answer = interpretationService.interpret(question, dialogContext.hlis(),
-                                dialogContext.conversation(), dialogContext.llmTools(), dialogContext.locale(),
-                                dialogContext.locationItem(), dialogContext.systemPrompt());
-                    } catch (InterpretationException e) {
-                        answer = e.getMessage() != null ? e.getMessage() : "Unexpected error";
-                        interpreted = false;
-                    }
+                        try {
+                            audioDriver.stopRecognition(this);
+                        } finally {
+                            feedbackService.setListening(false);
+                        }
+                        if (!transitionSession(this, DialogState.INTERPRETING)) {
+                            logger.debug("Recognition session was cancelled before interpretation, discarding result");
+                            return;
+                        }
+                        eventListener.onBeforeDialogInterpretation(dialogContext);
 
-                    if (!transitionSession(this, DialogState.SPEAKING)) {
-                        logger.debug("Recognition session was cancelled during interpretation, discarding result");
-                        return;
-                    }
-                    // so background talk doesn't keep the follow-up going
-                    if (interpreted && triggerStarted && eventListener.shouldListenForFollowUp(dialogContext)
-                            && hasFollowUpLeft(followUps)) {
-                        sayThenListenForFollowUp(this, answer);
-                    } else {
-                        say(answer);
-                        finishDialog(this);
+                        String answer;
+                        boolean interpreted = true;
+                        try {
+                            answer = interpretationService.interpret(question, dialogContext.hlis(),
+                                    dialogContext.conversation(), dialogContext.llmTools(), dialogContext.locale(),
+                                    dialogContext.locationItem(), dialogContext.systemPrompt());
+                        } catch (InterpretationException e) {
+                            answer = e.getMessage() != null ? e.getMessage() : "Unexpected error";
+                            interpreted = false;
+                        }
+
+                        if (!transitionSession(this, DialogState.SPEAKING)) {
+                            logger.debug("Recognition session was cancelled during interpretation, discarding result");
+                            return;
+                        }
+                        // so background talk doesn't keep the follow-up going
+                        if (interpreted && triggerStarted && eventListener.shouldListenForFollowUp(dialogContext)
+                                && hasFollowUpLeft(followUps)) {
+                            sayThenListenForFollowUp(this, answer);
+                            followUp = true;
+                        } else {
+                            say(answer);
+                        }
+                    } finally {
+                        if (!followUp) {
+                            finishDialog(this);
+                        }
                     }
                 }
                 case RecognitionStartEvent recognitionStartEvent -> {
@@ -305,16 +317,17 @@ public class DialogProcessor {
                     }
                     String message = sre.getMessage();
                     logger.debug("SpeechRecognitionErrorEvent event received: {}", message);
-                    audioDriver.stopRecognition(this);
-                    feedbackService.setListening(false);
-                    // a follow-up normally ends by hearing nothing, so stay quiet
-                    if (!isFollowUp() && eventListener.shouldSpeakRecognitionErrors(dialogContext)) {
-                        if (!transitionSession(this, DialogState.SPEAKING)) {
-                            return;
+                    try {
+                        audioDriver.stopRecognition(this);
+                        feedbackService.setListening(false);
+                        // a follow-up normally ends by hearing nothing, so stay quiet
+                        if (!isFollowUp() && eventListener.shouldSpeakRecognitionErrors(dialogContext)
+                                && transitionSession(this, DialogState.SPEAKING)) {
+                            say(message);
                         }
-                        say(message);
+                    } finally {
+                        finishDialog(this);
                     }
-                    finishDialog(this);
                 }
                 default -> logger.debug("Unknown STT event received: {}", sttEvent);
             }
@@ -326,6 +339,8 @@ public class DialogProcessor {
     private volatile boolean stopped = false;
     // a one-shot dialog can have a trigger in its context without waiting for it
     private volatile boolean triggerStarted = false;
+    // the dialog manager releases a group by context, which another processor with an equal context may hold by then
+    private final AtomicBoolean groupAcquired = new AtomicBoolean(false);
     private @Nullable RecognitionSession currentSession;
 
     public DialogProcessor(DialogContext context, DialogAudioDriver audioDriver, DialogFeedbackService feedbackService,
@@ -361,6 +376,8 @@ public class DialogProcessor {
     /**
      * Starts a persistent dialog.
      *
+     * A processor that failed to start is stopped and can't be used afterwards.
+     *
      * @return {@link DTServiceHandle} or null if dialog fails to start
      * @throws IllegalStateException if keyword spot service is misconfigured
      */
@@ -372,18 +389,23 @@ public class DialogProcessor {
             state = DialogState.WAITING_FOR_TRIGGER;
             triggerStarted = true;
         }
-        feedbackService.playStartSound();
+        // null from the driver means a stop cancelled the start, which already cleaned up
+        boolean started = false;
         try {
-            return audioDriver.startTrigger(ksListener);
+            feedbackService.playStartSound();
+            DTServiceHandle handle = audioDriver.startTrigger(ksListener);
+            started = true;
+            return handle;
         } catch (DTException e) {
             logger.warn("Failed to start persistent dialog: {}", e.getMessage(), e);
-            synchronized (stateLock) {
-                triggerStarted = false;
-                if (state == DialogState.WAITING_FOR_TRIGGER) {
-                    state = DialogState.IDLE;
-                }
-            }
             return null;
+        } finally {
+            if (!started) {
+                // Also on unchecked exceptions, so no keyword spotting stream is left open. The dialog manager discards
+                // a processor that failed to start, so an interaction started meanwhile, e.g. by listenAndAnswer, has
+                // to end here, as stopDialog can no longer reach it.
+                shutDown(false);
+            }
         }
     }
 
@@ -413,6 +435,7 @@ public class DialogProcessor {
             }
             return;
         }
+        groupAcquired.set(true);
         RecognitionSession session = new RecognitionSession(0);
         synchronized (stateLock) {
             if (stopped) {
@@ -426,15 +449,17 @@ public class DialogProcessor {
             }
         }
         if (session.isCancelled()) {
-            eventListener.onReleaseGroup(dialogContext);
+            releaseGroup();
             return;
         }
+        boolean started = false;
         try {
             if (audioAfterKeyword != null) {
                 audioDriver.startRecognition(session, audioAfterKeyword);
             } else {
                 audioDriver.startRecognition(session);
             }
+            started = true;
         } catch (STTException e) {
             logger.warn("Failed to start recognition, stopping dialog: {}", e.getMessage(), e);
             if (transitionSession(session, DialogState.SPEAKING)) {
@@ -442,24 +467,37 @@ public class DialogProcessor {
                         e.getMessage());
                 say(text);
             }
-            finishDialog(session);
+        } finally {
+            // also on unchecked exceptions, e.g. from the sink speaking the error, so the dialog group is released
+            if (!started) {
+                finishDialog(session);
+            }
+        }
+        if (!started) {
             return;
         }
-        // play in the background: a keyword spotter may call this from the thread that feeds the recognition
-        dialogExecutor.execute(() -> {
-            if (state == DialogState.LISTENING && !session.isCancelled()) {
-                feedbackService.playListeningSound();
-            }
-        });
+        playListeningSound(session);
     }
 
     /**
      * Stops any dialog execution.
      */
     public void stop() {
+        shutDown(true);
+    }
+
+    /**
+     * @param requested true for {@link #stop()}, false after a failed {@link #start()}, which neither plays the stop
+     *            sound nor reports the dialog as stopped, since it never started
+     */
+    private void shutDown(boolean requested) {
         // Invalidate the active recognition session and commit IDLE state before aborting so any synchronous or
         // asynchronous callbacks emitted during abort are rejected.
         synchronized (stateLock) {
+            // a stop during a failed start already cleaned up, and a new dialog for the source may be running by now
+            if (stopped && !requested) {
+                return;
+            }
             stopped = true;
             if (currentSession != null) {
                 currentSession.invalidate();
@@ -467,11 +505,18 @@ public class DialogProcessor {
             }
             state = DialogState.IDLE;
         }
-        audioDriver.stopAll();
-        feedbackService.setListening(false);
-        feedbackService.playStopSound();
-        eventListener.onReleaseGroup(dialogContext);
-        eventListener.onDialogStopped(dialogContext);
+        try {
+            audioDriver.stopAll();
+            feedbackService.setListening(false);
+            if (requested) {
+                feedbackService.playStopSound();
+            }
+        } finally {
+            releaseGroup();
+            if (requested) {
+                eventListener.onDialogStopped(dialogContext);
+            }
+        }
     }
 
     /**
@@ -517,12 +562,21 @@ public class DialogProcessor {
                 notifyStopped = true;
             }
         }
-        eventListener.onReleaseGroup(dialogContext);
+        releaseGroup();
         if (notifyStopped) {
             eventListener.onDialogStopped(dialogContext);
         } else if (state == DialogState.WAITING_FOR_TRIGGER) {
             // after releasing the group, so a trigger sent in response can start a new interaction
             audioDriver.notifyTriggerIdle();
+        }
+    }
+
+    /**
+     * Releases the dialog group if this processor holds it.
+     */
+    private void releaseGroup() {
+        if (groupAcquired.compareAndSet(true, false)) {
+            eventListener.onReleaseGroup(dialogContext);
         }
     }
 
@@ -592,9 +646,12 @@ public class DialogProcessor {
         logger.debug("{}, ending the follow-up", reason);
         // cancel first, so a recognition that is still starting won't start
         session.invalidate();
-        audioDriver.stopRecognition(session);
-        feedbackService.setListening(false);
-        finishDialog(session);
+        try {
+            audioDriver.stopRecognition(session);
+            feedbackService.setListening(false);
+        } finally {
+            finishDialog(session);
+        }
     }
 
     private void listenForFollowUp(RecognitionSession previous) {
@@ -622,9 +679,19 @@ public class DialogProcessor {
             finishDialog(session);
             return;
         }
-        if (state == DialogState.LISTENING && !session.isCancelled()) {
-            feedbackService.playListeningSound();
-        }
+        playListeningSound(session);
+    }
+
+    /**
+     * Plays the listening sound in the background, unless the session has ended by then.
+     */
+    private void playListeningSound(RecognitionSession session) {
+        // a keyword spotter may start the recognition from the thread that feeds it
+        dialogExecutor.execute(() -> {
+            if (state == DialogState.LISTENING && !session.isCancelled()) {
+                feedbackService.playListeningSound();
+            }
+        });
     }
 
     /**
