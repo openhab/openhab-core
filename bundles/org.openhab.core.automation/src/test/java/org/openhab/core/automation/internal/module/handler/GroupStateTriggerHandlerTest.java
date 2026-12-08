@@ -79,77 +79,71 @@ class GroupStateTriggerHandlerTest extends JavaTest {
 
     @Test
     public void testFilterAcceptsStateUpdateOfMember() {
-        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID, group("group", "member"));
+        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID);
+        when(itemRegistryMock.get("member")).thenReturn(item("member", "group"));
 
         assertTrue(filter.apply(ItemEventFactory.createStateUpdatedEvent("member", OnOffType.ON, null)));
     }
 
     @Test
     public void testFilterRejectsStateUpdateOfNonMember() {
-        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID, group("group", "member"));
+        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID);
+        when(itemRegistryMock.get("other")).thenReturn(item("other", "otherGroup"));
 
         assertFalse(filter.apply(ItemEventFactory.createStateUpdatedEvent("other", OnOffType.ON, null)));
     }
 
     @Test
     public void testFilterRejectsStateUpdateOfUnknownItem() {
-        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID, group("group", "member"));
+        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID);
 
         assertFalse(filter.apply(ItemEventFactory.createStateUpdatedEvent("unknown", OnOffType.ON, null)));
     }
 
     @Test
     public void testFilterAcceptsStateChangeOfMember() {
-        EventFilter filter = createFilter(GroupStateTriggerHandler.CHANGE_MODULE_TYPE_ID, group("group", "member"));
+        EventFilter filter = createFilter(GroupStateTriggerHandler.CHANGE_MODULE_TYPE_ID);
+        when(itemRegistryMock.get("member")).thenReturn(item("member", "group"));
 
         assertTrue(filter.apply(
                 ItemEventFactory.createStateChangedEvent("member", OnOffType.ON, OnOffType.OFF, null, null, null)));
     }
 
     @Test
-    public void testFilterPassesItemLifecycleEvents() {
-        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID, group("group", "member"));
+    public void testFilterFollowsGroupMembership() {
+        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID);
+        SwitchItem member = new SwitchItem("member");
+        when(itemRegistryMock.get("member")).thenReturn(member);
+        assertFalse(filter.apply(ItemEventFactory.createStateUpdatedEvent("member", OnOffType.ON, null)));
 
-        assertTrue(filter.apply(ItemEventFactory.createAddedEvent(new GroupItem("group"))));
-        assertTrue(filter.apply(ItemEventFactory.createRemovedEvent(new GroupItem("group"))));
-        assertTrue(filter.apply(ItemEventFactory.createAddedEvent(item("member", "group"))));
-        assertTrue(filter.apply(ItemEventFactory.createUpdateEvent(item("member", "group"), item("member", "group"))));
+        // no item registry event, like a script calling addMember()
+        new GroupItem("group").addMember(member);
+        assertTrue(filter.apply(ItemEventFactory.createStateUpdatedEvent("member", OnOffType.ON, null)));
     }
 
     @Test
-    public void testFilterTracksGroupMembershipChanges() {
-        when(moduleMock.getConfiguration())
-                .thenReturn(new Configuration(Map.of(GroupStateTriggerHandler.CFG_GROUPNAME, "group")));
-        when(moduleMock.getTypeUID()).thenReturn(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID);
-        GroupItem group = group("group");
-        when(itemRegistryMock.get("group")).thenReturn(group);
-        GroupStateTriggerHandler handler = new GroupStateTriggerHandler(moduleMock, "ruleId", contextMock,
-                itemRegistryMock);
-        EventFilter filter = Objects.requireNonNull(handler.getEventFilter());
-
-        assertFalse(filter.apply(ItemEventFactory.createStateUpdatedEvent("member", OnOffType.ON, null)));
-
-        group.addMember(item("member", "group"));
-        handler.receive(ItemEventFactory.createAddedEvent(item("member", "group")));
+    public void testFilterAcceptsEventIfLookupFails() {
+        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID);
+        when(itemRegistryMock.get("member")).thenThrow(new NullPointerException());
 
         assertTrue(filter.apply(ItemEventFactory.createStateUpdatedEvent("member", OnOffType.ON, null)));
     }
 
-    private EventFilter createFilter(String typeUID, GroupItem group) {
-        when(moduleMock.getConfiguration())
-                .thenReturn(new Configuration(Map.of(GroupStateTriggerHandler.CFG_GROUPNAME, group.getName())));
-        when(moduleMock.getTypeUID()).thenReturn(typeUID);
-        when(itemRegistryMock.get(group.getName())).thenReturn(group);
-        return Objects.requireNonNull(
-                new GroupStateTriggerHandler(moduleMock, "ruleId", contextMock, itemRegistryMock).getEventFilter());
+    @Test
+    public void testFilterAcceptsOnlyAddedOrRemovedGroup() {
+        EventFilter filter = createFilter(GroupStateTriggerHandler.UPDATE_MODULE_TYPE_ID);
+
+        assertTrue(filter.apply(ItemEventFactory.createAddedEvent(new GroupItem("group"))));
+        assertTrue(filter.apply(ItemEventFactory.createRemovedEvent(new GroupItem("group"))));
+        assertFalse(filter.apply(ItemEventFactory.createAddedEvent(item("member", "group"))));
     }
 
-    private static GroupItem group(String name, String... memberNames) {
-        GroupItem group = new GroupItem(name);
-        for (String memberName : memberNames) {
-            group.addMember(item(memberName, name));
-        }
-        return group;
+    private EventFilter createFilter(String typeUID) {
+        when(moduleMock.getConfiguration())
+                .thenReturn(new Configuration(Map.of(GroupStateTriggerHandler.CFG_GROUPNAME, "group")));
+        when(moduleMock.getTypeUID()).thenReturn(typeUID);
+        return Objects.requireNonNull(
+                new GroupStateTriggerHandler(moduleMock, "ruleId", contextMock, itemRegistryMock).getEventFilter());
     }
 
     private static Item item(String name, String groupName) {
