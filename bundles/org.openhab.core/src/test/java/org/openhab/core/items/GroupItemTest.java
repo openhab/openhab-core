@@ -75,13 +75,13 @@ public class GroupItemTest {
     }
 
     @Test
-    public void testRemoveMemberKeepsGroupNameOfNonMember() {
+    public void testRemoveMemberRemovesGroupNameOfNonMember() {
         GroupItem groupItem = new GroupItem(ITEM_NAME);
         SwitchItem item = new SwitchItem("item");
         item.addGroupName(ITEM_NAME);
 
         groupItem.removeMember(item);
-        assertEquals(List.of(ITEM_NAME), item.getGroupNames());
+        assertEquals(List.of(), item.getGroupNames());
     }
 
     @Test

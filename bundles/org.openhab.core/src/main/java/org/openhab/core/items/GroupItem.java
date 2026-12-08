@@ -214,15 +214,15 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
 
     /**
      * Removes the given item from the members of this group item.
-     * If the item was a member, the name of this group is removed from its group names as well.
+     * The name of this group is removed from the group names of the item as well, even if it was not a member.
      *
      * @param item the item to be removed (must not be null)
      * @throws IllegalArgumentException if the given item is null
      */
     public void removeMember(Item item) {
-        boolean removed = members.remove(item);
+        members.remove(item);
 
-        if (removed && item instanceof GenericItem genericItem) {
+        if (item instanceof GenericItem genericItem) {
             genericItem.removeGroupName(getName());
         }
         unregisterStateListener(item);
