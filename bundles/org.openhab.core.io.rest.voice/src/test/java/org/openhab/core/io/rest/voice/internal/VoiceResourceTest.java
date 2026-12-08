@@ -221,20 +221,20 @@ public class VoiceResourceTest {
                 new InterpretationArguments("", conversationId, "*", null, null));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = { "kitchen.panel", "kitchen panel", "kitchen/panel", "k\u00f6che", "conv-1\n" })
-    public void testInterpretRejectsInvalidConversationIds(String conversationId) throws InterpretationException {
+    @Test
+    public void testInterpretReturnsBadRequestForInvalidConversationId() throws InterpretationException {
         mockInterpreters();
+        String message = "Invalid conversation id 'kitchen.panel': must match "
+                + ConversationManager.CONVERSATION_ID_REGEX;
+        when(voiceManager.interpret(eq("hello"), any(InterpretationArguments.class)))
+                .thenThrow(new InterpretationException(message));
 
-        assertEquals(Response.Status.BAD_REQUEST.getStatusCode(),
-                voiceResource.interpret(null, conversationId, null, null, "hello", "system").getStatus());
-        assertEquals(Response.Status.BAD_REQUEST.getStatusCode(),
-                voiceResource.interpret(null, conversationId, null, null, "hello").getStatus());
-        assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), voiceResource
-                .interpret(null, new InterpretationRequestDTO("hello", null, conversationId, null, null)).getStatus());
-
-        verify(voiceManager, never()).interpret(any(), any(InterpretationArguments.class));
-        verifyNoInteractions(conversationManager);
+        for (Response response : List.of(voiceResource.interpret(null, "kitchen.panel", null, null, "hello", "system"),
+                voiceResource.interpret(null, "kitchen.panel", null, null, "hello"), voiceResource.interpret(null,
+                        new InterpretationRequestDTO("hello", null, "kitchen.panel", null, null)))) {
+            assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+            assertTrue(String.valueOf(response.getEntity()).contains(message));
+        }
     }
 
     @ParameterizedTest

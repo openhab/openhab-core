@@ -120,7 +120,7 @@ public class ConversationManagerImplTest {
     }
 
     @Test
-    public void storedConversationWithInvalidIdCanBeLoadedListedAndRemoved() {
+    public void storedConversationWithInvalidIdCanOnlyBeLoadedListedAndRemoved() {
         String id = "kitchen.panel";
         Instant created = Instant.now().minus(5, ChronoUnit.MINUTES);
         PersistedConversationDTO persistedConversationDTO = new PersistedConversationDTO(id, created, created,
@@ -132,9 +132,9 @@ public class ConversationManagerImplTest {
         assertEquals(1, conversations.size());
         assertEquals(id, conversations.iterator().next().getId());
 
-        Conversation conversation = conversationManager.getConversation(id, false);
-        assertNotNull(conversation);
-        assertSame(conversation, conversationManager.getConversation(id, true));
+        assertNotNull(conversationManager.getConversation(id, false));
+        assertThrows(IllegalArgumentException.class, () -> conversationManager.getConversation(id, true));
+        assertThrows(IllegalArgumentException.class, () -> conversationManager.getConversation(id));
 
         conversationManager.removeConversation(id);
         verify(storageMock).remove(id);

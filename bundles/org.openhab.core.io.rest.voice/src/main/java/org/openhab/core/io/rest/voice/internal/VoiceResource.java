@@ -15,7 +15,6 @@ package org.openhab.core.io.rest.voice.internal;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -93,8 +92,6 @@ public class VoiceResource implements RESTResource {
 
     /** The URI path to this resource */
     public static final String PATH_VOICE = "voice";
-
-    private static final Pattern CONVERSATION_ID_PATTERN = Pattern.compile(ConversationManager.CONVERSATION_ID_REGEX);
 
     private final LocaleService localeService;
     private final AudioManager audioManager;
@@ -210,9 +207,6 @@ public class VoiceResource implements RESTResource {
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text,
             @PathParam("ids") @Parameter(description = "comma separated list of interpreter ids") String ids) {
-        if (!isValidConversationId(conversationId)) {
-            return invalidConversationIdResponse();
-        }
         if (voiceManager.getHLIsByIds(ids).isEmpty()) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "No interpreter found");
         }
@@ -243,9 +237,6 @@ public class VoiceResource implements RESTResource {
             @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text) {
-        if (!isValidConversationId(conversationId)) {
-            return invalidConversationIdResponse();
-        }
         final Locale locale = localeService.getLocale(language);
         if (voiceManager.getDefaultHLIs().isEmpty()) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "No interpreter found");
@@ -275,9 +266,6 @@ public class VoiceResource implements RESTResource {
         String text = request != null ? request.text() : null;
         if (request == null || text == null || text.isBlank()) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "Text must not be blank");
-        }
-        if (!isValidConversationId(request.conversationId())) {
-            return invalidConversationIdResponse();
         }
 
         String hliIds;
@@ -540,18 +528,6 @@ public class VoiceResource implements RESTResource {
         } catch (IllegalStateException e) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, e.getMessage());
         }
-    }
-
-    /**
-     * A missing or blank conversation id is valid, as it denotes a conversation that is not persisted.
-     */
-    private static boolean isValidConversationId(@Nullable String id) {
-        return id == null || id.isBlank() || CONVERSATION_ID_PATTERN.matcher(id).matches();
-    }
-
-    private static Response invalidConversationIdResponse() {
-        return JSONResponse.createErrorResponse(Status.BAD_REQUEST,
-                "Invalid conversation id, must match " + ConversationManager.CONVERSATION_ID_REGEX);
     }
 
     private @Nullable Voice getVoice(String id) {
