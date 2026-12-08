@@ -229,6 +229,48 @@ public class ItemRegistryImplTest extends JavaTest {
     }
 
     @Test
+    public void assertRemovedAndReplacedItemsKeepTheirGroupNames() throws ItemNotFoundException {
+        ItemRegistryChangeListener registryChangeListener = mock(ItemRegistryChangeListener.class);
+        itemRegistry.addRegistryChangeListener(registryChangeListener);
+
+        itemProvider.add(new GroupItem("group"));
+        itemProvider.add(new GroupItem("group2"));
+        SwitchItem switchItem = new SwitchItem("switch");
+        switchItem.addGroupNames("group", "group2");
+        itemProvider.add(switchItem);
+
+        // old item has groups [group, group2], new item has [group2]
+        SwitchItem updatedSwitchItem = new SwitchItem("switch");
+        updatedSwitchItem.addGroupName("group2");
+        itemProvider.update(updatedSwitchItem);
+
+        ArgumentCaptor<Item> oldItemCaptor = ArgumentCaptor.forClass(Item.class);
+        verify(registryChangeListener).updated(oldItemCaptor.capture(), eq(updatedSwitchItem));
+        assertEquals(List.of("group", "group2"), oldItemCaptor.getValue().getGroupNames());
+        assertThat(((GroupItem) itemRegistry.getItem("group")).getMembers(), hasSize(0));
+
+        itemProvider.remove(updatedSwitchItem.getUID());
+
+        verify(registryChangeListener).removed(updatedSwitchItem);
+        assertEquals(List.of("group2"), updatedSwitchItem.getGroupNames());
+        assertThat(((GroupItem) itemRegistry.getItem("group2")).getMembers(), hasSize(0));
+    }
+
+    @Test
+    public void assertGroupUpdateKeepsMembers() throws ItemNotFoundException {
+        itemProvider.add(new GroupItem("group"));
+        SwitchItem switchItem = new SwitchItem("switch");
+        switchItem.addGroupName("group");
+        itemProvider.add(switchItem);
+
+        itemProvider.update(new GroupItem("group", new SwitchItem("base")));
+
+        GroupItem updatedGroupItem = (GroupItem) itemRegistry.getItem("group");
+        assertEquals(List.of("group"), switchItem.getGroupNames());
+        assertThat(updatedGroupItem.getMembers().contains(switchItem), is(true));
+    }
+
+    @Test
     public void testGroupUpdateWithModificationOfLiveInstance() {
         itemRegistry.add(new StringItem("item"));
         itemRegistry.add(new GroupItem("group"));
