@@ -350,7 +350,16 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
 
         logger.debug("Starting a new dialog for source {} ({})", context.source().getLabel(null),
                 context.source().getId());
-        return processor.start();
+        DTServiceHandle handle = null;
+        try {
+            handle = processor.start();
+            return handle;
+        } finally {
+            if (handle == null) {
+                // a dialog that failed to start must not block starting it again; a stop may have removed it already
+                dialogProcessors.remove(context.source().getId(), processor);
+            }
+        }
     }
 
     @Override

@@ -359,6 +359,30 @@ public class DialogAudioDriverTest {
     }
 
     @Test
+    public void stopAllStopsTheTriggerWhenStoppingRecognitionThrows() throws Exception {
+        AudioStream streamKS = mock(AudioStream.class);
+        AudioStream streamSTT = mock(AudioStream.class);
+        when(audioSource.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(ksService.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(sttService.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
+        when(audioSource.getInputStream(any())).thenReturn(streamKS, streamSTT);
+        when(ksService.spot(eq(ksListener), eq(streamKS), eq(Locale.ENGLISH), eq("keyword"))).thenReturn(ksHandle);
+        when(sttService.recognize(eq(sttListener), eq(streamSTT), eq(Locale.ENGLISH))).thenReturn(sttHandle);
+        doThrow(new IllegalStateException("bug")).when(sttHandle).abort();
+
+        DialogContext context = new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(audioSource)
+                .withSink(audioSink).withKS(ksService).withSTT(sttService).withTTS(ttsService).withHLI(hli).build();
+
+        DialogAudioDriver driver = new DialogAudioDriver(context);
+        driver.startTrigger(ksListener);
+        driver.startRecognition(sttListener);
+
+        assertThrows(IllegalStateException.class, driver::stopAll);
+        verify(ksHandle).abort();
+        verify(streamKS).close();
+    }
+
+    @Test
     public void startTriggerAfterStopAllOpensNoStream() throws AudioException, DTException {
         when(audioSource.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));
         when(ksService.getSupportedFormats()).thenReturn(Set.of(AudioFormat.WAV));

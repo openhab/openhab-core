@@ -568,6 +568,36 @@ public class DialogManagerImplTest {
     }
 
     @Test
+    public void dialogWhoseTriggerFailsToStartIsNotKept()
+            throws AudioException, STTException, KSException, IOException {
+        DialogContext context = createValidContext("source-failing", "sink-failing");
+        KSService ks = (KSService) Objects.requireNonNull(context.dt());
+        when(ks.spot(any(), any(), any(), any())).thenThrow(new KSException("unavailable"))
+                .thenReturn(getKSHandle("source-failing"));
+
+        assertNull(dialogManager.startDialog(context));
+
+        assertEquals(0, dialogManager.getDialogsContexts().size());
+        verify(getSourceStream("source-failing")).close();
+        assertNotNull(dialogManager.startDialog(context));
+        assertEquals(1, dialogManager.getDialogsContexts().size());
+    }
+
+    @Test
+    public void dialogWhoseStartSoundThrowsIsNotKept() throws AudioException, STTException, KSException {
+        DialogContext context = createValidContextBuilder("source-sound-fails", "sink-sound-fails").withMelody("A")
+                .build();
+        KSService ks = (KSService) Objects.requireNonNull(context.dt());
+        doThrow(new IllegalStateException("sink")).when(audioManager).play(any(AudioStream.class),
+                any(AudioSink.class));
+
+        assertThrows(IllegalStateException.class, () -> dialogManager.startDialog(context));
+
+        assertEquals(0, dialogManager.getDialogsContexts().size());
+        verify(ks, never()).spot(any(), any(), any(), any());
+    }
+
+    @Test
     public void getDialogRegistrationsMarksRunningStateCorrectly() throws AudioException, STTException, KSException {
         DialogRegistration reg1 = new DialogRegistration("source-1", "sink-1");
         DialogRegistration reg2 = new DialogRegistration("source-2", "sink-2");

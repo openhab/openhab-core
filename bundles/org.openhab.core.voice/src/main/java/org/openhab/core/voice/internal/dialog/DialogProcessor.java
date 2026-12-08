@@ -382,18 +382,27 @@ public class DialogProcessor {
             state = DialogState.WAITING_FOR_TRIGGER;
             triggerStarted = true;
         }
-        feedbackService.playStartSound();
+        // null from the driver means a stop cancelled the start, which already cleaned up
+        boolean started = false;
         try {
-            return audioDriver.startTrigger(ksListener);
+            feedbackService.playStartSound();
+            DTServiceHandle handle = audioDriver.startTrigger(ksListener);
+            started = true;
+            return handle;
         } catch (DTException e) {
             logger.warn("Failed to start persistent dialog: {}", e.getMessage(), e);
-            synchronized (stateLock) {
-                triggerStarted = false;
-                if (state == DialogState.WAITING_FOR_TRIGGER) {
-                    state = DialogState.IDLE;
-                }
-            }
             return null;
+        } finally {
+            if (!started) {
+                // also on unchecked exceptions, so no keyword spotting stream is left open
+                synchronized (stateLock) {
+                    triggerStarted = false;
+                    if (state == DialogState.WAITING_FOR_TRIGGER) {
+                        state = DialogState.IDLE;
+                    }
+                }
+                audioDriver.stopTrigger();
+            }
         }
     }
 
@@ -463,12 +472,7 @@ public class DialogProcessor {
         if (!started) {
             return;
         }
-        // play in the background: a keyword spotter may call this from the thread that feeds the recognition
-        dialogExecutor.execute(() -> {
-            if (state == DialogState.LISTENING && !session.isCancelled()) {
-                feedbackService.playListeningSound();
-            }
-        });
+        playListeningSound(session);
     }
 
     /**
@@ -646,9 +650,19 @@ public class DialogProcessor {
             finishDialog(session);
             return;
         }
-        if (state == DialogState.LISTENING && !session.isCancelled()) {
-            feedbackService.playListeningSound();
-        }
+        playListeningSound(session);
+    }
+
+    /**
+     * Plays the listening sound in the background, unless the session has ended by then.
+     */
+    private void playListeningSound(RecognitionSession session) {
+        // a keyword spotter may start the recognition from the thread that feeds it
+        dialogExecutor.execute(() -> {
+            if (state == DialogState.LISTENING && !session.isCancelled()) {
+                feedbackService.playListeningSound();
+            }
+        });
     }
 
     /**

@@ -351,8 +351,11 @@ public class DialogAudioDriver {
         // before the epochs are advanced: a start that already took its epoch is cancelled by the epoch change, a
         // start that takes it later sees the flag
         stopped = true;
-        stopRecognition();
-        stopTrigger();
+        try {
+            stopRecognition();
+        } finally {
+            stopTrigger();
+        }
     }
 
     private void detachAndCloseStreamKS(AudioStream stream) {

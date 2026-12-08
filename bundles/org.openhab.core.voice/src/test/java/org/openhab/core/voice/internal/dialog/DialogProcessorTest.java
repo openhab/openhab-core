@@ -1204,6 +1204,88 @@ public class DialogProcessorTest {
         verify(eventListener).onReleaseGroup(context);
     }
 
+    @Test
+    public void followUpPlaysTheListeningSoundInTheBackground()
+            throws DTException, STTException, InterpretationException {
+        List<Runnable> tasks = new ArrayList<>();
+        DialogProcessor processor = startFollowUpWithQueuedTasks(tasks);
+
+        verify(feedbackService, never()).playListeningSound();
+        assertEquals(1, tasks.size());
+        tasks.removeFirst().run();
+        verify(feedbackService).playListeningSound();
+        assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+    }
+
+    @Test
+    public void followUpDoesNotPlayTheListeningSoundOnceItEnded()
+            throws DTException, STTException, InterpretationException {
+        List<Runnable> tasks = new ArrayList<>();
+        DialogProcessor processor = startFollowUpWithQueuedTasks(tasks);
+
+        processor.stop();
+        while (!tasks.isEmpty()) {
+            tasks.removeFirst().run();
+        }
+
+        verify(feedbackService, never()).playListeningSound();
+    }
+
+    /**
+     * Starts listening for a follow-up with a dialog executor that queues its tasks, leaving the follow-up's tasks
+     * queued.
+     */
+    private DialogProcessor startFollowUpWithQueuedTasks(List<Runnable> tasks)
+            throws DTException, STTException, InterpretationException {
+        when(eventListener.shouldListenForFollowUp(any())).thenReturn(true);
+        DialogContext context = createTestContext(List.of(answeringInterpreter()));
+        when(speechSynthesizer.say(eq("answer"), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener, scheduler, tasks::add);
+
+        ArgumentCaptor<KSListener> ksListenerCaptor = ArgumentCaptor.forClass(KSListener.class);
+        processor.start();
+        verify(audioDriver).startTrigger(ksListenerCaptor.capture());
+        ksListenerCaptor.getValue().dtEventReceived(new DTTriggeredEvent());
+        // the listening sound of the first interaction
+        tasks.clear();
+        recognitionListener().sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f));
+        // listening for the follow-up once the answer has played
+        assertEquals(1, tasks.size());
+        tasks.removeFirst().run();
+        verify(audioDriver).startRecognition(any(), isNull(), any());
+        assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+        return processor;
+    }
+
+    @Test
+    public void startCleansUpWhenPlayingTheStartSoundThrows() throws DTException {
+        doThrow(new IllegalStateException("sink")).when(feedbackService).playStartSound();
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+
+        assertThrows(IllegalStateException.class, processor::start);
+
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+        verify(audioDriver, never()).startTrigger(any());
+        verify(audioDriver).stopTrigger();
+    }
+
+    @Test
+    public void startCleansUpWhenStartingTheTriggerThrowsUnexpectedly() throws DTException {
+        when(audioDriver.startTrigger(any())).thenThrow(new IllegalStateException("bug"));
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+
+        assertThrows(IllegalStateException.class, processor::start);
+
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+        verify(audioDriver).stopTrigger();
+    }
+
     private HumanLanguageInterpreter answeringInterpreter() throws InterpretationException {
         HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
         when(hli.interpret(any(Locale.class), any(InterpreterContext.class))).thenReturn("answer");

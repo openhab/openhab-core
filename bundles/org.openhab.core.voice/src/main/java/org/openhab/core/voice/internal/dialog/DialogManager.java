@@ -57,7 +57,8 @@ public interface DialogManager {
      * Starts a persistent dialog sequence.
      *
      * @param context dialog context
-     * @return service handle or null
+     * @return service handle, or null if the trigger failed to start or the dialog was stopped while starting, in
+     *         which case the dialog isn't kept
      * @throws IllegalStateException if the dialog cannot be started
      */
     @Nullable
