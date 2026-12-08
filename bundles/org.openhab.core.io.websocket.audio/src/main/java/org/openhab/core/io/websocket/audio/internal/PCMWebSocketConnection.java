@@ -64,6 +64,11 @@ import tools.jackson.databind.json.JsonMapper;
 @NonNullByDefault
 @SuppressWarnings("unused")
 public class PCMWebSocketConnection {
+    /**
+     * Close code telling the client that a newer connection with its id replaced this one, so it should not reconnect.
+     */
+    public static final int CLOSE_REPLACED = 4000;
+
     private final Logger logger = LoggerFactory.getLogger(PCMWebSocketConnection.class);
     protected final Map<String, ServiceRegistration<?>> audioComponentRegistrations = new ConcurrentHashMap<>();
     private volatile @Nullable Session session;
@@ -76,7 +81,10 @@ public class PCMWebSocketConnection {
 
     private final ObjectMapper jsonMapper = JsonMapper.builder().configureForJackson2().build();
     private String id = "";
-    private @Nullable PCMWebSocketAudioSource audioSource = null;
+    private volatile @Nullable PCMWebSocketAudioSource audioSource = null;
+    // identifies the registered components, so an abort of components already unregistered is ignored
+    private volatile @Nullable Object registration = null;
+    private volatile boolean replaced = false;
 
     public PCMWebSocketConnection(PCMWebSocketAdapter wsAdapter, ScheduledExecutorService executor) {
         this.wsAdapter = wsAdapter;
@@ -111,6 +119,19 @@ public class PCMWebSocketConnection {
         var session = getSession();
         if (session != null) {
             session.close();
+        }
+    }
+
+    /**
+     * Unregisters the audio components and closes the connection, without waiting for the client to close it.
+     * The client is told not to reconnect, as a newer connection replaced this one.
+     */
+    public void closeReplaced() {
+        replaced = true;
+        unregisterSpeakerComponents();
+        var session = getSession();
+        if (session != null) {
+            session.close(CLOSE_REPLACED, "Replaced by a newer connection", Callback.NOOP);
         }
     }
 
@@ -170,7 +191,6 @@ public class PCMWebSocketConnection {
                     var messageType = WebSocketCommand.InputCommands.valueOf(cmd);
                     switch (messageType) {
                         case INITIALIZE -> {
-                            wsAdapter.onSpeakerConnected(this);
                             JsonNode argsNode = rootMessageNode.get("args");
                             var clientOptions = jsonMapper.treeToValue(argsNode, ConnectionOptions.class);
                             var scheduledDisconnection = this.scheduledDisconnection;
@@ -179,7 +199,18 @@ public class PCMWebSocketConnection {
                             }
                             // update connection settings
                             id = clientOptions.id;
-                            registerSpeakerComponents(id, clientOptions);
+                            // One connection at a time, so a connection with the same id can't register between
+                            // replacing the previous one and registering this one
+                            synchronized (wsAdapter) {
+                                // a newer connection replaced this one while it waited
+                                if (replaced) {
+                                    return;
+                                }
+                                // a repeated INITIALIZE replaces this connection's own components
+                                unregisterSpeakerComponents();
+                                wsAdapter.onSpeakerConnected(this);
+                                registerSpeakerComponents(id, clientOptions);
+                            }
                             sendClientCommand(new WebSocketCommand(WebSocketCommand.OutputCommands.INITIALIZED));
                         }
                         case ON_SPOT -> onRemoteSpot();
@@ -207,7 +238,7 @@ public class PCMWebSocketConnection {
         this.session = null;
         logger.debug("Session closed with code {}: {}", statusCode, reason);
         wsAdapter.onClientDisconnected(this);
-        unregisterSpeakerComponents(id);
+        unregisterSpeakerComponents();
     }
 
     public void setSinkVolume(int value) {
@@ -240,11 +271,18 @@ public class PCMWebSocketConnection {
         String label = "PCM Audio WebSocket (" + id + ")";
         logger.debug("Registering dialog components for '{}'", id);
         this.initialized = true;
+        var registration = this.registration = new Object();
+        // unregistering the components aborts their dialog, which must not close the connection
+        Runnable onAbort = () -> {
+            if (registration.equals(this.registration)) {
+                disconnect();
+            }
+        };
         // register source
         var audioSource = this.audioSource = new PCMWebSocketAudioSource(getSourceId(id), label, this);
-        logger.debug("Registering audio source {}", this.audioSource.getId());
-        audioComponentRegistrations.put(this.audioSource.getId(), wsAdapter.bundleContext
-                .registerService(AudioSource.class.getName(), this.audioSource, new Hashtable<>()));
+        logger.debug("Registering audio source {}", audioSource.getId());
+        audioComponentRegistrations.put(audioSource.getId(),
+                wsAdapter.bundleContext.registerService(AudioSource.class.getName(), audioSource, new Hashtable<>()));
         // register sink
         var audioSink = new PCMWebSocketAudioSink(getSinkId(id), label, this, clientOptions.forceSampleRate,
                 clientOptions.forceBitDepth, clientOptions.forceChannels);
@@ -262,43 +300,38 @@ public class PCMWebSocketConnection {
             if (clientOptions.keywordSpotting) {
                 dialogTrigger = null;
                 if (!dialogProvider.startKeywordSpottingDialog(audioSink, audioSource, locationItem, listeningItem,
-                        this::disconnect, this::sendDialogIdle)) {
+                        onAbort, this::sendDialogIdle)) {
                     throw new IOException("Unable to start the keyword spotting dialog");
                 }
             } else {
-                dialogTrigger = dialogProvider.startDialog(audioSink, audioSource, locationItem, listeningItem,
-                        this::disconnect, this::sendDialogIdle);
+                dialogTrigger = dialogProvider.startDialog(audioSink, audioSource, locationItem, listeningItem, onAbort,
+                        this::sendDialogIdle);
             }
         } else {
             dialogTrigger = null;
         }
     }
 
-    private synchronized void unregisterSpeakerComponents(String id) {
+    private synchronized void unregisterSpeakerComponents() {
+        registration = null;
         initialized = false;
         dialogTrigger = null;
-        var source = wsAdapter.audioManager.getSource(getSourceId(id));
-        if (source instanceof PCMWebSocketAudioSource hsAudioSource) {
+        var audioSource = this.audioSource;
+        this.audioSource = null;
+        if (audioSource != null) {
             try {
-                hsAudioSource.close();
+                audioSource.close();
             } catch (Exception ignored) {
             }
         }
-        if (source != null) {
-            ServiceRegistration<?> sourceReg = audioComponentRegistrations.remove(source.getId());
-            if (sourceReg != null) {
-                logger.debug("Unregistering audio source {}", source.getId());
-                sourceReg.unregister();
+        // only this connection's components, as a newer connection may have registered the same ids
+        audioComponentRegistrations.keySet().forEach(componentId -> {
+            ServiceRegistration<?> registration = audioComponentRegistrations.remove(componentId);
+            if (registration != null) {
+                logger.debug("Unregistering audio component {}", componentId);
+                registration.unregister();
             }
-        }
-        var sink = wsAdapter.audioManager.getSink(getSinkId(id));
-        if (sink != null) {
-            ServiceRegistration<?> sinkReg = audioComponentRegistrations.remove(sink.getId());
-            if (sinkReg != null) {
-                logger.debug("Unregistering audio sink {}", sink.getId());
-                sinkReg.unregister();
-            }
-        }
+        });
     }
 
     private void onRemoteSpot() {

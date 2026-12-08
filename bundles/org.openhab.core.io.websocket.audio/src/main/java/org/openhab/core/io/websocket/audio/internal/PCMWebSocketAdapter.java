@@ -69,13 +69,20 @@ public class PCMWebSocketAdapter implements WebSocketAdapter {
         this.pingTask = executor.scheduleWithFixedDelay(this::pingHandlers, 10, 5, TimeUnit.SECONDS);
     }
 
-    protected void onSpeakerConnected(PCMWebSocketConnection speaker) throws IllegalStateException {
+    protected void onSpeakerConnected(PCMWebSocketConnection speaker) {
+        PCMWebSocketConnection previous;
         synchronized (webSocketConnections) {
-            if (getSpeakerConnection(speaker.getId()) != null) {
-                throw new IllegalStateException("Another speaker with the same id is already connected");
+            previous = getSpeakerConnection(speaker.getId());
+            if (previous != null) {
+                webSocketConnections.remove(previous);
             }
             webSocketConnections.add(speaker);
             logger.debug("connected speakers {}", webSocketConnections.size());
+        }
+        // A client that reconnects, such as a reloaded page, replaces its old connection, which may not have closed
+        if (previous != null && !previous.equals(speaker)) {
+            logger.debug("speaker '{}' reconnected, closing its previous connection", speaker.getId());
+            previous.closeReplaced();
         }
     }
 
