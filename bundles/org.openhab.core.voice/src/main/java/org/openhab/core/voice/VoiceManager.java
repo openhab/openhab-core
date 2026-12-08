@@ -194,12 +194,15 @@ public interface VoiceManager {
      * a question or a command (Speech to Text service), interpretation and handling of the command, and finally
      * playback of the answer on the audio sink (Text to Speech service).
      *
-     * Only one dialog can be started for an audio source.
+     * Only one dialog can be started for an audio source. A dialog whose start fails is not kept, so it can be
+     * started again, and {@link #stopDialog(AudioSource)} for its audio source throws an
+     * {@link IllegalStateException}.
      *
      * @param context with the configured services and options for the dialog
      * @throws IllegalStateException if required services are not compatible or the provided locale is not supported
      *             by all these services or a dialog is already started for this audio source
-     * @return a {@link DTServiceHandle} implementation if the dialog was started correctly.
+     * @return a {@link DTServiceHandle} implementation if the dialog was started correctly, or null if the dialog
+     *         trigger failed to start or the dialog was stopped while starting
      */
     @Nullable
     DTServiceHandle startDialog(DialogContext context) throws IllegalStateException;
