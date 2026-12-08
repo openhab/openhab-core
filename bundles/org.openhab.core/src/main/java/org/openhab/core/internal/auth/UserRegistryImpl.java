@@ -15,12 +15,16 @@ package org.openhab.core.internal.auth;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.security.spec.InvalidKeySpecException;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -42,13 +46,13 @@ import org.openhab.core.auth.UsernamePasswordCredentials;
 import org.openhab.core.common.registry.AbstractRegistry;
 import org.openhab.core.common.registry.ManagedProvider;
 import org.openhab.core.common.registry.Provider;
+import org.openhab.core.storage.Storage;
+import org.openhab.core.storage.StorageService;
 import org.osgi.framework.BundleContext;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
-import org.osgi.service.component.annotations.ReferenceCardinality;
-import org.osgi.service.component.annotations.ReferencePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -56,6 +60,7 @@ import org.slf4j.LoggerFactory;
  * The implementation of a {@link UserRegistry} for {@link ManagedUser} entities.
  *
  * @author Yannick Schaus - initial contribution
+ * @author Dan Cunningham - Limit sessions and API tokens, expire idle sessions, remember that accounts have existed
  */
 @NonNullByDefault
 @Component(service = UserRegistry.class, immediate = true)
@@ -70,10 +75,43 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
     private static final String ALGORITHM = "PBKDF2WithHmacSHA512";
     private static final SecureRandom RAND = new SecureRandom();
 
+    // The whole user store is written on every change, so what a user can add to their own record is limited.
+    static final int MAX_SESSIONS = 100;
+    static final int MAX_API_TOKENS = 250;
+    static final int MAX_API_TOKEN_NAME_LENGTH = 256;
+    static final int MAX_API_TOKEN_SCOPE_LENGTH = 256;
+
+    // The marker is stored apart from the users, so an emptied user store is not mistaken for a new installation.
+    static final String STATE_STORAGE_NAME = "users_state";
+    static final String ACCOUNT_CREATED_KEY = "accountCreated";
+
+    private static final Comparator<UserSession> LEAST_RECENTLY_REFRESHED = Comparator
+            .comparing(UserSession::getLastUsedTime);
+
+    private final @Nullable Storage<String> stateStorage;
+    private final Object userRecordLock = new Object();
+
     @Activate
-    public UserRegistryImpl(BundleContext context, Map<String, Object> properties) {
+    public UserRegistryImpl(BundleContext context, Map<String, Object> properties,
+            @Reference StorageService storageService) {
         super(UserProvider.class);
+        stateStorage = openStateStorage(storageService);
         super.activate(context);
+    }
+
+    /**
+     * Opens the storage holding the marker. If it cannot be opened, the registry still starts, so sign-ins and the
+     * console keep working, and sign-up of a first administrator stays closed.
+     */
+    private @Nullable Storage<String> openStateStorage(StorageService storageService) {
+        try {
+            return storageService.getStorage(STATE_STORAGE_NAME, UserRegistryImpl.class.getClassLoader());
+        } catch (RuntimeException e) {
+            logger.error(
+                    "Cannot open the storage '{}' ({}.json in the jsondb folder), so creating a first administrator on the login page stays disabled: {}",
+                    STATE_STORAGE_NAME, STATE_STORAGE_NAME, e.getMessage());
+            return null;
+        }
     }
 
     @Override
@@ -82,15 +120,118 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
         super.deactivate();
     }
 
-    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    // This reference is mandatory so the registry is only available once the stored users are loaded, otherwise the
+    // login page would see no users and offer to create a new administrator.
+    @Reference
     protected void setManagedProvider(ManagedUserProvider managedProvider) {
         super.setManagedProvider(managedProvider);
         super.addProvider(managedProvider);
+        if (!getAll().isEmpty()) {
+            markAccountCreated();
+        } else if (isAccountCreatedMarked()) {
+            logger.warn(
+                    "No user accounts exist, and the login page no longer offers to create one because accounts existed before. Add an administrator on the console with 'openhab:users add <name> <password> administrator'.");
+        }
+        cleanUpStoredUsers();
     }
 
     protected void unsetManagedProvider(ManagedUserProvider managedProvider) {
         super.unsetManagedProvider(managedProvider);
         super.removeProvider(managedProvider);
+    }
+
+    @Override
+    public void added(Provider<User> provider, User element) {
+        super.added(provider, element);
+        markAccountCreated();
+    }
+
+    @Override
+    public boolean isFirstUserSignupAllowed() {
+        Storage<String> storage = stateStorage;
+        return storage != null && !storage.containsKey(ACCOUNT_CREATED_KEY) && getAll().isEmpty();
+    }
+
+    private void markAccountCreated() {
+        Storage<String> storage = stateStorage;
+        if (storage != null && !storage.containsKey(ACCOUNT_CREATED_KEY)) {
+            storage.put(ACCOUNT_CREATED_KEY, Instant.now().toString());
+        }
+    }
+
+    private boolean isAccountCreatedMarked() {
+        Storage<String> storage = stateStorage;
+        return storage != null && storage.containsKey(ACCOUNT_CREATED_KEY);
+    }
+
+    /**
+     * Removes expired and oversized sessions, trims every user to {@link #MAX_SESSIONS} and removes oversized API
+     * tokens, as earlier versions checked, limited and expired none of them. Other API tokens are kept even above
+     * {@link #MAX_API_TOKENS}, because removing one would break whatever uses it.
+     */
+    private void cleanUpStoredUsers() {
+        Instant now = Instant.now();
+        for (User user : getAll()) {
+            if (user instanceof AuthenticatedUser authenticatedUser) {
+                // A broken stored user must not stop the registry from starting, since every sign-in needs it.
+                try {
+                    synchronized (userRecordLock) {
+                        List<UserSession> sessions = authenticatedUser.getSessions();
+                        List<UserApiToken> apiTokens = authenticatedUser.getApiTokens();
+                        int sessionsBefore = sessions.size();
+                        int apiTokensBefore = apiTokens.size();
+                        sessions.removeIf(UserRegistryImpl::isOversized);
+                        pruneSessions(sessions, now, MAX_SESSIONS);
+                        apiTokens.removeIf(UserRegistryImpl::isOversized);
+                        int removedSessions = sessionsBefore - sessions.size();
+                        int removedApiTokens = apiTokensBefore - apiTokens.size();
+                        if (removedSessions > 0) {
+                            logger.info("Removed {} expired, oversized or excess sessions of user {}", removedSessions,
+                                    user.getName());
+                        }
+                        if (removedApiTokens > 0) {
+                            logger.warn("Removed {} API tokens of user {} whose name or scope was too long",
+                                    removedApiTokens, user.getName());
+                        }
+                        if (removedSessions > 0 || removedApiTokens > 0) {
+                            update(user);
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    logger.warn("Could not clean up the stored sessions and API tokens of user {}: {}", user.getName(),
+                            e.getMessage());
+                }
+            }
+        }
+    }
+
+    private static boolean isOversized(UserSession session) {
+        return length(session.getScope()) > UserSession.MAX_SCOPE_LENGTH
+                || length(session.getClientId()) > UserSession.MAX_REDIRECT_URI_LENGTH
+                || length(session.getRedirectUri()) > UserSession.MAX_REDIRECT_URI_LENGTH;
+    }
+
+    private static boolean isOversized(UserApiToken apiToken) {
+        return length(apiToken.getName()) > MAX_API_TOKEN_NAME_LENGTH
+                || length(apiToken.getScope()) > MAX_API_TOKEN_SCOPE_LENGTH;
+    }
+
+    // A session or API token loaded from a hand-edited user store can lack any of its values.
+    private static int length(@Nullable String value) {
+        return value == null ? 0 : value.length();
+    }
+
+    /**
+     * Removes expired sessions, then the least recently refreshed ones until at most {@code limit} sessions are left.
+     */
+    private static void pruneSessions(List<UserSession> sessions, Instant now, int limit) {
+        sessions.removeIf(session -> session.isExpired(now));
+        int excess = sessions.size() - limit;
+        if (excess > 0) {
+            Set<UserSession> oldest = sessions.stream().sorted(LEAST_RECENTLY_REFRESHED).limit(excess)
+                    .collect(Collectors.toSet());
+            sessions.removeIf(oldest::contains);
+        }
     }
 
     @Override
@@ -201,8 +342,11 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
         }
 
-        authenticatedUser.getSessions().add(session);
-        update(user);
+        synchronized (userRecordLock) {
+            pruneSessions(authenticatedUser.getSessions(), Instant.now(), MAX_SESSIONS - 1);
+            authenticatedUser.getSessions().add(session);
+            update(user);
+        }
     }
 
     @Override
@@ -211,8 +355,10 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
         }
 
-        authenticatedUser.getSessions().remove(session);
-        update(user);
+        synchronized (userRecordLock) {
+            authenticatedUser.getSessions().remove(session);
+            update(user);
+        }
     }
 
     @Override
@@ -221,14 +367,24 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
         }
 
-        authenticatedUser.getSessions().clear();
-        update(user);
+        synchronized (userRecordLock) {
+            authenticatedUser.getSessions().clear();
+            update(user);
+        }
     }
 
     @Override
     public String addUserApiToken(User user, String name, String scope) {
         if (!(user instanceof AuthenticatedUser authenticatedUser)) {
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
+        }
+        if (name.length() > MAX_API_TOKEN_NAME_LENGTH) {
+            throw new IllegalArgumentException(
+                    "API token name too long, at most " + MAX_API_TOKEN_NAME_LENGTH + " characters are allowed");
+        }
+        if (scope.length() > MAX_API_TOKEN_SCOPE_LENGTH) {
+            throw new IllegalArgumentException(
+                    "API token scope too long, at most " + MAX_API_TOKEN_SCOPE_LENGTH + " characters are allowed");
         }
         if (!name.matches("[a-zA-Z0-9]*")) {
             throw new IllegalArgumentException("API token name format invalid, alphanumeric characters only");
@@ -243,8 +399,14 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
 
         UserApiToken userApiToken = new UserApiToken(name, tokenHash + ":" + tokenSalt, scope);
 
-        authenticatedUser.getApiTokens().add(userApiToken);
-        update(user);
+        synchronized (userRecordLock) {
+            if (authenticatedUser.getApiTokens().size() >= MAX_API_TOKENS) {
+                throw new IllegalArgumentException(
+                        "Too many API tokens, at most " + MAX_API_TOKENS + " per user, remove unused ones first");
+            }
+            authenticatedUser.getApiTokens().add(userApiToken);
+            update(user);
+        }
 
         return token;
     }
@@ -255,21 +417,25 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
         }
 
-        authenticatedUser.getApiTokens().remove(userApiToken);
-        update(user);
+        synchronized (userRecordLock) {
+            authenticatedUser.getApiTokens().remove(userApiToken);
+            update(user);
+        }
     }
 
     @Override
     public @Nullable User update(User element) {
-        String key = element.getName();
-        Provider<User> provider = getProvider(key);
-        // If the provider of this element is a ManagedProvider,
-        // invoke the update method of that provider instead of the default one
-        // This allows for registering additional ManagedProviders, e.g., for providing LDAP users
-        if (provider instanceof ManagedProvider<User, ?> managedProvider) {
-            return managedProvider.update(element);
+        synchronized (userRecordLock) {
+            String key = element.getName();
+            Provider<User> provider = getProvider(key);
+            // If the provider of this element is a ManagedProvider,
+            // invoke the update method of that provider instead of the default one
+            // This allows for registering additional ManagedProviders, e.g., for providing LDAP users
+            if (provider instanceof ManagedProvider<User, ?> managedProvider) {
+                return managedProvider.update(element);
+            }
+            return super.update(element);
         }
-        return super.update(element);
     }
 
     @Override

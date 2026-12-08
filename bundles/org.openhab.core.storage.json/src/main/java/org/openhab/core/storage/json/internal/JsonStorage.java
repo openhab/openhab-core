@@ -86,9 +86,9 @@ public class JsonStorage<T> implements Storage<T> {
 
     private final Logger logger = LoggerFactory.getLogger(JsonStorage.class);
 
-    private final int maxBackupFiles;
-    private final int writeDelay;
-    private final int maxDeferredPeriod;
+    private volatile int maxBackupFiles;
+    private volatile int writeDelay;
+    private volatile int maxDeferredPeriod;
 
     static final String CLASS = "class";
     static final String VALUE = "value";
@@ -574,6 +574,15 @@ public class JsonStorage<T> implements Storage<T> {
                 deleter.delete();
             }
         }
+    }
+
+    /**
+     * Applies changed settings, which take effect with the next write.
+     */
+    synchronized void updateConfiguration(int maxBackupFiles, int writeDelay, int maxDeferredPeriod) {
+        this.maxBackupFiles = maxBackupFiles;
+        this.writeDelay = writeDelay;
+        this.maxDeferredPeriod = maxDeferredPeriod;
     }
 
     public synchronized void deferredCommit() {

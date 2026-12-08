@@ -134,8 +134,12 @@ public class UserConsoleCommandExtension extends AbstractConsoleCommandExtension
                             Optional<UserApiToken> userApiToken = user.getApiTokens().stream()
                                     .filter(t -> args[2].equals(t.getName())).findAny();
                             if (userApiToken.isEmpty()) {
-                                String tokenString = userRegistry.addUserApiToken(user, args[2], args[3]);
-                                console.println(tokenString);
+                                try {
+                                    String tokenString = userRegistry.addUserApiToken(user, args[2], args[3]);
+                                    console.println(tokenString);
+                                } catch (IllegalArgumentException e) {
+                                    console.println("Cannot create API token: " + e.getMessage());
+                                }
                             } else {
                                 console.println("Cannot create API token: another one with the same name was found.");
                             }

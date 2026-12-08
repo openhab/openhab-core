@@ -883,6 +883,24 @@ public class JsonStorageTest extends JavaTest {
         }
     }
 
+    @Test
+    public void changedBackupLimitAppliesToTheNextWrite() {
+        // the storage from setUp keeps no backups, so the one written with each flush is deleted right away
+        objectStorage.put("DummyObject", new DummyObject());
+        objectStorage.flush();
+        assertEquals(0, backupFileCount());
+
+        objectStorage.updateConfiguration(5, 0, 0);
+        objectStorage.put("DummyObject", new DummyObject());
+        objectStorage.flush();
+        assertEquals(1, backupFileCount());
+    }
+
+    private int backupFileCount() {
+        File[] backups = new File(tmpFile.getParentFile(), "backup").listFiles();
+        return backups == null ? 0 : backups.length;
+    }
+
     @SuppressWarnings({ "null", "unchecked" })
     @Test
     public void testOrdering() throws IOException {

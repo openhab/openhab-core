@@ -34,6 +34,7 @@ import org.openhab.core.auth.PendingToken;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
+import org.openhab.core.auth.UserSession;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.util.StringUtils;
 import org.osgi.framework.BundleContext;
@@ -55,7 +56,7 @@ import jakarta.ws.rs.core.HttpHeaders;
 /**
  * A servlet serving the authorization page part of the OAuth2 authorization code flow.
  *
- * The page can register the first administrator account when there are no users yet in the {@link UserRegistry}, and
+ * The page can register the first administrator account when the {@link UserRegistry} allows a first sign-up, and
  * authenticates the user otherwise. It also presents the scope that is about to be granted to the client, so the user
  * can review what kind of access is being authorized. If successful, it redirects the client back to the URI which was
  * specified and creates an authorization code stored for later in the user's profile.
@@ -65,6 +66,7 @@ import jakarta.ws.rs.core.HttpHeaders;
  * site the user didn't knowingly pick.
  *
  * @author Yannick Schaus - initial contribution
+ * @author Dan Cunningham - Length limits on stored request values, single first administrator sign-up
  *
  */
 @NonNullByDefault
@@ -77,7 +79,9 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
 
     static final String CONFIG_ALLOW_EXTERNAL_SITES = "allowExternalSites";
     static final String CONFIRM_HOST_PARAM = "confirm_host";
-    static final int MAX_REDIRECT_URI_LENGTH = 2048;
+
+    // The code challenge is kept in the user's record until the code is exchanged, so its length is limited.
+    static final int MAX_CODE_CHALLENGE_LENGTH = 128;
 
     @Serial
     private static final long serialVersionUID = 5340598701104679843L;
@@ -215,8 +219,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
                     return;
                 }
 
-                user = userRegistry.register(username, password, Set.of(Role.ADMIN));
-                logger.info("First user account created: {}", username);
+                user = registerFirstUser(username, password);
             } else {
                 user = login(username, password);
             }
@@ -406,7 +409,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
      * those are rejected and the host shown to the user can't hide look-alike characters.
      */
     static @Nullable String allowedExternalHost(String redirectUri) {
-        if (redirectUri.length() > MAX_REDIRECT_URI_LENGTH) {
+        if (redirectUri.length() > UserSession.MAX_REDIRECT_URI_LENGTH) {
             return null;
         }
         try {
@@ -465,7 +468,8 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
         if (!params.containsKey("client_id")) {
             throw new IllegalArgumentException("unauthorized_client");
         }
-        if (!params.containsKey("scope")) {
+        String @Nullable [] scope = params.get("scope");
+        if (scope == null || scope[0].length() > UserSession.MAX_SCOPE_LENGTH) {
             throw new IllegalArgumentException("invalid_scope");
         }
 
@@ -487,7 +491,8 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
         if (!clientId.equals(redirectUri)) {
             throw new IllegalArgumentException("unauthorized_client");
         }
-        if (codeChallenge == null || !"S256".equals(codeChallengeMethod)) {
+        if (codeChallenge == null || codeChallenge.length() > MAX_CODE_CHALLENGE_LENGTH
+                || !"S256".equals(codeChallengeMethod)) {
             throw new IllegalArgumentException("invalid_request");
         }
     }
@@ -497,9 +502,13 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
      * reach this servlet. Since clients aren't pre-registered (the {@code client_id} is required to equal the
      * {@code redirect_uri}), this is the only origin trusted without the user confirming it, and it prevents an
      * attacker from supplying an arbitrary {@code redirect_uri} to have the authorization code (or an error message)
-     * silently delivered to a site they control.
+     * silently delivered to a site they control. An overlong {@code redirect_uri} is never accepted, whatever its
+     * origin.
      */
     static boolean isSafeRedirectUri(HttpServletRequest req, String redirectUri) {
+        if (redirectUri.length() > UserSession.MAX_REDIRECT_URI_LENGTH) {
+            return false;
+        }
         try {
             URI uri = new URI(redirectUri);
             String scheme = uri.getScheme();
@@ -546,6 +555,16 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
     }
 
     private boolean isSignupMode() {
-        return userRegistry.getAll().isEmpty();
+        return userRegistry.isFirstUserSignupAllowed();
+    }
+
+    private synchronized User registerFirstUser(String username, String password) throws AuthenticationException {
+        // Checked again under the lock, so two sign-ups sent at once cannot both create an administrator.
+        if (!isSignupMode()) {
+            throw new AuthenticationException("The first user account has already been created");
+        }
+        User user = userRegistry.register(username, password, Set.of(Role.ADMIN));
+        logger.info("First user account created: {}", username);
+        return user;
     }
 }

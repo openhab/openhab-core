@@ -12,19 +12,40 @@
  */
 package org.openhab.core.auth;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Date;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 
 /**
  * A persistent session for a {@link ManagedUser}, which holds a refresh token used by a client to get short-lived
  * access tokens for API requests authorization.
  *
  * @author Yannick Schaus - initial contribution
+ * @author Dan Cunningham - Expire sessions that are not refreshed
  *
  */
 @NonNullByDefault
 public class UserSession {
+
+    /**
+     * How long a session stays valid without its refresh token being used.
+     */
+    public static final Duration MAX_IDLE_TIME = Duration.ofDays(90);
+
+    /**
+     * The longest scope a session can be created with.
+     */
+    public static final int MAX_SCOPE_LENGTH = 256;
+
+    /**
+     * The longest redirect URI a session can be created with. The client ID is the redirect URI, so the same limit
+     * applies to it.
+     */
+    public static final int MAX_REDIRECT_URI_LENGTH = 2048;
+
     String sessionId;
     String refreshToken;
     Date createdTime;
@@ -96,6 +117,32 @@ public class UserSession {
      */
     public void setLastRefreshTime(Date lastRefreshTime) {
         this.lastRefreshTime = lastRefreshTime;
+    }
+
+    /**
+     * Gets the time the session was last used: when its refresh token was last used, or when it was created. A session
+     * loaded from a hand-edited user store can lack both times, and then counts as last used at {@link Instant#MIN}.
+     *
+     * @return the time the session was last used
+     */
+    public Instant getLastUsedTime() {
+        return lastUsedTime(lastRefreshTime, createdTime);
+    }
+
+    private static Instant lastUsedTime(@Nullable Date lastRefreshTime, @Nullable Date createdTime) {
+        Date time = lastRefreshTime != null ? lastRefreshTime : createdTime;
+        return time != null ? time.toInstant() : Instant.MIN;
+    }
+
+    /**
+     * Checks whether the session has expired because it has not been used for longer than {@link #MAX_IDLE_TIME}, as
+     * given by {@link #getLastUsedTime()}. A new session counts as just used.
+     *
+     * @param now the current time
+     * @return true if the session has expired and its refresh token must no longer be accepted
+     */
+    public boolean isExpired(Instant now) {
+        return getLastUsedTime().plus(MAX_IDLE_TIME).isBefore(now);
     }
 
     /**

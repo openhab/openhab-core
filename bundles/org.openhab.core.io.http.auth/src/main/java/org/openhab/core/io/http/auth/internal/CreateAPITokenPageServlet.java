@@ -29,6 +29,8 @@ import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.servlet.whiteboard.propertytypes.HttpWhiteboardServletName;
 import org.osgi.service.servlet.whiteboard.propertytypes.HttpWhiteboardServletPattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import jakarta.servlet.Servlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -49,6 +51,8 @@ public class CreateAPITokenPageServlet extends AbstractAuthPageServlet {
     @Serial
     private static final long serialVersionUID = 5340598701104679843L;
     public static final String SERVLET_PATH = "/createApiToken";
+
+    private final Logger logger = LoggerFactory.getLogger(CreateAPITokenPageServlet.class);
 
     @Activate
     public CreateAPITokenPageServlet(BundleContext bundleContext, @Reference UserRegistry userRegistry,
@@ -119,7 +123,16 @@ public class CreateAPITokenPageServlet extends AbstractAuthPageServlet {
                     resp.getWriter().close();
                     return;
                 }
-                newApiToken = userRegistry.addUserApiToken(user, tokenName, tokenScope);
+                try {
+                    newApiToken = userRegistry.addUserApiToken(user, tokenName, tokenScope);
+                } catch (IllegalArgumentException e) {
+                    logger.debug("API token for user {} refused: {}", username, e.getMessage());
+                    resp.setContentType("text/html;charset=UTF-8");
+                    resp.getWriter()
+                            .append(getPageBody(params, getLocalizedMessage("auth.createapitoken.limit.fail"), false));
+                    resp.getWriter().close();
+                    return;
+                }
             } else {
                 throw new AuthenticationException("User authentication is not managed by openHAB");
             }

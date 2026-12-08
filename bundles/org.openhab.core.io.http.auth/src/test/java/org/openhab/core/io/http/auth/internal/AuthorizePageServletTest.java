@@ -23,6 +23,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -36,8 +40,8 @@ import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
 import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.Role;
-import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
+import org.openhab.core.auth.UserSession;
 import org.openhab.core.i18n.LocaleProvider;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
@@ -51,6 +55,7 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * @author Holger Friedrich - Initial contribution
  * @author Dan Cunningham - Confirmation of redirect URIs on other origins
+ * @author Dan Cunningham - Length limits and first administrator sign-up
  */
 @NonNullByDefault
 public class AuthorizePageServletTest {
@@ -281,7 +286,7 @@ public class AuthorizePageServletTest {
 
     @Test
     public void overlongExternalRedirectIsRejected() {
-        String redirectUri = "https://claude.ai/" + "a".repeat(AuthorizePageServlet.MAX_REDIRECT_URI_LENGTH);
+        String redirectUri = "https://claude.ai/" + "a".repeat(UserSession.MAX_REDIRECT_URI_LENGTH);
         assertNull(AuthorizePageServlet.allowedExternalHost(redirectUri));
     }
 
@@ -432,7 +437,7 @@ public class AuthorizePageServletTest {
     @Test
     public void externalSiteCannotOfferToCreateTheFirstAccount() throws Exception {
         AuthorizePageServlet servlet = servlet(true);
-        when(userRegistry.getAll()).thenReturn(List.of());
+        when(userRegistry.isFirstUserSignupAllowed()).thenReturn(true);
         HttpServletRequest req = request("https", "myopenhab.org", 443);
         when(req.getParameterMap()).thenReturn(params(CLAUDE, CLAUDE, "code", CHALLENGE, "S256"));
         StringWriter body = new StringWriter();
@@ -446,7 +451,7 @@ public class AuthorizePageServletTest {
     @Test
     public void externalSiteCannotCreateTheFirstAccount() throws Exception {
         AuthorizePageServlet servlet = servlet(true);
-        when(userRegistry.getAll()).thenReturn(List.of());
+        when(userRegistry.isFirstUserSignupAllowed()).thenReturn(true);
         HttpServletRequest req = loginRequest("admin", "claude.ai");
         req.getParameterMap().put("password_repeat", new String[] { "secret" });
         StringWriter body = new StringWriter();
@@ -493,7 +498,7 @@ public class AuthorizePageServletTest {
         when(bundleContext.getBundle()).thenReturn(mock(Bundle.class));
         LocaleProvider localeProvider = mock(LocaleProvider.class);
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
-        when(userRegistry.getAll()).thenReturn(List.<User> of(new ManagedUser("someone", "salt", "hash")));
+        when(userRegistry.isFirstUserSignupAllowed()).thenReturn(false);
         AuthorizePageServlet servlet = new AuthorizePageServlet(bundleContext, userRegistry, authProvider,
                 localeProvider,
                 Map.<String, Object> of(AuthorizePageServlet.CONFIG_ALLOW_EXTERNAL_SITES, allowExternalSites));
@@ -541,6 +546,176 @@ public class AuthorizePageServletTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> AuthorizePageServlet.validateAuthorizationRequest(params));
         assertEquals(expectedMessage, e.getMessage());
+    }
+
+    /**
+     * The scope and the redirect URI are stored with every session in the user's record, and the code challenge with
+     * the pending token, so their length is limited.
+     */
+    @Test
+    public void authorizationRequestWithOverlongParameterIsRejected() {
+        Map<String, String[]> params = params(SAME_ORIGIN, SAME_ORIGIN, "code", CHALLENGE, "S256");
+        params.put("scope", new String[] { "s".repeat(256) });
+        assertDoesNotThrow(() -> AuthorizePageServlet.validateAuthorizationRequest(params));
+        params.put("scope", new String[] { "s".repeat(257) });
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> AuthorizePageServlet.validateAuthorizationRequest(params));
+        assertEquals("invalid_scope", e.getMessage());
+
+        assertDoesNotThrow(() -> AuthorizePageServlet
+                .validateAuthorizationRequest(params(SAME_ORIGIN, SAME_ORIGIN, "code", "c".repeat(128), "S256")));
+        e = assertThrows(IllegalArgumentException.class, () -> AuthorizePageServlet
+                .validateAuthorizationRequest(params(SAME_ORIGIN, SAME_ORIGIN, "code", "c".repeat(129), "S256")));
+        assertEquals("invalid_request", e.getMessage());
+
+        // an overlong redirect_uri is not used at all, not even to report an error to it
+        HttpServletRequest req = request("http", "openhab.local", 8080);
+        String longest = SAME_ORIGIN + "/" + "p".repeat(2048 - SAME_ORIGIN.length() - 1);
+        assertTrue(AuthorizePageServlet.isSafeRedirectUri(req, longest));
+        assertFalse(AuthorizePageServlet.isSafeRedirectUri(req, longest + "p"));
+        e = assertThrows(IllegalArgumentException.class, () -> servlet(true).externalHost(req, longest + "p"));
+        assertEquals("unauthorized_client", e.getMessage());
+    }
+
+    @Test
+    public void overlongScopeIssuesNoCode() throws Exception {
+        givenUser("bob", Role.USER);
+        HttpServletRequest req = loginRequest("bob", "claude.ai");
+        req.getParameterMap().put("scope", new String[] { "s".repeat(257) });
+        StringWriter body = new StringWriter();
+        HttpServletResponse resp = response(body);
+
+        servlet(true).doPost(req, resp);
+
+        verify(authProvider, never()).authenticate(any());
+        verify(userRegistry, never()).update(any());
+        verify(resp, never()).addHeader(eq("Location"), any());
+        assertEquals("invalid_scope", body.toString());
+    }
+
+    @Test
+    public void newInstallationOffersTheFirstAdministratorAccount() throws Exception {
+        AuthorizePageServlet servlet = servlet(true);
+        when(userRegistry.isFirstUserSignupAllowed()).thenReturn(true);
+        when(userRegistry.register(any(), any(), any()))
+                .thenAnswer(invocation -> new ManagedUser(invocation.getArgument(0), "salt", "hash"));
+        StringWriter page = new StringWriter();
+
+        servlet.doGet(sameOriginRequest(), response(page));
+        assertTrue(page.toString().contains("Create a first administrator account"));
+
+        HttpServletResponse resp = response(new StringWriter());
+        servlet.doPost(signupRequest("admin", "csrf"), resp);
+
+        verify(userRegistry).register("admin", "secret", Set.of(Role.ADMIN));
+        verify(resp).addHeader(eq("Location"), startsWith(SAME_ORIGIN + "?code="));
+    }
+
+    /**
+     * Once accounts have existed, an empty user registry must not offer to create a new administrator.
+     */
+    @Test
+    public void emptiedUserRegistryDoesNotOfferSignup() throws Exception {
+        AuthorizePageServlet servlet = servlet(true);
+        when(userRegistry.getAll()).thenReturn(List.of());
+        when(authProvider.authenticate(any())).thenThrow(new AuthenticationException("User not found: intruder"));
+        StringWriter page = new StringWriter();
+
+        servlet.doGet(sameOriginRequest(), response(page));
+        assertTrue(page.toString().contains("Sign in to grant"));
+        assertFalse(page.toString().contains("Create a first administrator account"));
+
+        StringWriter body = new StringWriter();
+        HttpServletResponse resp = response(body);
+        servlet.doPost(signupRequest("intruder", "csrf"), resp);
+
+        verify(userRegistry, never()).register(any(), any(), any());
+        verify(resp, never()).addHeader(eq("Location"), any());
+        assertTrue(body.toString().contains("Please try again."));
+    }
+
+    /**
+     * The second sign-up passes the first check while the first one is still being registered, and must then be
+     * refused instead of creating a second administrator.
+     */
+    @Test
+    public void concurrentFirstSignupsCreateOneAdministrator() throws Exception {
+        AuthorizePageServlet servlet = servlet(true);
+        servlet.csrfTokens.put("csrf2", Instant.now());
+        AtomicBoolean accountCreated = new AtomicBoolean();
+        CountDownLatch firstRegistrationStarted = new CountDownLatch(1);
+        CountDownLatch secondSignupChecked = new CountDownLatch(1);
+        CountDownLatch finishFirstRegistration = new CountDownLatch(1);
+        when(userRegistry.isFirstUserSignupAllowed()).thenAnswer(invocation -> {
+            // read before signalling, so the second sign-up's first check always sees no account yet
+            boolean allowed = !accountCreated.get();
+            if ("second-signup".equals(Thread.currentThread().getName())) {
+                secondSignupChecked.countDown();
+            }
+            return allowed;
+        });
+        // both requests are sign-ups, so if one is handled as a login it fails like a wrong password
+        when(authProvider.authenticate(any())).thenThrow(new AuthenticationException("no login expected"));
+        when(userRegistry.register(any(), any(), any())).thenAnswer(invocation -> {
+            firstRegistrationStarted.countDown();
+            assertTrue(finishFirstRegistration.await(10, TimeUnit.SECONDS));
+            accountCreated.set(true);
+            return new ManagedUser(invocation.getArgument(0), "salt", "hash");
+        });
+        HttpServletResponse firstResponse = response(new StringWriter());
+        StringWriter secondBody = new StringWriter();
+        HttpServletResponse secondResponse = response(secondBody);
+
+        FutureTask<@Nullable Void> first = startThread("first-signup",
+                () -> servlet.doPost(signupRequest("first", "csrf"), firstResponse));
+        assertTrue(firstRegistrationStarted.await(10, TimeUnit.SECONDS));
+        FutureTask<@Nullable Void> second = startThread("second-signup",
+                () -> servlet.doPost(signupRequest("second", "csrf2"), secondResponse));
+        assertTrue(secondSignupChecked.await(10, TimeUnit.SECONDS));
+        finishFirstRegistration.countDown();
+        first.get(10, TimeUnit.SECONDS);
+        second.get(10, TimeUnit.SECONDS);
+
+        verify(userRegistry).register("first", "secret", Set.of(Role.ADMIN));
+        verify(userRegistry, never()).register(eq("second"), any(), any());
+        verify(firstResponse).addHeader(eq("Location"), startsWith(SAME_ORIGIN + "?code="));
+        verify(secondResponse, never()).addHeader(eq("Location"), any());
+        assertTrue(secondBody.toString().contains("Please try again."));
+    }
+
+    private static final String SAME_ORIGIN = "http://openhab.local:8080";
+
+    private static HttpServletRequest sameOriginRequest() {
+        HttpServletRequest req = request("http", "openhab.local", 8080);
+        when(req.getParameterMap()).thenReturn(params(SAME_ORIGIN, SAME_ORIGIN, "code", CHALLENGE, "S256"));
+        return req;
+    }
+
+    private static HttpServletRequest signupRequest(String username, String csrfToken) {
+        HttpServletRequest req = request("http", "openhab.local", 8080);
+        Map<String, String[]> params = params(SAME_ORIGIN, SAME_ORIGIN, "code", CHALLENGE, "S256");
+        params.put("username", new String[] { username });
+        params.put("password", new String[] { "secret" });
+        params.put("password_repeat", new String[] { "secret" });
+        params.put("csrf_token", new String[] { csrfToken });
+        when(req.getParameterMap()).thenReturn(params);
+        when(req.getRemoteAddr()).thenReturn("192.0.2.1");
+        return req;
+    }
+
+    private interface Post {
+        void run() throws Exception;
+    }
+
+    private static FutureTask<@Nullable Void> startThread(String name, Post post) {
+        FutureTask<@Nullable Void> task = new FutureTask<>(() -> {
+            post.run();
+            return null;
+        });
+        Thread thread = new Thread(task, name);
+        thread.setDaemon(true);
+        thread.start();
+        return task;
     }
 
     private static Map<String, String[]> params(String redirectUri, String clientId, String responseType,

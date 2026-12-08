@@ -34,6 +34,7 @@ import org.osgi.framework.Constants;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
+import org.osgi.service.component.annotations.Modified;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,6 +43,7 @@ import org.slf4j.LoggerFactory;
  * data in JSON files.
  *
  * @author Chris Jackson - Initial contribution
+ * @author Dan Cunningham - Apply changed settings without restarting the service
  */
 @Component(name = "org.openhab.core.storage.json", configurationPid = "org.openhab.storage.json", property = { //
         Constants.SERVICE_PID + "=org.openhab.storage.json", //
@@ -76,9 +78,13 @@ public class JsonStorageService implements StorageService {
     private static final String CFG_WRITE_DELAY = "write_delay";
     private static final String CFG_MAX_DEFER_DELAY = "max_defer_delay";
 
-    private int maxBackupFiles = 5;
-    private int writeDelay = 500;
-    private int maxDeferredPeriod = 60000;
+    private static final int DEFAULT_MAX_BACKUP_FILES = 5;
+    private static final int DEFAULT_WRITE_DELAY = 500;
+    private static final int DEFAULT_MAX_DEFER_DELAY = 60000;
+
+    private int maxBackupFiles = DEFAULT_MAX_BACKUP_FILES;
+    private int writeDelay = DEFAULT_WRITE_DELAY;
+    private int maxDeferredPeriod = DEFAULT_MAX_DEFER_DELAY;
 
     private final Map<String, JsonStorage<Object>> storageList = new HashMap<>();
 
@@ -95,40 +101,40 @@ public class JsonStorageService implements StorageService {
         }
         logger.debug("Json Storage Service: Activated.");
 
-        if (properties == null || properties.isEmpty()) {
-            return;
-        }
+        modified(properties);
+    }
 
-        Object value = properties.get(CFG_MAX_BACKUP_FILES);
-        try {
-            if (value != null) {
-                maxBackupFiles = Integer.parseInt((String) value);
-            }
-        } catch (NumberFormatException nfe) {
-            logger.error("Value {} for {} is invalid. Using {}.", value, CFG_MAX_BACKUP_FILES, maxBackupFiles);
-        }
+    /**
+     * Applies changed settings to the service and to the storages it has already created. Without this, saving the
+     * settings would restart the service and, with it, every component that keeps its data in a storage.
+     */
+    @Modified
+    protected synchronized void modified(@Nullable Map<String, Object> properties) {
+        Map<String, Object> config = properties != null ? properties : Map.of();
+        maxBackupFiles = parseSetting(config, CFG_MAX_BACKUP_FILES, DEFAULT_MAX_BACKUP_FILES);
+        writeDelay = parseSetting(config, CFG_WRITE_DELAY, DEFAULT_WRITE_DELAY);
+        maxDeferredPeriod = parseSetting(config, CFG_MAX_DEFER_DELAY, DEFAULT_MAX_DEFER_DELAY);
 
-        value = properties.get(CFG_WRITE_DELAY);
-        try {
-            if (value != null) {
-                writeDelay = Integer.parseInt((String) value);
-            }
-        } catch (NumberFormatException nfe) {
-            logger.error("Value {} for {} is invalid. Using {}.", value, CFG_WRITE_DELAY, writeDelay);
+        for (JsonStorage<Object> storage : storageList.values()) {
+            storage.updateConfiguration(maxBackupFiles, writeDelay, maxDeferredPeriod);
         }
+    }
 
-        value = properties.get(CFG_MAX_DEFER_DELAY);
+    private int parseSetting(Map<String, Object> config, String key, int defaultValue) {
+        Object value = config.get(key);
+        if (value == null) {
+            return defaultValue;
+        }
         try {
-            if (value != null) {
-                maxDeferredPeriod = Integer.parseInt((String) value);
-            }
+            return Integer.parseInt(value.toString());
         } catch (NumberFormatException nfe) {
-            logger.error("Value {} for {} is invalid. Using {}.", value, CFG_MAX_DEFER_DELAY, maxDeferredPeriod);
+            logger.error("Value {} for {} is invalid. Using {}.", value, key, defaultValue);
+            return defaultValue;
         }
     }
 
     @Deactivate
-    protected void deactivate() {
+    protected synchronized void deactivate() {
         // Since we're using a delayed commit, we need to write out any data
         for (JsonStorage<Object> storage : storageList.values()) {
             storage.flush();
@@ -138,7 +144,7 @@ public class JsonStorageService implements StorageService {
 
     @SuppressWarnings("unchecked")
     @Override
-    public <T> Storage<T> getStorage(String name, @Nullable ClassLoader classLoader) {
+    public synchronized <T> Storage<T> getStorage(String name, @Nullable ClassLoader classLoader) {
         File legacyFile = new File(dbFolderName, name + ".json");
         File file = new File(dbFolderName, urlEscapeUnwantedChars(name) + ".json");
 

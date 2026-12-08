@@ -22,10 +22,24 @@ import org.openhab.core.common.registry.Registry;
  * {@link AuthenticationProvider}.
  *
  * @author Yannick Schaus - initial contribution
+ * @author Dan Cunningham - Limits on sessions and API tokens, first user sign-up check
  *
  */
 @NonNullByDefault
 public interface UserRegistry extends Registry<User, String>, AuthenticationProvider {
+
+    /**
+     * Checks whether the first administrator account may be created without signing in. This is only the case on a new
+     * installation, before any user account has been added. Once an account has existed, this stays false, even if all
+     * accounts are removed later. It is also false when the stored record of past accounts cannot be read. Accounts can
+     * still be added on the console, for example with {@code openhab:users add <name> <password> administrator}.
+     * Implementations that do not keep such a record return false, so sign-up stays closed.
+     *
+     * @return true if no user account exists and none has ever been added
+     */
+    default boolean isFirstUserSignupAllowed() {
+        return false;
+    }
 
     /**
      * Adds a new {@link User} in this registry. The implementation receives the clear text credentials and is
@@ -49,7 +63,9 @@ public interface UserRegistry extends Registry<User, String>, AuthenticationProv
     void changePassword(User user, String newPassword);
 
     /**
-     * Adds a new session to the user profile
+     * Adds a new session to the user profile. Expired sessions are removed from the profile at the same time, and the
+     * number of sessions is limited: when the limit is reached, the session that was refreshed least recently is
+     * removed to make room for the new one.
      *
      * @param user the user
      * @param session the session to add
@@ -79,6 +95,8 @@ public interface UserRegistry extends Registry<User, String>, AuthenticationProv
      * @param name the name of the API token to create
      * @param scope the scope this API token will be valid for
      * @return the string that can be used as a Bearer token to match the new API token
+     * @throws IllegalArgumentException if the name or the scope is invalid or too long, or if the user profile already
+     *             holds the maximum number of API tokens
      */
     String addUserApiToken(User user, String name, String scope);
 
