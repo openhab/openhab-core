@@ -221,6 +221,7 @@ public class ItemRegistryImpl extends AbstractRegistry<Item, String, ItemProvide
     }
 
     private void removeFromGroupItems(Item item, List<String> groupItemNames) {
+        List<String> groupNames = item.getGroupNames();
         for (String groupName : groupItemNames) {
             try {
                 if (getItem(groupName) instanceof GroupItem groupItem) {
@@ -229,6 +230,12 @@ public class ItemRegistryImpl extends AbstractRegistry<Item, String, ItemProvide
             } catch (ItemNotFoundException e) {
                 // the group might not yet be registered, let's ignore this
             }
+        }
+        // GroupItem#removeMember also removes the group name from the item, but the removed or replaced item is still
+        // passed to the registry listeners and events and may be re-added, so it has to keep its group names (in order)
+        if (item instanceof GenericItem genericItem && !groupNames.equals(item.getGroupNames())) {
+            item.getGroupNames().forEach(genericItem::removeGroupName);
+            genericItem.addGroupNames(groupNames);
         }
     }
 

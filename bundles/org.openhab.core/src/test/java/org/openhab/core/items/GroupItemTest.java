@@ -12,8 +12,12 @@
  */
 package org.openhab.core.items;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+
+import java.util.List;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
@@ -23,6 +27,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openhab.core.library.items.NumberItem;
+import org.openhab.core.library.items.SwitchItem;
 
 /**
  * The {@link GroupItemTest} contains tests for {@link GroupItem}
@@ -52,5 +57,55 @@ public class GroupItemTest {
 
         groupItem.removedMetadata(updatedMetadata);
         verify(baseItemMock).removedMetadata(eq(updatedMetadata));
+    }
+
+    @Test
+    public void testRemoveMemberRemovesGroupName() {
+        GroupItem groupItem = new GroupItem(ITEM_NAME);
+        SwitchItem member = new SwitchItem("member");
+        member.addGroupName("otherGroup");
+
+        groupItem.addMember(member);
+        assertEquals(Set.of(member), groupItem.getMembers());
+        assertEquals(List.of("otherGroup", ITEM_NAME), member.getGroupNames());
+
+        groupItem.removeMember(member);
+        assertEquals(Set.of(), groupItem.getMembers());
+        assertEquals(List.of("otherGroup"), member.getGroupNames());
+    }
+
+    @Test
+    public void testRemoveMemberRemovesGroupNameOfNonMember() {
+        GroupItem groupItem = new GroupItem(ITEM_NAME);
+        SwitchItem item = new SwitchItem("item");
+        item.addGroupName(ITEM_NAME);
+
+        groupItem.removeMember(item);
+        assertEquals(List.of(), item.getGroupNames());
+    }
+
+    @Test
+    public void testRemoveAllMembersRemovesGroupName() {
+        GroupItem groupItem = new GroupItem(ITEM_NAME);
+        SwitchItem member1 = new SwitchItem("member1");
+        SwitchItem member2 = new SwitchItem("member2");
+        groupItem.addMember(member1);
+        groupItem.addMember(member2);
+
+        groupItem.removeAllMembers();
+        assertEquals(Set.of(), groupItem.getMembers());
+        assertEquals(List.of(), member1.getGroupNames());
+        assertEquals(List.of(), member2.getGroupNames());
+    }
+
+    @Test
+    public void testDisposeKeepsGroupNameOnMembers() {
+        GroupItem groupItem = new GroupItem(ITEM_NAME);
+        SwitchItem member = new SwitchItem("member");
+        groupItem.addMember(member);
+
+        groupItem.dispose();
+        assertEquals(Set.of(), groupItem.getMembers());
+        assertEquals(List.of(ITEM_NAME), member.getGroupNames());
     }
 }

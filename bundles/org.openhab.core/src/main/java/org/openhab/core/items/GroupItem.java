@@ -89,7 +89,12 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
     @Override
     public void dispose() {
         super.dispose();
-        removeAllMembers();
+        // don't use #removeAllMembers here: the members keep the name of this group, so that the registry can collect
+        // them again when this group is updated or re-added
+        for (Item member : members) {
+            unregisterStateListener(member);
+        }
+        members.clear();
     }
 
     /**
@@ -209,23 +214,28 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
 
     /**
      * Removes the given item from the members of this group item.
+     * The name of this group is removed from the group names of the item as well, even if it was not a member.
      *
      * @param item the item to be removed (must not be null)
      * @throws IllegalArgumentException if the given item is null
      */
     public void removeMember(Item item) {
         members.remove(item);
+
+        if (item instanceof GenericItem genericItem) {
+            genericItem.removeGroupName(getName());
+        }
         unregisterStateListener(item);
     }
 
     /**
      * Removes all items from the members of this group item.
+     * The name of this group is removed from the group names of these items as well.
      */
     public void removeAllMembers() {
         for (Item member : getMembers()) {
-            unregisterStateListener(member);
+            removeMember(member);
         }
-        members.clear();
     }
 
     /**
