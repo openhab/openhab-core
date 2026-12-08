@@ -26,6 +26,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -527,6 +528,43 @@ public class DialogManagerImplTest {
         assertNull(returnedHandle[0]);
         verify(handle).abort();
         verify(getSourceStream("source-inflight")).close();
+    }
+
+    @Test
+    public void stopDialogWhileStartSoundPlaysOpensNoStream()
+            throws AudioException, STTException, KSException, InterruptedException {
+        DialogContext context = createValidContextBuilder("source-sound", "sink-sound").withMelody("A").build();
+        KSService ks = (KSService) Objects.requireNonNull(context.dt());
+
+        CountDownLatch enterStartSoundLatch = new CountDownLatch(1);
+        CountDownLatch releaseStartSoundLatch = new CountDownLatch(1);
+        AtomicBoolean startSound = new AtomicBoolean(true);
+        doAnswer(inv -> {
+            // only the start sound blocks, the stop sound is played by stopDialog
+            if (startSound.getAndSet(false)) {
+                enterStartSoundLatch.countDown();
+                releaseStartSoundLatch.await(5, TimeUnit.SECONDS);
+            }
+            return null;
+        }).when(audioManager).play(any(AudioStream.class), any(AudioSink.class));
+
+        @Nullable
+        DTServiceHandle[] returnedHandle = new DTServiceHandle[1];
+        Thread startThread = new Thread(() -> {
+            returnedHandle[0] = dialogManager.startDialog(context);
+        });
+        startThread.start();
+
+        assertTrue(enterStartSoundLatch.await(5, TimeUnit.SECONDS));
+        dialogManager.stopDialog(context.source());
+        releaseStartSoundLatch.countDown();
+        startThread.join(5000);
+        assertFalse(startThread.isAlive());
+
+        assertNull(returnedHandle[0]);
+        verify(context.source(), never()).getInputStream(any());
+        verify(ks, never()).spot(any(), any(), any(), any());
+        assertEquals(0, dialogManager.getDialogsContexts().size());
     }
 
     @Test
