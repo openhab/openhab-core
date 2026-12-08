@@ -17,6 +17,7 @@ import static org.openhab.core.voice.VoiceManager.VOICE_SOURCE;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -26,6 +27,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.ResourceBundle;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -68,6 +70,7 @@ import org.slf4j.LoggerFactory;
  * @author Miguel Álvarez - Reduce collisions on exact match and use item synonyms
  * @author Miguel Álvarez - Reduce collisions using dialog location
  * @author Florian Hotze - Implemented configurable Item access
+ * @author Florian Hotze - Publish created rules atomically and cache them per language
  */
 @NonNullByDefault
 public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInterpreter {
@@ -133,9 +136,23 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
 
     private final Logger logger = LoggerFactory.getLogger(AbstractRuleBasedInterpreter.class);
 
-    private final Map<Locale, List<Rule>> languageRules = new HashMap<>();
-    private final Map<Locale, Set<String>> allItemTokens = new HashMap<>();
-    private final Map<Locale, Map<Item, ItemInterpretationMetadata>> itemTokens = new HashMap<>();
+    /**
+     * Snapshot of the complete rule sets. A published map is never modified but replaced: by a new empty map on
+     * invalidation, and by a map including newly created rules once {@link #createRules} has returned.
+     */
+    private final AtomicReference<Map<Locale, List<Rule>>> languageRules = new AtomicReference<>(new HashMap<>());
+    /**
+     * Held while rules are created or published. Never acquired by {@link #invalidate}, as rule creation reads the
+     * registries whose listeners invalidate.
+     */
+    private final Object ruleCreationLock = new Object();
+    /** Collects the rules added during {@link #createRules}, guarded by {@link #ruleCreationLock}. */
+    private @Nullable Map<Locale, List<Rule>> createdRules;
+    /**
+     * Item tokens per locale. Like {@link #languageRules}, a published cache is never modified but replaced, and a new
+     * generation is started on invalidation.
+     */
+    private final AtomicReference<ItemTokenCache> itemTokenCache = new AtomicReference<>(new ItemTokenCache());
 
     private final ItemRegistry itemRegistry;
     private final EventPublisher eventPublisher;
@@ -210,7 +227,10 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
     }
 
     /**
-     * Called whenever the rules are to be (re)generated and added by {@link #addRules}
+     * Called whenever the rules are to be (re)generated and added by {@link #addRules}.
+     * <p>
+     * It is called if no rules for the language of the given locale exist, so it has to add all rules for that
+     * language. The rules added during this call are made available together once it has returned.
      */
     protected abstract void createRules(@Nullable Locale locale);
 
@@ -274,9 +294,9 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
     }
 
     private void invalidate() {
-        allItemTokens.clear();
-        itemTokens.clear();
-        languageRules.clear();
+        itemTokenCache.set(new ItemTokenCache());
+        // a new instance, so that rule creation running concurrently can detect the invalidation
+        languageRules.set(new HashMap<>());
     }
 
     /**
@@ -286,18 +306,35 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
      * @return the identifier tokens
      */
     Set<String> getAllItemTokens(Locale locale) {
-        Set<String> localeTokens = allItemTokens.get(locale);
-        if (localeTokens == null) {
-            allItemTokens.put(locale, localeTokens = new HashSet<>());
-            for (ItemInterpretationMetadata metadata : getItemTokens(locale).values()) {
-                for (List<List<String>> path : metadata.pathToItem) {
-                    for (List<String> tokens : path) {
-                        localeTokens.addAll(tokens);
-                    }
+        ItemTokenCache cache = itemTokenCache.get();
+        Set<String> cachedTokens = cache.allItemTokens().get(locale);
+        if (cachedTokens != null) {
+            return cachedTokens;
+        }
+        Set<String> localeTokens = new HashSet<>();
+        for (ItemInterpretationMetadata metadata : getItemTokens(locale).values()) {
+            for (List<List<String>> path : metadata.pathToItem) {
+                for (List<String> tokens : path) {
+                    localeTokens.addAll(tokens);
                 }
             }
         }
-        return localeTokens;
+        Set<String> newTokens = Collections.unmodifiableSet(localeTokens);
+        while (true) {
+            ItemTokenCache current = itemTokenCache.get();
+            if (!current.generation().equals(cache.generation())) {
+                // invalidated meanwhile, so the tokens may have been created from outdated Items: don't cache them
+                return newTokens;
+            }
+            cachedTokens = current.allItemTokens().get(locale);
+            if (cachedTokens != null) {
+                return cachedTokens;
+            }
+            if (itemTokenCache.compareAndSet(current, new ItemTokenCache(current.generation(), current.itemTokens(),
+                    withEntry(current.allItemTokens(), locale, newTokens)))) {
+                return newTokens;
+            }
+        }
     }
 
     /**
@@ -311,16 +348,39 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
      * @return map of identifier token sets per item
      */
     Map<Item, ItemInterpretationMetadata> getItemTokens(Locale locale) {
-        Map<Item, ItemInterpretationMetadata> localeTokens = itemTokens.get(locale);
-        if (localeTokens == null) {
-            itemTokens.put(locale, localeTokens = new HashMap<>());
-            for (Item item : itemRegistry.getAll()) {
-                if (item.getGroupNames().isEmpty()) {
-                    addItem(locale, localeTokens, new ArrayList<>(), item, new ArrayList<>());
-                }
+        ItemTokenCache cache = itemTokenCache.get();
+        Map<Item, ItemInterpretationMetadata> cachedTokens = cache.itemTokens().get(locale);
+        if (cachedTokens != null) {
+            return cachedTokens;
+        }
+        Map<Item, ItemInterpretationMetadata> localeTokens = new HashMap<>();
+        for (Item item : itemRegistry.getAll()) {
+            if (item.getGroupNames().isEmpty()) {
+                addItem(locale, localeTokens, new ArrayList<>(), item, new ArrayList<>());
             }
         }
-        return localeTokens;
+        Map<Item, ItemInterpretationMetadata> newTokens = Collections.unmodifiableMap(localeTokens);
+        while (true) {
+            ItemTokenCache current = itemTokenCache.get();
+            if (!current.generation().equals(cache.generation())) {
+                // invalidated meanwhile, so the tokens may have been created from outdated Items: don't cache them
+                return newTokens;
+            }
+            cachedTokens = current.itemTokens().get(locale);
+            if (cachedTokens != null) {
+                return cachedTokens;
+            }
+            if (itemTokenCache.compareAndSet(current, new ItemTokenCache(current.generation(),
+                    withEntry(current.itemTokens(), locale, newTokens), current.allItemTokens()))) {
+                return newTokens;
+            }
+        }
+    }
+
+    private static <V> Map<Locale, V> withEntry(Map<Locale, V> map, Locale locale, V value) {
+        Map<Locale, V> newMap = new HashMap<>(map);
+        newMap.put(locale, value);
+        return Collections.unmodifiableMap(newMap);
     }
 
     private String[] getItemSynonyms(Item item) {
@@ -404,11 +464,42 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
         return tag(VALUE, star(new ExpressionIdentifier(this, stopper)));
     }
 
-    private @Nullable List<Rule> getLanguageRules(@Nullable Locale locale) {
-        if (!languageRules.containsKey(locale)) {
-            createRules(locale);
+    private Map<Locale, List<Rule>> getLanguageRules(Locale locale) {
+        Map<Locale, List<Rule>> rules = languageRules.get();
+        if (hasRulesForLanguage(rules, locale)) {
+            return rules;
         }
-        return languageRules.get(locale);
+        synchronized (ruleCreationLock) {
+            rules = languageRules.get();
+            if (hasRulesForLanguage(rules, locale)) {
+                return rules;
+            }
+            Map<Locale, List<Rule>> created = new HashMap<>();
+            createdRules = created;
+            try {
+                createRules(locale);
+            } finally {
+                createdRules = null;
+            }
+            if (created.isEmpty()) {
+                return rules;
+            }
+            Map<Locale, List<Rule>> allRules = new HashMap<>(rules);
+            created.forEach((ruleLocale, ruleSet) -> allRules.put(ruleLocale, List.copyOf(ruleSet)));
+            Map<Locale, List<Rule>> newRules = Map.copyOf(allRules);
+            // If invalidated meanwhile, the rules may have been created from outdated Items: use them, but don't cache
+            languageRules.compareAndSet(rules, newRules);
+            return newRules;
+        }
+    }
+
+    /**
+     * Rules created for a locale are not necessarily added for exactly that locale, e.g. rules for "en" are created for
+     * "en_US", so check by language. Otherwise, rules would be created and added again for every call.
+     */
+    private static boolean hasRulesForLanguage(Map<Locale, List<Rule>> rules, Locale locale) {
+        String language = locale.getLanguage();
+        return rules.keySet().stream().anyMatch(ruleLocale -> ruleLocale.getLanguage().equals(language));
     }
 
     /**
@@ -421,13 +512,14 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
     public Rule[] getRules(Locale locale) {
         List<Rule> rules = new ArrayList<>();
         Set<List<Rule>> ruleSets = new HashSet<>();
-        List<Rule> ruleSet = getLanguageRules(locale);
+        Map<Locale, List<Rule>> availableRules = getLanguageRules(locale);
+        List<Rule> ruleSet = availableRules.get(locale);
         if (ruleSet != null) {
             ruleSets.add(ruleSet);
             rules.addAll(ruleSet);
         }
         String language = locale.getLanguage();
-        for (Entry<Locale, List<Rule>> entry : languageRules.entrySet()) {
+        for (Entry<Locale, List<Rule>> entry : availableRules.entrySet()) {
             Locale ruleLocale = entry.getKey();
             if (ruleLocale.getLanguage().equals(language)) {
                 ruleSet = entry.getValue();
@@ -442,13 +534,27 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
 
     /**
      * Adds {@link Locale} specific rules to this interpreter. To be called from within {@link #createRules}.
+     * <p>
+     * If called outside of {@link #createRules}, the rules are added to the current rule set immediately.
      *
      * @param locale Locale of the rules.
      * @param rules Rules to add.
      */
     protected void addRules(Locale locale, Rule... rules) {
-        List<Rule> ruleSet = languageRules.computeIfAbsent(locale, k -> new ArrayList<>());
-        ruleSet.addAll(Arrays.asList(rules));
+        synchronized (ruleCreationLock) {
+            Map<Locale, List<Rule>> created = createdRules;
+            if (created != null) {
+                created.computeIfAbsent(locale, k -> new ArrayList<>()).addAll(Arrays.asList(rules));
+                return;
+            }
+            languageRules.updateAndGet(current -> {
+                Map<Locale, List<Rule>> allRules = new HashMap<>(current);
+                List<Rule> ruleSet = new ArrayList<>(allRules.getOrDefault(locale, List.of()));
+                ruleSet.addAll(Arrays.asList(rules));
+                allRules.put(locale, List.copyOf(ruleSet));
+                return Map.copyOf(allRules);
+            });
+        }
     }
 
     /**
@@ -1571,11 +1677,25 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
         return generator.getGrammar();
     }
 
+    /**
+     * Only modified while the Item tokens are created, not after they have been published.
+     */
     private static class ItemInterpretationMetadata {
         final List<List<List<String>>> pathToItem = new ArrayList<>();
         final List<String> locationParentNames = new ArrayList<>();
 
         ItemInterpretationMetadata() {
+        }
+    }
+
+    /**
+     * An immutable snapshot of the Item tokens per locale. All snapshots derived from each other share the same
+     * generation, which is replaced on invalidation, so that tokens created from outdated Items are not cached.
+     */
+    private record ItemTokenCache(Object generation, Map<Locale, Map<Item, ItemInterpretationMetadata>> itemTokens,
+            Map<Locale, Set<String>> allItemTokens) {
+        ItemTokenCache() {
+            this(new Object(), Map.of(), Map.of());
         }
     }
 
