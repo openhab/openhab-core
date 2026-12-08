@@ -259,8 +259,11 @@ public class DialogProcessor {
                     // the follow-up, which keeps the dialog group and finishes the dialog itself
                     boolean followUp = false;
                     try {
-                        feedbackService.setListening(false);
-                        audioDriver.stopRecognition(this);
+                        try {
+                            audioDriver.stopRecognition(this);
+                        } finally {
+                            feedbackService.setListening(false);
+                        }
                         if (!transitionSession(this, DialogState.INTERPRETING)) {
                             logger.debug("Recognition session was cancelled before interpretation, discarding result");
                             return;
@@ -371,6 +374,8 @@ public class DialogProcessor {
     /**
      * Starts a persistent dialog.
      *
+     * A processor that failed to start is stopped and can't be used afterwards.
+     *
      * @return {@link DTServiceHandle} or null if dialog fails to start
      * @throws IllegalStateException if keyword spot service is misconfigured
      */
@@ -394,14 +399,10 @@ public class DialogProcessor {
             return null;
         } finally {
             if (!started) {
-                // also on unchecked exceptions, so no keyword spotting stream is left open
-                synchronized (stateLock) {
-                    triggerStarted = false;
-                    if (state == DialogState.WAITING_FOR_TRIGGER) {
-                        state = DialogState.IDLE;
-                    }
-                }
-                audioDriver.stopTrigger();
+                // Also on unchecked exceptions, so no keyword spotting stream is left open. The dialog manager discards
+                // a processor that failed to start, so an interaction started meanwhile, e.g. by listenAndAnswer, has
+                // to end here, as stopDialog can no longer reach it.
+                shutDown(false);
             }
         }
     }
@@ -479,6 +480,14 @@ public class DialogProcessor {
      * Stops any dialog execution.
      */
     public void stop() {
+        shutDown(true);
+    }
+
+    /**
+     * @param requested true for {@link #stop()}, false after a failed {@link #start()}, which neither plays the stop
+     *            sound nor reports the dialog as stopped, since it never started
+     */
+    private void shutDown(boolean requested) {
         // Invalidate the active recognition session and commit IDLE state before aborting so any synchronous or
         // asynchronous callbacks emitted during abort are rejected.
         synchronized (stateLock) {
@@ -492,10 +501,14 @@ public class DialogProcessor {
         try {
             audioDriver.stopAll();
             feedbackService.setListening(false);
-            feedbackService.playStopSound();
+            if (requested) {
+                feedbackService.playStopSound();
+            }
         } finally {
             eventListener.onReleaseGroup(dialogContext);
-            eventListener.onDialogStopped(dialogContext);
+            if (requested) {
+                eventListener.onDialogStopped(dialogContext);
+            }
         }
     }
 

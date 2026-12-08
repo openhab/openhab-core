@@ -1270,7 +1270,9 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
         verify(audioDriver, never()).startTrigger(any());
-        verify(audioDriver).stopTrigger();
+        verify(audioDriver).stopAll();
+        verify(feedbackService, never()).playStopSound();
+        verify(eventListener, never()).onDialogStopped(any());
     }
 
     @Test
@@ -1283,7 +1285,57 @@ public class DialogProcessorTest {
         assertThrows(IllegalStateException.class, processor::start);
 
         assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
-        verify(audioDriver).stopTrigger();
+        verify(audioDriver).stopAll();
+    }
+
+    @Test
+    public void failedStartEndsTheInteractionStartedMeanwhile()
+            throws DTException, STTException, InterpretationException {
+        HumanLanguageInterpreter hli = answeringInterpreter();
+        DialogContext context = createTestContext(List.of(hli));
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        // e.g. listenAndAnswer for the same source while the start sound plays
+        doAnswer(invocation -> {
+            processor.startSimpleDialog();
+            throw new IllegalStateException("sink");
+        }).when(feedbackService).playStartSound();
+
+        assertThrows(IllegalStateException.class, processor::start);
+
+        ArgumentCaptor<STTListener> sttListenerCaptor = ArgumentCaptor.forClass(STTListener.class);
+        verify(audioDriver).startRecognition(sttListenerCaptor.capture());
+        verify(audioDriver).stopAll();
+        verify(eventListener).onReleaseGroup(context);
+        verify(eventListener, never()).onDialogStopped(any());
+        verify(feedbackService, never()).playStopSound();
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
+
+        // the result of the ended interaction is discarded, and the processor can't be used again
+        sttListenerCaptor.getValue().sttEventReceived(new SpeechRecognitionEvent("hello", 1.0f));
+        verify(hli, never()).interpret(any(Locale.class), any(InterpreterContext.class));
+        processor.startSimpleDialog();
+        verify(audioDriver, times(1)).startRecognition(any());
+    }
+
+    @Test
+    public void recognitionIsStoppedWhenSwitchingTheListeningItemOffThrows() throws STTException {
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        doThrow(new IllegalStateException("event bus")).when(feedbackService).setListening(false);
+
+        ArgumentCaptor<STTListener> sttListenerCaptor = ArgumentCaptor.forClass(STTListener.class);
+        processor.startSimpleDialog();
+        verify(audioDriver).startRecognition(sttListenerCaptor.capture());
+        STTListener listener = sttListenerCaptor.getValue();
+
+        assertThrows(IllegalStateException.class,
+                () -> listener.sttEventReceived(new SpeechRecognitionEvent("hello", 1.0f)));
+
+        verify(audioDriver).stopRecognition(listener);
+        verify(eventListener).onReleaseGroup(context);
+        assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
     }
 
     private HumanLanguageInterpreter answeringInterpreter() throws InterpretationException {
