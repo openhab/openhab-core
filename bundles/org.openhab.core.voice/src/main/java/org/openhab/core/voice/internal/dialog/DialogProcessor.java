@@ -613,9 +613,12 @@ public class DialogProcessor {
         logger.debug("{}, ending the follow-up", reason);
         // cancel first, so a recognition that is still starting won't start
         session.invalidate();
-        audioDriver.stopRecognition(session);
-        feedbackService.setListening(false);
-        finishDialog(session);
+        try {
+            audioDriver.stopRecognition(session);
+            feedbackService.setListening(false);
+        } finally {
+            finishDialog(session);
+        }
     }
 
     private void listenForFollowUp(RecognitionSession previous) {

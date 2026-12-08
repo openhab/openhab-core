@@ -1179,6 +1179,31 @@ public class DialogProcessorTest {
         verify(audioDriver).startRecognition(any(), isNull(), any());
     }
 
+    @Test
+    public void followUpEndedByTriggerReleasesGroupWhenStoppingRecognitionThrows()
+            throws DTException, STTException, InterpretationException {
+        when(eventListener.shouldListenForFollowUp(any())).thenReturn(true);
+        DialogContext context = createTestContext(List.of(answeringInterpreter()));
+        when(speechSynthesizer.say(eq("answer"), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        DialogProcessor processor = createFollowUpProcessor(context);
+
+        ArgumentCaptor<KSListener> ksListenerCaptor = ArgumentCaptor.forClass(KSListener.class);
+        processor.start();
+        verify(audioDriver).startTrigger(ksListenerCaptor.capture());
+        ksListenerCaptor.getValue().dtEventReceived(new DTTriggeredEvent());
+        recognitionListener().sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f));
+        verify(audioDriver).startRecognition(any(), isNull(), any());
+        assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+
+        doThrow(new IllegalStateException("bug")).when(audioDriver).stopRecognition(any(STTListener.class));
+        assertThrows(IllegalStateException.class,
+                () -> ksListenerCaptor.getValue().dtEventReceived(new DTTriggeredEvent()));
+
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+    }
+
     private HumanLanguageInterpreter answeringInterpreter() throws InterpretationException {
         HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
         when(hli.interpret(any(Locale.class), any(InterpreterContext.class))).thenReturn("answer");
