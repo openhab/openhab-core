@@ -12,6 +12,8 @@
  */
 package org.openhab.core.io.net.http;
 
+import java.time.Duration;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.HttpClient;
@@ -27,6 +29,13 @@ import org.eclipse.jetty.util.ssl.SslContextFactory;
  */
 @NonNullByDefault
 public interface HttpClientFactory {
+
+    /**
+     * The idle timeout of the http clients created by this factory.
+     * Jetty's own default of 30 seconds closes quiet connections to devices and services, so http clients
+     * that are not created by this factory should use this value as well.
+     */
+    Duration DEFAULT_IDLE_TIMEOUT = Duration.ofMinutes(5);
 
     /**
      * Creates a new Jetty http client.
