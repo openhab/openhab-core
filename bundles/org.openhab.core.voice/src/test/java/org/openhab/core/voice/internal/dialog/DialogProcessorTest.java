@@ -308,6 +308,7 @@ public class DialogProcessorTest {
         DialogContext context = createTestContext(List.of());
         DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
                 speechSynthesizer, i18nProvider, eventListener);
+        processor.startSimpleDialog();
 
         processor.stop();
 
@@ -1286,6 +1287,25 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
         verify(audioDriver).stopAll();
+    }
+
+    @Test
+    public void failedStartAfterStopLeavesTheCleanupToStop() throws DTException {
+        DialogContext context = createTestContext(List.of());
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        // a new dialog for the source may already be running when the start sound fails
+        doAnswer(invocation -> {
+            processor.stop();
+            throw new IllegalStateException("sink");
+        }).when(feedbackService).playStartSound();
+
+        assertThrows(IllegalStateException.class, processor::start);
+
+        verify(audioDriver, times(1)).stopAll();
+        verify(feedbackService, times(1)).setListening(false);
+        // the processor never held its group, which another processor with an equal context may hold
+        verify(eventListener, never()).onReleaseGroup(any());
     }
 
     @Test

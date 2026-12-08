@@ -339,6 +339,8 @@ public class DialogProcessor {
     private volatile boolean stopped = false;
     // a one-shot dialog can have a trigger in its context without waiting for it
     private volatile boolean triggerStarted = false;
+    // the dialog manager releases a group by context, which another processor with an equal context may hold by then
+    private final AtomicBoolean groupAcquired = new AtomicBoolean(false);
     private @Nullable RecognitionSession currentSession;
 
     public DialogProcessor(DialogContext context, DialogAudioDriver audioDriver, DialogFeedbackService feedbackService,
@@ -433,6 +435,7 @@ public class DialogProcessor {
             }
             return;
         }
+        groupAcquired.set(true);
         RecognitionSession session = new RecognitionSession(0);
         synchronized (stateLock) {
             if (stopped) {
@@ -446,7 +449,7 @@ public class DialogProcessor {
             }
         }
         if (session.isCancelled()) {
-            eventListener.onReleaseGroup(dialogContext);
+            releaseGroup();
             return;
         }
         boolean started = false;
@@ -491,6 +494,10 @@ public class DialogProcessor {
         // Invalidate the active recognition session and commit IDLE state before aborting so any synchronous or
         // asynchronous callbacks emitted during abort are rejected.
         synchronized (stateLock) {
+            // a stop during a failed start already cleaned up, and a new dialog for the source may be running by now
+            if (stopped && !requested) {
+                return;
+            }
             stopped = true;
             if (currentSession != null) {
                 currentSession.invalidate();
@@ -505,7 +512,7 @@ public class DialogProcessor {
                 feedbackService.playStopSound();
             }
         } finally {
-            eventListener.onReleaseGroup(dialogContext);
+            releaseGroup();
             if (requested) {
                 eventListener.onDialogStopped(dialogContext);
             }
@@ -555,12 +562,21 @@ public class DialogProcessor {
                 notifyStopped = true;
             }
         }
-        eventListener.onReleaseGroup(dialogContext);
+        releaseGroup();
         if (notifyStopped) {
             eventListener.onDialogStopped(dialogContext);
         } else if (state == DialogState.WAITING_FOR_TRIGGER) {
             // after releasing the group, so a trigger sent in response can start a new interaction
             audioDriver.notifyTriggerIdle();
+        }
+    }
+
+    /**
+     * Releases the dialog group if this processor holds it.
+     */
+    private void releaseGroup() {
+        if (groupAcquired.compareAndSet(true, false)) {
+            eventListener.onReleaseGroup(dialogContext);
         }
     }
 

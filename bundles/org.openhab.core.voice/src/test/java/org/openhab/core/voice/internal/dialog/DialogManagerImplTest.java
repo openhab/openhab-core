@@ -625,6 +625,37 @@ public class DialogManagerImplTest {
     }
 
     @Test
+    public void failedStartAfterStopKeepsTheGroupOfTheRestartedDialog()
+            throws AudioException, STTException, KSException {
+        DialogContext context = createValidContextBuilder("source-restart", "sink-restart").withMelody("A")
+                .withDialogGroup("group-restart").build();
+        AtomicBoolean startSound = new AtomicBoolean(true);
+        doAnswer(inv -> {
+            // while the first start sound plays, the dialog is stopped, started again and used by listenAndAnswer,
+            // then the first start sound fails
+            if (startSound.getAndSet(false)) {
+                dialogManager.stopDialog(context);
+                assertNotNull(dialogManager.startDialog(context));
+                dialogManager.listenAndAnswer(context);
+                throw new IllegalStateException("sink");
+            }
+            return null;
+        }).when(audioManager).play(any(AudioStream.class), any(AudioSink.class));
+
+        assertThrows(IllegalStateException.class, () -> dialogManager.startDialog(context));
+
+        assertEquals(1, dialogManager.getDialogsContexts().size());
+        verify(context.stt()).recognize(any(), any(), any());
+        verify(getSTTHandle("source-restart"), never()).abort();
+
+        // the restarted dialog still holds the dialog group
+        DialogContext other = createValidContextBuilder("source-other", "sink-other").withDialogGroup("group-restart")
+                .build();
+        dialogManager.listenAndAnswer(other);
+        verify(other.stt(), never()).recognize(any(), any(), any());
+    }
+
+    @Test
     public void getDialogRegistrationsMarksRunningStateCorrectly() throws AudioException, STTException, KSException {
         DialogRegistration reg1 = new DialogRegistration("source-1", "sink-1");
         DialogRegistration reg2 = new DialogRegistration("source-2", "sink-2");
