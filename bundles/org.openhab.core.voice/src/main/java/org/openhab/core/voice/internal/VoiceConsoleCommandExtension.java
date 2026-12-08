@@ -622,7 +622,11 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
             return;
         }
 
-        Conversation conversation = conversationManager.getConversation(conversationId);
+        Conversation conversation = conversationManager.getConversation(conversationId, false);
+        if (conversation == null) {
+            console.println("Conversation not found.");
+            return;
+        }
         if (conversation.getMessages().isEmpty()) {
             console.println("Empty conversation");
             return;
@@ -655,7 +659,11 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
             console.println("Argument " + parameters.keySet().stream().findAny().orElse("") + " is not supported");
             return;
         }
-        Conversation conversation = conversationManager.getConversation(arguments[0]);
+        Conversation conversation = conversationManager.getConversation(arguments[0], false);
+        if (conversation == null) {
+            console.println("Conversation not found.");
+            return;
+        }
         if (conversation.getMessages().isEmpty()) {
             console.println("Empty conversation");
             return;
@@ -727,8 +735,13 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
             }
             dialogContextBuilder.withSink(sink);
         }
-        Conversation conversation = conversationManager
-                .getConversation(Objects.requireNonNullElse(parameters.remove("conversation"), ""));
+        Conversation conversation;
+        try {
+            conversation = conversationManager
+                    .getConversation(Objects.requireNonNullElse(parameters.remove("conversation"), ""));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(e.getMessage(), e);
+        }
         String llmToolsParam = Objects.requireNonNullElse(parameters.remove("llm-tools"), "*");
         dialogContextBuilder //
                 .withSTT(voiceManager.getSTT(parameters.remove("stt"))) //

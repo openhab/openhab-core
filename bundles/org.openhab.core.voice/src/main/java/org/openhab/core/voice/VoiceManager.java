@@ -153,7 +153,9 @@ public interface VoiceManager {
      *
      * @param text The text to interpret
      * @param args instance of {@link InterpretationArguments} with the options for this execution.
-     * @throws InterpretationException when unable to succeed.
+     * @throws InterpretationException when unable to succeed, e.g. because a new conversation would have to be
+     *             created with an ID not matching
+     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#CONVERSATION_ID_REGEX}.
      * @return a human language response
      */
     String interpret(String text, @Nullable InterpretationArguments args) throws InterpretationException;

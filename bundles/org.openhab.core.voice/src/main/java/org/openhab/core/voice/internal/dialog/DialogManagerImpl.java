@@ -593,8 +593,8 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                         dialog.stop();
                     }
                 }
-            } catch (IllegalStateException e) {
-                logger.debug("Unable to start dialog registration: {}", e.getMessage());
+            } catch (IllegalStateException | IllegalArgumentException e) {
+                logger.debug("Unable to start dialog registration for source '{}': {}", dr.sourceId, e.getMessage());
             }
         }
     }

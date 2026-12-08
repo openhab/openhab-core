@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -47,6 +48,8 @@ import org.slf4j.LoggerFactory;
 @Component(service = ConversationManager.class, configurationPid = VoiceConfigurationConstants.CONFIGURATION_PID)
 @NonNullByDefault
 public class ConversationManagerImpl implements ConversationManager, ConversationListener {
+    private static final Pattern CONVERSATION_ID_PATTERN = Pattern.compile(CONVERSATION_ID_REGEX);
+
     private final Logger logger = LoggerFactory.getLogger(ConversationManagerImpl.class);
 
     private final Storage<PersistedConversationDTO> conversationStorage;
@@ -120,6 +123,10 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
                         persistedConversationDTO.lastUpdated(),
                         persistedConversationDTO.messages().stream().map(PersistedMessageDTO::toMessage).toList());
             } else if (createIfMissing) {
+                if (!CONVERSATION_ID_PATTERN.matcher(id).matches()) {
+                    throw new IllegalArgumentException(
+                            String.format("Invalid conversation id '%s': must match %s", id, CONVERSATION_ID_REGEX));
+                }
                 logger.debug("Creating new conversation '{}'", id);
                 conversation = new Conversation(id, clock);
                 eventPublisher.post(ConversationEventFactory.createConversationCreatedEvent(id, VOICE_SOURCE));
@@ -176,7 +183,7 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
         // Ensure all stored conversations are in the active map
         for (String id : conversationStorage.getKeys()) {
             if (!activeConversations.containsKey(id)) {
-                getConversation(id);
+                getConversation(id, false);
             }
         }
         return activeConversations.values();
