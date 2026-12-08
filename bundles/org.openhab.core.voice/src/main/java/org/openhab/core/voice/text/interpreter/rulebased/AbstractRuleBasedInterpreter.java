@@ -26,6 +26,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.ResourceBundle;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -68,6 +69,7 @@ import org.slf4j.LoggerFactory;
  * @author Miguel Álvarez - Reduce collisions on exact match and use item synonyms
  * @author Miguel Álvarez - Reduce collisions using dialog location
  * @author Florian Hotze - Implemented configurable Item access
+ * @author Florian Hotze - Publish created rules atomically and cache them per language
  */
 @NonNullByDefault
 public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInterpreter {
@@ -133,7 +135,18 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
 
     private final Logger logger = LoggerFactory.getLogger(AbstractRuleBasedInterpreter.class);
 
-    private final Map<Locale, List<Rule>> languageRules = new HashMap<>();
+    /**
+     * Snapshot of the complete rule sets. A published map is never modified but replaced: by a new empty map on
+     * invalidation, and by a map including newly created rules once {@link #createRules} has returned.
+     */
+    private final AtomicReference<Map<Locale, List<Rule>>> languageRules = new AtomicReference<>(new HashMap<>());
+    /**
+     * Held while rules are created or published. Never acquired by {@link #invalidate}, as rule creation reads the
+     * registries whose listeners invalidate.
+     */
+    private final Object ruleCreationLock = new Object();
+    /** Collects the rules added during {@link #createRules}, guarded by {@link #ruleCreationLock}. */
+    private @Nullable Map<Locale, List<Rule>> createdRules;
     private final Map<Locale, Set<String>> allItemTokens = new HashMap<>();
     private final Map<Locale, Map<Item, ItemInterpretationMetadata>> itemTokens = new HashMap<>();
 
@@ -210,7 +223,10 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
     }
 
     /**
-     * Called whenever the rules are to be (re)generated and added by {@link #addRules}
+     * Called whenever the rules are to be (re)generated and added by {@link #addRules}.
+     * <p>
+     * It is called if no rules for the language of the given locale exist, so it has to add all rules for that
+     * language. The rules added during this call are made available together once it has returned.
      */
     protected abstract void createRules(@Nullable Locale locale);
 
@@ -276,7 +292,8 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
     private void invalidate() {
         allItemTokens.clear();
         itemTokens.clear();
-        languageRules.clear();
+        // a new instance, so that rule creation running concurrently can detect the invalidation
+        languageRules.set(new HashMap<>());
     }
 
     /**
@@ -404,11 +421,42 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
         return tag(VALUE, star(new ExpressionIdentifier(this, stopper)));
     }
 
-    private @Nullable List<Rule> getLanguageRules(@Nullable Locale locale) {
-        if (!languageRules.containsKey(locale)) {
-            createRules(locale);
+    private Map<Locale, List<Rule>> getLanguageRules(Locale locale) {
+        Map<Locale, List<Rule>> rules = languageRules.get();
+        if (hasRulesForLanguage(rules, locale)) {
+            return rules;
         }
-        return languageRules.get(locale);
+        synchronized (ruleCreationLock) {
+            rules = languageRules.get();
+            if (hasRulesForLanguage(rules, locale)) {
+                return rules;
+            }
+            Map<Locale, List<Rule>> created = new HashMap<>();
+            createdRules = created;
+            try {
+                createRules(locale);
+            } finally {
+                createdRules = null;
+            }
+            if (created.isEmpty()) {
+                return rules;
+            }
+            Map<Locale, List<Rule>> allRules = new HashMap<>(rules);
+            created.forEach((ruleLocale, ruleSet) -> allRules.put(ruleLocale, List.copyOf(ruleSet)));
+            Map<Locale, List<Rule>> newRules = Map.copyOf(allRules);
+            // If invalidated meanwhile, the rules may have been created from outdated Items: use them, but don't cache
+            languageRules.compareAndSet(rules, newRules);
+            return newRules;
+        }
+    }
+
+    /**
+     * Rules created for a locale are not necessarily added for exactly that locale, e.g. rules for "en" are created for
+     * "en_US", so check by language. Otherwise, rules would be created and added again for every call.
+     */
+    private static boolean hasRulesForLanguage(Map<Locale, List<Rule>> rules, Locale locale) {
+        String language = locale.getLanguage();
+        return rules.keySet().stream().anyMatch(ruleLocale -> ruleLocale.getLanguage().equals(language));
     }
 
     /**
@@ -421,13 +469,14 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
     public Rule[] getRules(Locale locale) {
         List<Rule> rules = new ArrayList<>();
         Set<List<Rule>> ruleSets = new HashSet<>();
-        List<Rule> ruleSet = getLanguageRules(locale);
+        Map<Locale, List<Rule>> availableRules = getLanguageRules(locale);
+        List<Rule> ruleSet = availableRules.get(locale);
         if (ruleSet != null) {
             ruleSets.add(ruleSet);
             rules.addAll(ruleSet);
         }
         String language = locale.getLanguage();
-        for (Entry<Locale, List<Rule>> entry : languageRules.entrySet()) {
+        for (Entry<Locale, List<Rule>> entry : availableRules.entrySet()) {
             Locale ruleLocale = entry.getKey();
             if (ruleLocale.getLanguage().equals(language)) {
                 ruleSet = entry.getValue();
@@ -442,13 +491,27 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
 
     /**
      * Adds {@link Locale} specific rules to this interpreter. To be called from within {@link #createRules}.
+     * <p>
+     * If called outside of {@link #createRules}, the rules are added to the current rule set immediately.
      *
      * @param locale Locale of the rules.
      * @param rules Rules to add.
      */
     protected void addRules(Locale locale, Rule... rules) {
-        List<Rule> ruleSet = languageRules.computeIfAbsent(locale, k -> new ArrayList<>());
-        ruleSet.addAll(Arrays.asList(rules));
+        synchronized (ruleCreationLock) {
+            Map<Locale, List<Rule>> created = createdRules;
+            if (created != null) {
+                created.computeIfAbsent(locale, k -> new ArrayList<>()).addAll(Arrays.asList(rules));
+                return;
+            }
+            languageRules.updateAndGet(current -> {
+                Map<Locale, List<Rule>> allRules = new HashMap<>(current);
+                List<Rule> ruleSet = new ArrayList<>(allRules.getOrDefault(locale, List.of()));
+                ruleSet.addAll(Arrays.asList(rules));
+                allRules.put(locale, List.copyOf(ruleSet));
+                return Map.copyOf(allRules);
+            });
+        }
     }
 
     /**

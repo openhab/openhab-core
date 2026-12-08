@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.ResourceBundle;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -511,6 +512,66 @@ public class StandardInterpreterTest {
         assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, "close the blinds"));
         verify(eventPublisherMock, times(1))
                 .post(ItemEventFactory.createCommandEvent(blindsItem.getName(), UpDownType.DOWN, any()));
+    }
+
+    @Test
+    public void rulesAreCreatedOnceForLocaleWithRegion() throws InterpretationException {
+        var blindsItem = new RollershutterItem("blinds");
+        blindsItem.setLabel("blinds");
+        when(itemRegistryMock.getAll()).thenReturn(List.of(blindsItem));
+
+        int ruleCount = standardInterpreter.getRules(Locale.US).length;
+        assertEquals(ruleCount, standardInterpreter.getRules(Locale.US).length);
+        assertEquals(ruleCount, standardInterpreter.getRules(Locale.UK).length);
+        assertEquals(ruleCount, standardInterpreter.getRules(Locale.ENGLISH).length);
+        assertEquals(ruleCount, standardInterpreter.getRules(Locale.US).length);
+        // the English rules have been created only once
+        verify(itemRegistryMock, times(1)).getAll();
+
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.US, "open the blinds"));
+        verify(eventPublisherMock, times(1))
+                .post(ItemEventFactory.createCommandEvent(blindsItem.getName(), UpDownType.UP, any()));
+    }
+
+    @Test
+    public void invalidationWhileCreatingRulesKeepsRulesComplete() throws InterpretationException {
+        var lightItem = new SwitchItem("light");
+        lightItem.setLabel("Light");
+        // invalidate the interpreter each time the Items are read, i.e. while it creates its rules
+        when(itemRegistryMock.getAll()).thenAnswer(invocation -> {
+            itemPermissionResolver.modified(Map.of());
+            return List.of(lightItem);
+        });
+
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, "turn on light"));
+        verify(eventPublisherMock, times(1)).post(ItemEventFactory.createCommandEvent("light", OnOffType.ON, any()));
+        reset(eventPublisherMock);
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, "turn off light"));
+        verify(eventPublisherMock, times(1)).post(ItemEventFactory.createCommandEvent("light", OnOffType.OFF, any()));
+    }
+
+    @Test
+    public void rulesCreatedDuringInvalidationAreNotCached() {
+        var lightItem = new SwitchItem("light");
+        lightItem.setLabel("Light");
+        AtomicBoolean invalidateWhileCreatingRules = new AtomicBoolean(false);
+        when(itemRegistryMock.getAll()).thenAnswer(invocation -> {
+            if (invalidateWhileCreatingRules.getAndSet(false)) {
+                itemPermissionResolver.modified(Map.of());
+            }
+            return List.of(lightItem);
+        });
+
+        int completeRuleCount = standardInterpreter.getRules(Locale.ENGLISH).length;
+        invalidateWhileCreatingRules.set(true);
+        itemPermissionResolver.modified(Map.of());
+
+        // created while being invalidated: complete, but not cached
+        assertEquals(completeRuleCount, standardInterpreter.getRules(Locale.ENGLISH).length);
+        // created again and cached
+        assertEquals(completeRuleCount, standardInterpreter.getRules(Locale.ENGLISH).length);
+        assertEquals(completeRuleCount, standardInterpreter.getRules(Locale.ENGLISH).length);
+        verify(itemRegistryMock, times(3)).getAll();
     }
 
     @Test
