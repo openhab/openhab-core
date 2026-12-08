@@ -28,6 +28,7 @@ import static org.openhab.core.voice.text.interpreter.rulebased.AbstractRuleBase
 import static org.openhab.core.voice.text.interpreter.rulebased.AbstractRuleBasedInterpreter.IS_SILENT_CONFIGURATION;
 import static org.openhab.core.voice.text.interpreter.rulebased.AbstractRuleBasedInterpreter.IS_TEMPLATE_CONFIGURATION;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -35,6 +36,7 @@ import java.util.Map;
 import java.util.ResourceBundle;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -42,9 +44,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
@@ -52,6 +56,7 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
+import org.openhab.core.items.events.ItemCommandEvent;
 import org.openhab.core.items.events.ItemEventFactory;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.items.DimmerItem;
@@ -572,6 +577,61 @@ public class StandardInterpreterTest {
         assertEquals(completeRuleCount, standardInterpreter.getRules(Locale.ENGLISH).length);
         assertEquals(completeRuleCount, standardInterpreter.getRules(Locale.ENGLISH).length);
         verify(itemRegistryMock, times(3)).getAll();
+    }
+
+    @Test
+    public void itemTokensAreNotVisibleWhileBeingCreated() throws InterpretationException {
+        var lightItem = new SwitchItem("light");
+        lightItem.setLabel("Light");
+        AtomicBoolean interpretWhileCreatingTokens = new AtomicBoolean(false);
+        List<String> nestedResponses = new ArrayList<>();
+        when(itemRegistryMock.getAll()).thenAnswer(invocation -> {
+            // stands in for another thread interpreting while the Item tokens are created
+            if (interpretWhileCreatingTokens.getAndSet(false)) {
+                nestedResponses.add(standardInterpreter.interpret(Locale.ENGLISH, "turn off light"));
+            }
+            return List.of(lightItem);
+        });
+        // create the rules, so the next Item registry access is from creating the Item tokens
+        standardInterpreter.getRules(Locale.ENGLISH);
+        interpretWhileCreatingTokens.set(true);
+
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, "turn on light"));
+        assertEquals(List.of(OK_RESPONSE), nestedResponses);
+        assertEquals(List.of("light:OFF", "light:ON"), postedCommands(2));
+    }
+
+    @Test
+    public void itemTokensCreatedDuringInvalidationAreNotCached() throws InterpretationException {
+        var lightItem = new SwitchItem("light");
+        lightItem.setLabel("Light");
+        var lampItem = new SwitchItem("lamp");
+        lampItem.setLabel("Lamp");
+        AtomicBoolean replaceItemsWhileCreatingTokens = new AtomicBoolean(false);
+        AtomicReference<List<Item>> items = new AtomicReference<>(List.of(lightItem));
+        when(itemRegistryMock.getAll()).thenAnswer(invocation -> {
+            List<Item> currentItems = items.get();
+            if (replaceItemsWhileCreatingTokens.getAndSet(false)) {
+                // the Items are changed after they have been read for creating the Item tokens
+                items.set(List.of(lampItem));
+                itemPermissionResolver.modified(Map.of());
+            }
+            return currentItems;
+        });
+        // create the rules, so the next Item registry access is from creating the Item tokens
+        standardInterpreter.getRules(Locale.ENGLISH);
+        replaceItemsWhileCreatingTokens.set(true);
+
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, "turn on light"));
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, "turn on lamp"));
+        assertEquals(List.of("light:ON", "lamp:ON"), postedCommands(2));
+    }
+
+    private List<String> postedCommands(int count) {
+        ArgumentCaptor<Event> eventCaptor = ArgumentCaptor.forClass(Event.class);
+        verify(eventPublisherMock, times(count)).post(eventCaptor.capture());
+        return eventCaptor.getAllValues().stream().map(ItemCommandEvent.class::cast)
+                .map(event -> event.getItemName() + ":" + event.getItemCommand()).toList();
     }
 
     @Test
