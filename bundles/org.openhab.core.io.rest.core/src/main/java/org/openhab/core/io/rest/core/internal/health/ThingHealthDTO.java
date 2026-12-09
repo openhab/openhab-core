@@ -69,11 +69,17 @@ public class ThingHealthDTO {
     }
 
     /**
-     * A recorded status transition.
+     * A recorded status transition. The description of {@link #to} is the one the status started with; later changes
+     * of only the description are counted, and the latest one is kept.
      */
     public static class TransitionDTO {
         public long timestamp;
         public ThingStatusInfo from;
         public ThingStatusInfo to;
+        public int descriptionChanges;
+        /** Only set if the description changed. */
+        public String latestDescription;
+        /** Only set if the description changed. */
+        public Long latestDescriptionAt;
     }
 }

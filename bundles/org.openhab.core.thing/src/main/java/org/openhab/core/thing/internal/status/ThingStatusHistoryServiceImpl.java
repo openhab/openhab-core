@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -40,6 +41,7 @@ import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.events.AbstractTypedEventSubscriber;
 import org.openhab.core.events.EventSubscriber;
+import org.openhab.core.i18n.I18nUtil;
 import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
@@ -93,14 +95,14 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
     static final String CONFIG_RETENTION_DAYS = "retentionDays";
     static final String CONFIG_MAX_TRANSITIONS = "maxTransitionsPerThing";
     static final int DEFAULT_RETENTION_DAYS = 30;
-    static final int DEFAULT_MAX_TRANSITIONS = 500;
+    static final int DEFAULT_MAX_TRANSITIONS = 100;
     private static final int MIN_MAX_TRANSITIONS = 10;
 
     static final String STORAGE_NAME = "org.openhab.core.thing.ThingStatusHistory";
     static final String META_STORAGE_NAME = STORAGE_NAME + ".meta";
     static final String MAINTENANCE_STORAGE_NAME = STORAGE_NAME + ".maintenance";
     private static final String META_KEY = "meta";
-    private static final Duration HEARTBEAT_INTERVAL = Duration.ofMinutes(5);
+    private static final Duration HEARTBEAT_INTERVAL = Duration.ofHours(1);
     private static final String ONLINE = ThingStatus.ONLINE.name();
 
     private final Logger logger = LoggerFactory.getLogger(ThingStatusHistoryServiceImpl.class);
@@ -116,6 +118,9 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
 
     private final Object lock = new Object();
     private final Map<String, ThingHistoryEntity> entities = new HashMap<>();
+    // keys of entities with changes of only the description that are not stored yet; they are stored with the next
+    // heartbeat, so that bindings that put a retry counter in the description do not cause a write on every retry
+    private final Set<String> unsaved = new HashSet<>();
     private final Map<String, ThingStatusMaintenanceWindow> maintenanceWindows = new HashMap<>();
     private HistoryMetaEntity meta = new HistoryMetaEntity();
     private boolean active;
@@ -181,7 +186,11 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
                 }
                 for (ThingHistoryEntity entity : entities.values()) {
                     if (!entity.transitions.isEmpty()) {
-                        end = Math.max(end, Math.min(now, entity.transitions.getLast().timestamp));
+                        TransitionEntity last = entity.transitions.getLast();
+                        Long latestDescriptionAt = last.latestDescriptionAt;
+                        long lastChange = latestDescriptionAt != null ? Math.max(last.timestamp, latestDescriptionAt)
+                                : last.timestamp;
+                        end = Math.max(end, Math.min(now, lastChange));
                     }
                 }
                 meta.sessions.add(new SessionEntity(previousStart, end));
@@ -227,6 +236,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
         pruneJob = null;
         thingRegistry.removeRegistryChangeListener(this);
         synchronized (lock) {
+            saveUnsavedLocked();
             active = false;
             long now = clock.millis();
             Long start = meta.currentSessionStart;
@@ -237,6 +247,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             meta.heartbeat = now;
             metaStorage.put(META_KEY, meta);
             entities.clear();
+            unsaved.clear();
             maintenanceWindows.clear();
         }
     }
@@ -270,6 +281,14 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
         if (thing != null && !sameStatus(thing.getStatusInfo(), to)) {
             return;
         }
+        String description = to.getDescription();
+        if (thing != null && description != null && I18nUtil.isConstant(description)) {
+            // the event could not be translated, as the thing had no handler yet when it changed its status
+            ThingStatusInfo localized = localizationService.getLocalizedThingStatusInfo(thing, null);
+            if (sameStatus(localized, to)) {
+                to = localized;
+            }
+        }
         record(thingUID.getAsString(), event.getOldStatusInfo(), to, false);
     }
 
@@ -289,7 +308,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             ThingHistoryEntity entity = entities.get(key);
             if (active && entity != null) {
                 entity.removedAt = clock.millis();
-                storage.put(key, entity);
+                saveLocked(key, entity);
             }
         }
     }
@@ -327,14 +346,38 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
                 last = from;
                 changed = true;
             }
-            if (!to.equals(last)) {
+            if (last == null || !sameStatus(last, to)) {
                 appendLocked(entity, from != null ? from : (last != null ? last : to), to, now);
                 changed = true;
+            } else if (!Objects.equals(last.getDescription(), to.getDescription())) {
+                // keep the description the status started with, which usually tells the cause, and the latest one
+                TransitionEntity transition = entity.transitions.getLast();
+                transition.descriptionChanges = descriptionChanges(transition) + 1;
+                transition.latestDescription = to.getDescription();
+                transition.latestDescriptionAt = now.toEpochMilli();
+                if (!changed) {
+                    unsaved.add(key);
+                }
             }
             if (changed) {
+                saveLocked(key, entity);
+            }
+        }
+    }
+
+    private void saveLocked(String key, ThingHistoryEntity entity) {
+        storage.put(key, entity);
+        unsaved.remove(key);
+    }
+
+    private void saveUnsavedLocked() {
+        for (String key : unsaved) {
+            ThingHistoryEntity entity = entities.get(key);
+            if (entity != null) {
                 storage.put(key, entity);
             }
         }
+        unsaved.clear();
     }
 
     private void appendLocked(ThingHistoryEntity entity, ThingStatusInfo from, ThingStatusInfo to, Instant now) {
@@ -349,9 +392,45 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             }
         }
         entity.transitions.add(toEntity(now.toEpochMilli(), from, to));
-        while (entity.transitions.size() > maxTransitions) {
-            entity.transitions.removeFirst();
+        limitLocked(entity.transitions);
+    }
+
+    /**
+     * Removes the oldest transitions beyond {@link #maxTransitions}. If the oldest remaining transition would be within
+     * an outage, the transition where the outage started is kept instead of the oldest transitions within it, as the
+     * outage can only be calculated from its start.
+     */
+    private void limitLocked(List<TransitionEntity> transitions) {
+        int excess = transitions.size() - maxTransitions;
+        if (excess <= 0) {
+            return;
         }
+        int start = outageStart(transitions, excess);
+        if (start == excess) {
+            transitions.subList(0, excess).clear();
+        } else {
+            transitions.subList(start + 1, excess + 1).clear();
+            transitions.subList(0, start).clear();
+        }
+    }
+
+    /**
+     * @return the index of the transition where the outage that the transition at the given index lies within
+     *         started, the given index if it is not within an outage, or 0 if the outage started before the first
+     *         transition
+     */
+    private static int outageStart(List<TransitionEntity> transitions, int index) {
+        int start = index;
+        while (start > 0 && !ONLINE.equals(transitions.get(start).toStatus)
+                && !ONLINE.equals(transitions.get(start).fromStatus)) {
+            start--;
+        }
+        return start;
+    }
+
+    private static int descriptionChanges(TransitionEntity transition) {
+        Integer changes = transition.descriptionChanges;
+        return changes != null ? changes : 0;
     }
 
     private static boolean sameStatus(ThingStatusInfo a, ThingStatusInfo b) {
@@ -370,6 +449,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
     private void heartbeat() {
         synchronized (lock) {
             if (active) {
+                saveUnsavedLocked();
                 meta.heartbeat = clock.millis();
                 metaStorage.put(META_KEY, meta);
             }
@@ -410,7 +490,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             boolean removed = !present.contains(key);
             if (removed != (entity.removedAt != null)) {
                 entity.removedAt = removed ? now : null;
-                storage.put(key, entity);
+                saveLocked(key, entity);
             }
         });
     }
@@ -424,6 +504,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             if (removedAt != null && removedAt < cutoff) {
                 iterator.remove();
                 storage.remove(entry.getKey());
+                unsaved.remove(entry.getKey());
                 continue;
             }
             List<TransitionEntity> transitions = entity.transitions;
@@ -433,21 +514,15 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             while (firstInWindow < transitions.size() && transitions.get(firstInWindow).timestamp < cutoff) {
                 firstInWindow++;
             }
-            int keepFrom = firstInWindow - 1;
             // during an outage, also keep the transition where it started: a maintenance window that ends after the
             // cutoff moves the start of the outage into the window, which can only be calculated from there
-            while (keepFrom > 0 && !ONLINE.equals(transitions.get(keepFrom).toStatus)
-                    && !ONLINE.equals(transitions.get(keepFrom).fromStatus)) {
-                keepFrom--;
-            }
+            int keepFrom = outageStart(transitions, firstInWindow - 1);
             if (keepFrom > 0) {
                 transitions.subList(0, keepFrom).clear();
             }
-            while (transitions.size() > maxTransitions) {
-                transitions.removeFirst();
-            }
+            limitLocked(transitions);
             if (transitions.size() != sizeBefore) {
-                storage.put(entry.getKey(), entity);
+                saveLocked(entry.getKey(), entity);
             }
         }
         boolean sessionsChanged = meta.sessions.removeIf(session -> session.end < cutoff);
@@ -472,10 +547,20 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
         List<ThingStatusStatistics> result = new ArrayList<>();
         synchronized (lock) {
             Instant now = clock.instant();
+            // the maintenance windows of all things, from the oldest recorded transition on
+            Instant from = now.minus(Duration.ofDays(retentionDays));
+            for (ThingHistoryEntity entity : entities.values()) {
+                if (!entity.transitions.isEmpty()) {
+                    Instant first = Instant.ofEpochMilli(entity.transitions.getFirst().timestamp);
+                    from = first.isBefore(from) ? first : from;
+                }
+            }
+            List<Interval> maintenance = maintenanceIntervalsLocked(from, now);
             things.forEach((key, bridgeUID) -> {
                 ThingHistoryEntity entity = entities.get(key);
                 if (entity != null) {
-                    ThingStatusStatistics statistics = calculateLocked(new ThingUID(key), bridgeUID, entity, now);
+                    ThingStatusStatistics statistics = calculateLocked(new ThingUID(key), bridgeUID, entity, now,
+                            maintenance);
                     if (statistics != null) {
                         result.add(statistics);
                     }
@@ -491,7 +576,7 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
         ThingUID bridgeUID = thing != null ? thing.getBridgeUID() : null;
         synchronized (lock) {
             ThingHistoryEntity entity = entities.get(thingUID.getAsString());
-            return entity != null ? calculateLocked(thingUID, bridgeUID, entity, clock.instant()) : null;
+            return entity != null ? calculateLocked(thingUID, bridgeUID, entity, clock.instant(), null) : null;
         }
     }
 
@@ -598,19 +683,24 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             String key = thingUID.getAsString();
             ThingHistoryEntity entity = entityLocked(key);
             change.accept(entity);
-            storage.put(key, entity);
+            saveLocked(key, entity);
         }
     }
 
+    /**
+     * @param maintenance the maintenance windows from the first transition of the thing on, or {@code null} to look
+     *            them up
+     */
     private @Nullable ThingStatusStatistics calculateLocked(ThingUID thingUID, @Nullable ThingUID bridgeUID,
-            ThingHistoryEntity entity, Instant now) {
+            ThingHistoryEntity entity, Instant now, @Nullable List<Interval> maintenance) {
         List<ThingStatusTransition> transitions = toTransitions(entity);
         if (transitions.isEmpty()) {
             return null;
         }
         Instant windowStart = windowStartLocked(transitions, now);
         Result result = ThingStatusStatisticsCalculator.calculate(transitions, sessionsLocked(now),
-                maintenanceIntervalsLocked(transitions, windowStart, now), windowStart, now);
+                maintenance != null ? maintenance : maintenanceIntervalsLocked(transitions, windowStart, now),
+                windowStart, now);
         List<ThingStatusOutage> outages = result.outages();
 
         int own = 0;
@@ -635,13 +725,18 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
         }
 
         ThingStatusTransition last = transitions.getLast();
-        return new ThingStatusStatistics(thingUID, bridgeUID, last.to(), last.timestamp(), windowStart, own, bridge,
+        ThingHistoryEntity bridgeEntity = bridgeUID != null ? entities.get(bridgeUID.getAsString()) : null;
+        boolean bridgeSilenced = bridgeEntity != null && bridgeEntity.silenced;
+        ThingStatusInfo current = Objects.requireNonNullElse(lastStatus(entity), last.to());
+        boolean needsAttention = ThingStatusStatisticsCalculator.needsAttention(current, entity.silenced,
+                bridgeSilenced, unacknowledgedOwn, unacknowledgedBridge);
+        return new ThingStatusStatistics(thingUID, bridgeUID, current, last.timestamp(), windowStart, own, bridge,
                 result.onlineDuration(), outageDuration,
                 result.onlinePeriods() > 0 ? result.onlineDuration().dividedBy(result.onlinePeriods()) : null,
                 outages.isEmpty() ? null : outageDuration.dividedBy(outages.size()),
                 outages.isEmpty() ? null : outages.getLast(), ThingStatusStatisticsCalculator.longest(outages),
                 entity.ownOutagesTotal, entity.bridgeOutagesTotal, dismissedAt, unacknowledgedOwn, unacknowledgedBridge,
-                entity.silenced);
+                entity.silenced, bridgeSilenced, needsAttention);
     }
 
     private Instant windowStartLocked(List<ThingStatusTransition> transitions, Instant now) {
@@ -666,15 +761,17 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
         return sessions;
     }
 
+    /**
+     * @return the last recorded status, with its latest description
+     */
     private static @Nullable ThingStatusInfo lastStatus(ThingHistoryEntity entity) {
-        for (int i = entity.transitions.size() - 1; i >= 0; i--) {
-            TransitionEntity transition = entity.transitions.get(i);
-            ThingStatusInfo info = toInfo(transition.toStatus, transition.toDetail, transition.toDescription);
-            if (info != null) {
-                return info;
-            }
+        if (entity.transitions.isEmpty()) {
+            return null;
         }
-        return null;
+        // only the last transition can be updated with a later description
+        TransitionEntity transition = entity.transitions.getLast();
+        return toInfo(transition.toStatus, transition.toDetail,
+                descriptionChanges(transition) > 0 ? transition.latestDescription : transition.toDescription);
     }
 
     private static List<ThingStatusTransition> toTransitions(ThingHistoryEntity entity) {
@@ -683,7 +780,10 @@ public class ThingStatusHistoryServiceImpl extends AbstractTypedEventSubscriber<
             ThingStatusInfo from = toInfo(transition.fromStatus, transition.fromDetail, transition.fromDescription);
             ThingStatusInfo to = toInfo(transition.toStatus, transition.toDetail, transition.toDescription);
             if (from != null && to != null) {
-                result.add(new ThingStatusTransition(Instant.ofEpochMilli(transition.timestamp), from, to));
+                Long latestDescriptionAt = transition.latestDescriptionAt;
+                result.add(new ThingStatusTransition(Instant.ofEpochMilli(transition.timestamp), from, to,
+                        descriptionChanges(transition), transition.latestDescription,
+                        latestDescriptionAt != null ? Instant.ofEpochMilli(latestDescriptionAt) : null));
             }
         }
         return result;

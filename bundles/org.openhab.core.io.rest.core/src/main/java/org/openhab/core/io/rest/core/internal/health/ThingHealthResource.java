@@ -34,11 +34,9 @@ import org.openhab.core.io.rest.RESTResource;
 import org.openhab.core.io.rest.core.internal.health.MaintenanceWindowDTO.OccurrenceDTO;
 import org.openhab.core.io.rest.core.internal.health.ThingHealthDTO.OutageDTO;
 import org.openhab.core.io.rest.core.internal.health.ThingHealthDTO.TransitionDTO;
+import org.openhab.core.io.rest.core.internal.thing.ThingResource;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingRegistry;
-import org.openhab.core.thing.ThingStatus;
-import org.openhab.core.thing.ThingStatusDetail;
-import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.i18n.ThingStatusInfoI18nLocalizationService;
 import org.openhab.core.thing.status.ThingStatusHistoryService;
@@ -86,18 +84,22 @@ import jakarta.ws.rs.core.Response.Status;
  */
 @Component
 @JakartarsResource
-@JakartarsName(ThingHealthResource.PATH_HEALTH)
+@JakartarsName(ThingHealthResource.JAX_RS_NAME)
 @JakartarsApplicationSelect("(" + JakartarsWhiteboardConstants.JAKARTA_RS_NAME + "=" + RESTConstants.JAX_RS_NAME + ")")
 @JSONRequired
 @Path(ThingHealthResource.PATH_HEALTH)
 @RolesAllowed({ Role.ADMIN })
 @SecurityRequirement(name = "oauth2", scopes = { "admin" })
-@Tag(name = ThingHealthResource.PATH_HEALTH)
+@Tag(name = ThingResource.PATH_THINGS)
 @NonNullByDefault
 public class ThingHealthResource implements RESTResource {
 
-    /** The URI path to this resource */
-    public static final String PATH_HEALTH = "health";
+    /**
+     * The URI path to this resource. It is nested in the things resource like the other health resources, and does not
+     * clash with a thing, as thing UIDs always contain a colon.
+     */
+    public static final String PATH_HEALTH = ThingResource.PATH_THINGS + "/health";
+    static final String JAX_RS_NAME = "thingHealth";
 
     private final ThingStatusHistoryService historyService;
     private final ThingRegistry thingRegistry;
@@ -116,7 +118,7 @@ public class ThingHealthResource implements RESTResource {
     }
 
     @GET
-    @Path("/things")
+    @Path("/")
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "getThingsHealth", summary = "Gets status statistics of all things.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = ThingHealthSummaryDTO.class))) })
@@ -124,7 +126,6 @@ public class ThingHealthResource implements RESTResource {
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language) {
         Locale locale = localeService.getLocale(language);
         List<ThingStatusStatistics> statistics = historyService.getStatistics();
-        Set<ThingUID> silenced = silencedThings(statistics);
 
         ThingHealthSummaryDTO summary = new ThingHealthSummaryDTO();
         summary.trackingStart = historyService.getTrackingStart().toEpochMilli();
@@ -135,7 +136,7 @@ public class ThingHealthResource implements RESTResource {
         for (ThingStatusStatistics entry : statistics) {
             Thing thing = thingRegistry.get(entry.thingUID());
             if (thing != null) {
-                ThingHealthDTO dto = map(thing, entry, silenced, locale);
+                ThingHealthDTO dto = map(thing, entry, locale);
                 summary.things.add(dto);
                 summary.issueCount += dto.issue ? 1 : 0;
             }
@@ -144,7 +145,7 @@ public class ThingHealthResource implements RESTResource {
     }
 
     @GET
-    @Path("/things/{thingUID}")
+    @Path("/{thingUID}")
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "getThingHealth", summary = "Gets status statistics, outages and status changes of a thing.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = ThingHealthDTO.class))),
@@ -158,25 +159,16 @@ public class ThingHealthResource implements RESTResource {
         if (thing == null || statistics == null) {
             return thingNotFound(thingUID);
         }
-        // only the bridge's silence is needed, the statistics of all things are not
-        ThingUID bridgeUID = statistics.bridgeUID();
-        ThingStatusStatistics bridgeStatistics = bridgeUID != null ? historyService.getStatistics(bridgeUID) : null;
-        Set<ThingUID> silenced = bridgeUID != null && bridgeStatistics != null && bridgeStatistics.silenced()
-                ? Set.of(bridgeUID)
-                : Set.of();
-        Locale locale = localeService.getLocale(language);
-        ThingHealthDTO dto = map(thing, statistics, silenced, locale);
+        ThingHealthDTO dto = map(thing, statistics, localeService.getLocale(language));
         dto.outages = historyService.getOutages(uid).stream().map(ThingHealthResource::map).toList();
-        // recorded descriptions may be translation keys like the current one
-        dto.transitions = historyService.getTransitions(uid).stream().map(transition -> map(transition, thing, locale))
-                .toList();
+        dto.transitions = historyService.getTransitions(uid).stream().map(ThingHealthResource::map).toList();
         dto.maintenance = historyService.getMaintenanceOccurrences(statistics.windowStart(), Instant.now()).stream()
                 .map(ThingHealthResource::map).toList();
         return Response.ok().entity(dto).build();
     }
 
     @POST
-    @Path("/things/{thingUID}/dismiss")
+    @Path("/{thingUID}/dismiss")
     @Operation(operationId = "dismissThingHealth", summary = "Acknowledges all outages of a thing up to now.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "404", description = "Thing not found.") })
@@ -190,7 +182,7 @@ public class ThingHealthResource implements RESTResource {
     }
 
     @PUT
-    @Path("/things/{thingUID}/silenced")
+    @Path("/{thingUID}/silenced")
     @Consumes(MediaType.TEXT_PLAIN)
     @Operation(operationId = "setThingHealthSilenced", summary = "Silences or unsilences a thing that is known to misbehave.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
@@ -211,7 +203,7 @@ public class ThingHealthResource implements RESTResource {
     }
 
     @GET
-    @Path("/things/maintenance")
+    @Path("/maintenance")
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "getMaintenanceWindows", summary = "Gets the periods in which thing status changes are not counted as outages.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = MaintenanceWindowDTO.class)))) })
@@ -221,7 +213,7 @@ public class ThingHealthResource implements RESTResource {
     }
 
     @POST
-    @Path("/things/maintenance")
+    @Path("/maintenance")
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "addMaintenanceWindow", summary = "Adds a maintenance window. An id is generated if none is given.", responses = {
@@ -237,7 +229,7 @@ public class ThingHealthResource implements RESTResource {
     }
 
     @PUT
-    @Path("/things/maintenance/{id}")
+    @Path("/maintenance/{id}")
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "updateMaintenanceWindow", summary = "Adds or replaces a maintenance window.", responses = {
@@ -252,7 +244,7 @@ public class ThingHealthResource implements RESTResource {
     }
 
     @DELETE
-    @Path("/things/maintenance/{id}")
+    @Path("/maintenance/{id}")
     @Operation(operationId = "removeMaintenanceWindow", summary = "Removes a maintenance window.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "404", description = "Maintenance window not found.") })
@@ -330,17 +322,7 @@ public class ThingHealthResource implements RESTResource {
         return JSONResponse.createErrorResponse(Status.NOT_FOUND, "Thing " + thingUID + " does not exist!");
     }
 
-    private static Set<ThingUID> silencedThings(List<ThingStatusStatistics> statistics) {
-        Set<ThingUID> silenced = new HashSet<>();
-        for (ThingStatusStatistics entry : statistics) {
-            if (entry.silenced()) {
-                silenced.add(entry.thingUID());
-            }
-        }
-        return silenced;
-    }
-
-    private ThingHealthDTO map(Thing thing, ThingStatusStatistics statistics, Set<ThingUID> silenced, Locale locale) {
+    private ThingHealthDTO map(Thing thing, ThingStatusStatistics statistics, Locale locale) {
         ThingHealthDTO dto = new ThingHealthDTO();
         dto.UID = thing.getUID().getAsString();
         dto.label = thing.getLabel();
@@ -369,27 +351,9 @@ public class ThingHealthResource implements RESTResource {
         dto.unacknowledgedOwnOutages = statistics.unacknowledgedOwnOutages();
         dto.unacknowledgedBridgeOutages = statistics.unacknowledgedBridgeOutages();
         dto.silenced = statistics.silenced();
-        dto.bridgeSilenced = bridgeUID != null && silenced.contains(bridgeUID);
-        dto.issue = isIssue(dto.statusInfo, dto);
+        dto.bridgeSilenced = statistics.bridgeSilenced();
+        dto.issue = statistics.needsAttention();
         return dto;
-    }
-
-    /**
-     * A thing needs attention when it is not silenced and either is not online, or has outages that were not
-     * dismissed. Disabled things are intentionally offline, and problems caused by a silenced bridge are not reported.
-     */
-    private static boolean isIssue(ThingStatusInfo status, ThingHealthDTO dto) {
-        if (dto.silenced) {
-            return false;
-        }
-        ThingStatusDetail detail = status.getStatusDetail();
-        boolean bridgeCaused = detail == ThingStatusDetail.BRIDGE_OFFLINE
-                || detail == ThingStatusDetail.BRIDGE_UNINITIALIZED;
-        boolean notOnline = status.getStatus() != ThingStatus.ONLINE && detail != ThingStatusDetail.DISABLED
-                && !(bridgeCaused && dto.bridgeSilenced);
-        boolean unstable = dto.unacknowledgedOwnOutages > 0
-                || (dto.unacknowledgedBridgeOutages > 0 && !dto.bridgeSilenced);
-        return notOnline || unstable;
     }
 
     private static OutageDTO map(ThingStatusOutage outage) {
@@ -402,11 +366,15 @@ public class ThingHealthResource implements RESTResource {
         return dto;
     }
 
-    private TransitionDTO map(ThingStatusTransition transition, Thing thing, Locale locale) {
+    private static TransitionDTO map(ThingStatusTransition transition) {
         TransitionDTO dto = new TransitionDTO();
         dto.timestamp = transition.timestamp().toEpochMilli();
-        dto.from = localizationService.getLocalizedThingStatusInfo(thing, transition.from(), locale);
-        dto.to = localizationService.getLocalizedThingStatusInfo(thing, transition.to(), locale);
+        dto.from = transition.from();
+        dto.to = transition.to();
+        dto.descriptionChanges = transition.descriptionChanges();
+        dto.latestDescription = transition.latestDescription();
+        Instant latestDescriptionAt = transition.latestDescriptionAt();
+        dto.latestDescriptionAt = latestDescriptionAt != null ? latestDescriptionAt.toEpochMilli() : null;
         return dto;
     }
 }

@@ -40,6 +40,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openhab.core.io.rest.LocaleService;
+import org.openhab.core.io.rest.core.internal.health.ThingHealthDTO.TransitionDTO;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingRegistry;
 import org.openhab.core.thing.ThingStatus;
@@ -75,8 +76,6 @@ public class ThingHealthResourceTest {
             ThingStatusDetail.COMMUNICATION_ERROR, null);
     private static final ThingStatusInfo BRIDGE_OFFLINE = new ThingStatusInfo(ThingStatus.OFFLINE,
             ThingStatusDetail.BRIDGE_OFFLINE, null);
-    private static final ThingStatusInfo DISABLED = new ThingStatusInfo(ThingStatus.UNINITIALIZED,
-            ThingStatusDetail.DISABLED, null);
 
     private @Mock @NonNullByDefault({}) ThingStatusHistoryService historyService;
     private @Mock @NonNullByDefault({}) ThingRegistry thingRegistry;
@@ -93,8 +92,6 @@ public class ThingHealthResourceTest {
                 .filter(thing -> thing.getUID().equals(invocation.getArgument(0))).findFirst().orElse(null));
         when(localizationService.getLocalizedThingStatusInfo(any(Thing.class), any()))
                 .thenAnswer(invocation -> ((Thing) invocation.getArgument(0)).getStatusInfo());
-        when(localizationService.getLocalizedThingStatusInfo(any(Thing.class), any(ThingStatusInfo.class), any()))
-                .thenAnswer(invocation -> invocation.getArgument(1));
         when(historyService.getStatistics()).thenAnswer(invocation -> List.copyOf(statistics));
         when(historyService.getStatistics(any(ThingUID.class))).thenAnswer(invocation -> statistics.stream()
                 .filter(entry -> entry.thingUID().equals(invocation.getArgument(0))).findFirst().orElse(null));
@@ -104,15 +101,12 @@ public class ThingHealthResourceTest {
     }
 
     @Test
-    public void issuesAreCountedExceptForSilencedDisabledAndSilencedBridgeProblems() {
-        ThingUID bridge = addThing("bridge", null, ONLINE, 0, 0, true).thingUID();
-        addThing("stable", null, ONLINE, 0, 0, false);
-        addThing("unstable", null, ONLINE, 2, 0, false);
-        addThing("offline", null, OFFLINE, 0, 0, false);
-        addThing("disabled", null, DISABLED, 0, 0, false);
-        addThing("silenced", null, OFFLINE, 3, 0, true);
-        addThing("childOfSilencedBridge", bridge, BRIDGE_OFFLINE, 0, 4, false);
-        addThing("childWithOwnOutage", bridge, ONLINE, 1, 4, false);
+    public void issuesAreTakenFromTheStatistics() {
+        ThingUID bridge = addThing("bridge", null, ONLINE, 0, 0, true, false, false).thingUID();
+        addThing("stable", null, ONLINE, 0, 0, false, false, false);
+        addThing("offline", null, OFFLINE, 0, 0, false, false, true);
+        addThing("childOfSilencedBridge", bridge, BRIDGE_OFFLINE, 0, 4, false, true, false);
+        addThing("childWithOwnOutage", bridge, ONLINE, 1, 4, false, true, true);
 
         Response response = resource.getThings(null);
         ThingHealthSummaryDTO summary = (ThingHealthSummaryDTO) response.getEntity();
@@ -120,22 +114,19 @@ public class ThingHealthResourceTest {
                 .collect(Collectors.toMap(dto -> new ThingUID(dto.UID).getId(), Function.identity()));
 
         assertThat(response.getStatus(), is(200));
-        assertThat(summary.things, hasSize(8));
+        assertThat(summary.things, hasSize(5));
         assertThat(dto(byId, "stable").issue, is(false));
-        assertThat(dto(byId, "unstable").issue, is(true));
         assertThat(dto(byId, "offline").issue, is(true));
-        assertThat(dto(byId, "disabled").issue, is(false));
-        assertThat(dto(byId, "silenced").issue, is(false));
         assertThat(dto(byId, "childOfSilencedBridge").bridgeSilenced, is(true));
         assertThat(dto(byId, "childOfSilencedBridge").issue, is(false));
         assertThat(dto(byId, "childWithOwnOutage").issue, is(true));
-        assertThat(summary.issueCount, is(3));
+        assertThat(summary.issueCount, is(2));
         assertThat(summary.trackingStart, is(NOW.minus(Duration.ofDays(1)).toEpochMilli()));
     }
 
     @Test
     public void singleThingIncludesOutagesAndTransitions() {
-        ThingUID uid = addThing("thing", null, ONLINE, 1, 0, false).thingUID();
+        ThingUID uid = addThing("thing", null, ONLINE, 1, 0, false, false, true).thingUID();
         ThingStatusOutage outage = new ThingStatusOutage(NOW.minusSeconds(60), NOW.minusSeconds(30), Cause.OWN,
                 Duration.ofSeconds(30));
         when(historyService.getOutages(uid)).thenReturn(List.of(outage));
@@ -155,38 +146,20 @@ public class ThingHealthResourceTest {
     }
 
     @Test
-    public void singleThingReportsTheSilenceOfItsBridgeWithoutAllStatistics() {
-        ThingUID bridge = addThing("bridge", null, ONLINE, 0, 0, true).thingUID();
-        ThingUID child = addThing("child", bridge, BRIDGE_OFFLINE, 0, 1, false).thingUID();
-        ThingUID other = addThing("other", null, ONLINE, 0, 0, false).thingUID();
-
-        ThingHealthDTO childDto = (ThingHealthDTO) resource.getThing(null, child.getAsString()).getEntity();
-        ThingHealthDTO otherDto = (ThingHealthDTO) resource.getThing(null, other.getAsString()).getEntity();
-
-        assertThat(childDto.bridgeSilenced, is(true));
-        assertThat(childDto.issue, is(false));
-        assertThat(otherDto.bridgeSilenced, is(false));
-        verify(historyService, never()).getStatistics();
-    }
-
-    @Test
-    public void recordedDescriptionsAreLocalized() {
-        ThingUID uid = addThing("thing", null, ONLINE, 1, 0, false).thingUID();
-        ThingStatusInfo recorded = new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
-                "@text/offline.comm-error.no-mqtt");
-        ThingStatusInfo localized = new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
-                "No MQTT connection");
-        Thing thing = Objects.requireNonNull(thingRegistry.get(uid));
-        when(localizationService.getLocalizedThingStatusInfo(thing, recorded, null)).thenReturn(localized);
-        when(historyService.getTransitions(uid))
-                .thenReturn(List.of(new ThingStatusTransition(NOW.minusSeconds(60), ONLINE, recorded),
-                        new ThingStatusTransition(NOW.minusSeconds(30), recorded, ONLINE)));
+    public void latestDescriptionOfATransitionIsIncluded() {
+        ThingUID uid = addThing("thing", null, OFFLINE, 1, 0, false, false, true).thingUID();
+        ThingStatusInfo timeout = new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                "Connect Timeout");
+        when(historyService.getTransitions(uid)).thenReturn(List.of(new ThingStatusTransition(NOW.minusSeconds(60),
+                ONLINE, timeout, 2, "Connection refused", NOW.minusSeconds(10))));
 
         ThingHealthDTO dto = (ThingHealthDTO) resource.getThing(null, uid.getAsString()).getEntity();
 
-        assertThat(dto.transitions.get(0).to.getDescription(), is("No MQTT connection"));
-        assertThat(dto.transitions.get(1).from.getDescription(), is("No MQTT connection"));
-        assertThat(dto.transitions.get(1).to, is(ONLINE));
+        TransitionDTO transition = dto.transitions.getFirst();
+        assertThat(transition.to.getDescription(), is("Connect Timeout"));
+        assertThat(transition.descriptionChanges, is(2));
+        assertThat(transition.latestDescription, is("Connection refused"));
+        assertThat(transition.latestDescriptionAt, is(NOW.minusSeconds(10).toEpochMilli()));
     }
 
     @Test
@@ -244,7 +217,7 @@ public class ThingHealthResourceTest {
 
     @Test
     public void dismissIsForwardedToTheService() {
-        ThingUID uid = addThing("thing", null, ONLINE, 1, 0, false).thingUID();
+        ThingUID uid = addThing("thing", null, ONLINE, 1, 0, false, false, true).thingUID();
 
         assertThat(resource.dismiss(uid.getAsString()).getStatus(), is(200));
         verify(historyService).dismiss(uid);
@@ -252,7 +225,7 @@ public class ThingHealthResourceTest {
 
     @Test
     public void silencedIsForwardedToTheService() {
-        ThingUID uid = addThing("thing", null, ONLINE, 1, 0, false).thingUID();
+        ThingUID uid = addThing("thing", null, ONLINE, 1, 0, false, false, true).thingUID();
 
         assertThat(resource.setSilenced(uid.getAsString(), " TRUE\n").getStatus(), is(200));
         verify(historyService).setSilenced(uid, true);
@@ -266,14 +239,16 @@ public class ThingHealthResourceTest {
     }
 
     private ThingStatusStatistics addThing(String id, @Nullable ThingUID bridgeUID, ThingStatusInfo status,
-            int unacknowledgedOwnOutages, int unacknowledgedBridgeOutages, boolean silenced) {
+            int unacknowledgedOwnOutages, int unacknowledgedBridgeOutages, boolean silenced, boolean bridgeSilenced,
+            boolean needsAttention) {
         Thing thing = ThingBuilder.create(THING_TYPE, id).withBridge(bridgeUID).withLabel(id).build();
         thing.setStatusInfo(status);
         things.add(thing);
         ThingStatusStatistics entry = new ThingStatusStatistics(thing.getUID(), bridgeUID, status, NOW,
                 NOW.minus(Duration.ofDays(30)), unacknowledgedOwnOutages, unacknowledgedBridgeOutages,
                 Duration.ofHours(1), Duration.ZERO, null, null, null, null, unacknowledgedOwnOutages,
-                unacknowledgedBridgeOutages, null, unacknowledgedOwnOutages, unacknowledgedBridgeOutages, silenced);
+                unacknowledgedBridgeOutages, null, unacknowledgedOwnOutages, unacknowledgedBridgeOutages, silenced,
+                bridgeSilenced, needsAttention);
         statistics.add(entry);
         return entry;
     }

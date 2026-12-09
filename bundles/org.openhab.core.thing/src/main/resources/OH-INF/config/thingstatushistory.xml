@@ -13,8 +13,10 @@
 		</parameter>
 		<parameter name="maxTransitionsPerThing" type="integer" min="10">
 			<label>Maximum Changes per Thing</label>
-			<description>Maximum number of status changes kept for each thing. The oldest changes are removed first.</description>
-			<default>500</default>
+			<description>Maximum number of status changes kept for each thing. The oldest changes are removed first, but the
+				start of an outage is kept as long as later changes within it are kept. Changes of only the description do not
+				count.</description>
+			<default>100</default>
 		</parameter>
 	</config-description>
 

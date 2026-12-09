@@ -35,7 +35,8 @@ public class ThingHistoryEntity {
     public @Nullable Long removedAt;
 
     /**
-     * A single persisted status transition.
+     * A single persisted status transition. Later changes of only the description are kept in the latest description
+     * fields; {@link #toDescription} stays the description the status started with.
      */
     public static class TransitionEntity {
         public long timestamp;
@@ -45,5 +46,9 @@ public class ThingHistoryEntity {
         public @Nullable String toStatus;
         public @Nullable String toDetail;
         public @Nullable String toDescription;
+        // null rather than 0, so that it is not stored with every transition
+        public @Nullable Integer descriptionChanges;
+        public @Nullable String latestDescription;
+        public @Nullable Long latestDescriptionAt;
     }
 }

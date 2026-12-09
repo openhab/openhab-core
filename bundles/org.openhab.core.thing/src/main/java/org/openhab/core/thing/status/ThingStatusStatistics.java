@@ -28,7 +28,7 @@ import org.openhab.core.thing.ThingUID;
  *
  * @param thingUID the thing
  * @param bridgeUID the bridge of the thing, or {@code null} if it is a standalone thing
- * @param currentStatus the last recorded status
+ * @param currentStatus the last recorded status, with its latest description
  * @param currentStatusSince when the last recorded status was entered
  * @param windowStart start of the period covered by the window values
  * @param ownOutages number of outages caused by the thing itself in the window
@@ -48,6 +48,10 @@ import org.openhab.core.thing.ThingUID;
  * @param unacknowledgedOwnOutages own outages in the window that started after {@code dismissedAt}
  * @param unacknowledgedBridgeOutages bridge outages in the window that started after {@code dismissedAt}
  * @param silenced whether the thing has been silenced, i.e. it is known to misbehave and should not be reported
+ * @param bridgeSilenced whether the bridge of the thing has been silenced
+ * @param needsAttention whether the thing needs attention: it is not silenced, and it is not online, or it has outages
+ *            that were not dismissed. Disabled things are intentionally offline and do not need attention, nor do
+ *            problems caused by a silenced bridge.
  *
  * @author Arne Seime - Initial contribution
  * @since 5.3
@@ -58,5 +62,5 @@ public record ThingStatusStatistics(ThingUID thingUID, @Nullable ThingUID bridge
         Duration outageDuration, @Nullable Duration averageUptime, @Nullable Duration averageOutageDuration,
         @Nullable ThingStatusOutage lastOutage, @Nullable ThingStatusOutage longestOutage, long ownOutagesTotal,
         long bridgeOutagesTotal, @Nullable Instant dismissedAt, int unacknowledgedOwnOutages,
-        int unacknowledgedBridgeOutages, boolean silenced) {
+        int unacknowledgedBridgeOutages, boolean silenced, boolean bridgeSilenced, boolean needsAttention) {
 }

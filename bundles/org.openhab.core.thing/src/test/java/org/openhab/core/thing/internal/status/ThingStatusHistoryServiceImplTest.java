@@ -31,6 +31,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -49,6 +50,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openhab.core.i18n.TimeZoneProvider;
+import org.openhab.core.storage.Storage;
 import org.openhab.core.test.storage.VolatileStorageService;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingRegistry;
@@ -98,7 +100,15 @@ public class ThingStatusHistoryServiceImplTest {
     private final TimeZoneProvider timeZoneProvider = () -> ZoneOffset.UTC;
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
-    private final VolatileStorageService storageService = new VolatileStorageService();
+    private final Map<String, Storage<?>> storages = new HashMap<>();
+    // spies on the storages, to see when the service writes
+    private final VolatileStorageService storageService = new VolatileStorageService() {
+        @Override
+        @SuppressWarnings("unchecked")
+        public synchronized <T> Storage<T> getStorage(String name) {
+            return (Storage<T>) storages.computeIfAbsent(name, n -> spy(super.getStorage(n)));
+        }
+    };
     private final List<Thing> things = new ArrayList<>();
     private @NonNullByDefault({}) Thing thing;
     private @NonNullByDefault({}) ThingStatusHistoryServiceImpl service;
@@ -686,6 +696,154 @@ public class ThingStatusHistoryServiceImplTest {
                 localizationService, timeZoneProvider, clock, scheduler);
         newService.activate(config);
         return newService;
+    }
+
+    @Test
+    public void changesOfOnlyTheDescriptionUpdateTheLastTransition() {
+        clock.advance(Duration.ofMinutes(1));
+        Instant outageStart = clock.instant();
+        changeStatus(thing, offline("Connect Timeout"));
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, offline("Connection refused"));
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, offline("Connection refused"));
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, offline("No route to host"));
+
+        List<ThingStatusTransition> transitions = service.getTransitions(thing.getUID());
+        assertThat(transitions, hasSize(2));
+        ThingStatusTransition transition = transitions.getLast();
+        // the first description usually tells the cause
+        assertThat(transition.to().getDescription(), is("Connect Timeout"));
+        assertThat(transition.descriptionChanges(), is(2));
+        assertThat(transition.latestDescription(), is("No route to host"));
+        assertThat(transition.latestDescriptionAt(), is(clock.instant()));
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.currentStatus().getDescription(), is("No route to host"));
+        assertThat(statistics.currentStatusSince(), is(outageStart));
+        assertThat(statistics.ownOutages(), is(1));
+    }
+
+    @Test
+    public void changeOfTheStatusDetailIsRecorded() {
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, OFFLINE);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "timeout"));
+
+        assertThat(service.getTransitions(thing.getUID()), hasSize(3));
+    }
+
+    @Test
+    public void changeOfOnlyTheDescriptionIsStoredWithTheHeartbeatOrOnShutdown() {
+        Storage<ThingHistoryEntity> storage = storageService.getStorage(ThingStatusHistoryServiceImpl.STORAGE_NAME);
+        String key = thing.getUID().getAsString();
+        clearInvocations(storage);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, offline("Connect Timeout"));
+        verify(storage).put(eq(key), any());
+        clearInvocations(storage);
+
+        changeStatus(thing, offline("Connection refused"));
+        verify(storage, never()).put(any(), any());
+        heartbeatJob().run();
+        verify(storage).put(eq(key), any());
+
+        clearInvocations(storage);
+        changeStatus(thing, offline("No route to host"));
+        verify(storage, never()).put(any(), any());
+        service.deactivate();
+        verify(storage).put(eq(key), any());
+    }
+
+    @Test
+    public void untranslatedDescriptionIsTranslatedWhenRecorded() {
+        ThingStatusInfo key = new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                "@text/offline.comm-error.no-mqtt");
+        ThingStatusInfo translated = offline("No MQTT connection");
+        when(localizationService.getLocalizedThingStatusInfo(eq(thing), any())).thenReturn(translated);
+
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(thing, key);
+
+        assertThat(service.getTransitions(thing.getUID()).getLast().to(), is(translated));
+    }
+
+    @Test
+    public void limitKeepsTheStartOfAnOngoingOutage() {
+        service.modified(Map.of(ThingStatusHistoryServiceImpl.CONFIG_MAX_TRANSITIONS, "10"));
+        clock.advance(Duration.ofMinutes(1));
+        Instant outageStart = clock.instant();
+        changeStatus(thing, OFFLINE);
+        for (int i = 0; i < 10; i++) {
+            clock.advance(Duration.ofMinutes(1));
+            changeStatus(thing, UNKNOWN);
+            clock.advance(Duration.ofMinutes(1));
+            changeStatus(thing, OFFLINE);
+        }
+
+        List<ThingStatusTransition> transitions = service.getTransitions(thing.getUID());
+        assertThat(transitions, hasSize(10));
+        assertThat(transitions.getFirst().timestamp(), is(outageStart));
+        assertThat(transitions.getFirst().from(), is(ONLINE));
+        ThingStatusStatistics statistics = statistics(thing);
+        assertThat(statistics.ownOutages(), is(1));
+        ThingStatusOutage outage = Objects.requireNonNull(statistics.lastOutage());
+        assertThat(outage.isOngoing(), is(true));
+        assertThat(outage.start(), is(outageStart));
+        assertThat(outage.duration(), is(Duration.ofMinutes(20)));
+    }
+
+    @Test
+    public void thingsThatAreNotOnlineOrHadOutagesNeedAttention() {
+        Thing bridge = addThing("bridge", null, ONLINE);
+        service.added(bridge);
+        service.setSilenced(bridge.getUID(), true);
+        Thing offline = addThing("offline", null, OFFLINE);
+        service.added(offline);
+        Thing disabled = addThing("disabled", null, DISABLED);
+        service.added(disabled);
+        Thing silenced = addThing("silenced", null, OFFLINE);
+        service.added(silenced);
+        service.setSilenced(silenced.getUID(), true);
+        Thing childOfSilencedBridge = addThing("childOfSilencedBridge", bridge.getUID(), ONLINE);
+        service.added(childOfSilencedBridge);
+        Thing childWithOwnOutage = addThing("childWithOwnOutage", bridge.getUID(), ONLINE);
+        service.added(childWithOwnOutage);
+        Thing dismissed = addThing("dismissed", null, ONLINE);
+        service.added(dismissed);
+
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(childOfSilencedBridge, BRIDGE_OFFLINE);
+        changeStatus(childWithOwnOutage, OFFLINE);
+        changeStatus(dismissed, OFFLINE);
+        clock.advance(Duration.ofMinutes(1));
+        changeStatus(childWithOwnOutage, ONLINE);
+        changeStatus(dismissed, ONLINE);
+        service.dismiss(dismissed.getUID());
+
+        assertThat(statistics(thing).needsAttention(), is(false));
+        assertThat(statistics(offline).needsAttention(), is(true));
+        assertThat(statistics(disabled).needsAttention(), is(false));
+        assertThat(statistics(silenced).needsAttention(), is(false));
+        assertThat(statistics(childOfSilencedBridge).bridgeSilenced(), is(true));
+        assertThat(statistics(childOfSilencedBridge).needsAttention(), is(false));
+        assertThat(statistics(childWithOwnOutage).needsAttention(), is(true));
+        assertThat(statistics(dismissed).needsAttention(), is(false));
+        assertThat(service.getStatistics().stream().filter(ThingStatusStatistics::needsAttention).count(), is(2L));
+    }
+
+    private static ThingStatusInfo offline(String description) {
+        return new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, description);
+    }
+
+    private Runnable heartbeatJob() {
+        ArgumentCaptor<Runnable> jobs = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler, atLeastOnce()).scheduleWithFixedDelay(jobs.capture(), anyLong(), anyLong(),
+                any(TimeUnit.class));
+        // the heartbeat and the pruning are scheduled on activation, the heartbeat first
+        List<Runnable> all = jobs.getAllValues();
+        return all.get(all.size() - 2);
     }
 
     private Thing addThing(String id, @Nullable ThingUID bridgeUID, ThingStatusInfo status) {

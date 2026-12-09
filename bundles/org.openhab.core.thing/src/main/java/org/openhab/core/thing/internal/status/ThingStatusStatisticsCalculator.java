@@ -84,6 +84,24 @@ final class ThingStatusStatisticsCalculator {
     }
 
     /**
+     * A thing needs attention when it is not silenced and either is not online, or has outages that were not
+     * dismissed. Disabled things are intentionally offline, and problems caused by a silenced bridge are not reported.
+     */
+    static boolean needsAttention(ThingStatusInfo current, boolean silenced, boolean bridgeSilenced,
+            int unacknowledgedOwnOutages, int unacknowledgedBridgeOutages) {
+        if (silenced) {
+            return false;
+        }
+        ThingStatusDetail detail = current.getStatusDetail();
+        boolean bridgeCaused = detail == ThingStatusDetail.BRIDGE_OFFLINE
+                || detail == ThingStatusDetail.BRIDGE_UNINITIALIZED;
+        boolean notOnline = current.getStatus() != ThingStatus.ONLINE && detail != ThingStatusDetail.DISABLED
+                && !(bridgeCaused && bridgeSilenced);
+        boolean unstable = unacknowledgedOwnOutages > 0 || (unacknowledgedBridgeOutages > 0 && !bridgeSilenced);
+        return notOnline || unstable;
+    }
+
+    /**
      * @param transitions recorded transitions, oldest first
      * @param sessions periods in which openHAB was running, oldest first; the last one is the running session, whose
      *            end is ignored. If empty, openHAB is assumed to have been running all the time.

@@ -71,45 +71,21 @@ public final class ThingStatusInfoI18nLocalizationService {
         if (thing == null) {
             throw new IllegalArgumentException("Thing must not be null.");
         }
-        return getLocalizedThingStatusInfo(thing, thing.getStatusInfo(), locale);
-    }
-
-    /**
-     * Localizes the given {@link ThingStatusInfo} of a thing, e.g. a status the thing had earlier, using the
-     * translations of the thing's handler.
-     *
-     * @param thing the thing the status info belongs to (must not be null)
-     * @param statusInfo the status info to be localized (must not be null)
-     * @param locale the locale to be used (can be null)
-     * @return the localized status info or the given status info if
-     *         <ul>
-     *         <li>there is nothing to be localized</li>
-     *         <li>the thing does not have a handler</li>
-     *         </ul>
-     * @throws IllegalArgumentException if given thing or status info is null
-     */
-    public ThingStatusInfo getLocalizedThingStatusInfo(Thing thing, ThingStatusInfo statusInfo, Locale locale) {
-        if (thing == null) {
-            throw new IllegalArgumentException("Thing must not be null.");
-        }
-        if (statusInfo == null) {
-            throw new IllegalArgumentException("Status info must not be null.");
-        }
 
         ThingHandler thingHandler = thing.getHandler();
 
         if (thingHandler == null) {
-            return statusInfo;
+            return thing.getStatusInfo();
         }
 
-        String description = statusInfo.getDescription();
+        String description = thing.getStatusInfo().getDescription();
         if (description == null || !I18nUtil.isConstant(description)) {
-            return statusInfo;
+            return thing.getStatusInfo();
         }
 
         String translatedDescription = translateDescription(description, locale, thingHandler);
 
-        return new ThingStatusInfo(statusInfo.getStatus(), statusInfo.getStatusDetail(), translatedDescription);
+        return new ThingStatusInfo(thing.getStatus(), thing.getStatusInfo().getStatusDetail(), translatedDescription);
     }
 
     @Reference
