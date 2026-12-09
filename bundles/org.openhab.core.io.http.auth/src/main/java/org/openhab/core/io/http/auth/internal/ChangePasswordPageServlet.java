@@ -110,7 +110,15 @@ public class ChangePasswordPageServlet extends AbstractAuthPageServlet {
             User user = login(username, password);
 
             if (user instanceof ManagedUser) {
-                userRegistry.changePassword(user, newPassword);
+                try {
+                    userRegistry.changePassword(user, newPassword);
+                } catch (IllegalArgumentException e) {
+                    resp.setContentType("text/html;charset=UTF-8");
+                    resp.getWriter()
+                            .append(getPageBody(params, getLocalizedMessage("auth.password.empty.fail"), false));
+                    resp.getWriter().close();
+                    return;
+                }
             } else {
                 throw new AuthenticationException("User is not managed");
             }
