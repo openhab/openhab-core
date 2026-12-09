@@ -257,7 +257,7 @@ public abstract class GenericItem implements ActiveItem {
         this.lastState = lastState != null ? lastState : this.lastState;
         this.lastStateUpdate = lastStateUpdate != null ? lastStateUpdate : this.lastStateUpdate;
         this.lastStateChange = lastStateChange != null ? lastStateChange : this.lastStateChange;
-        notifyListeners(oldState, state);
+        notifyListeners(oldState, state, source);
         sendStateUpdatedEvent(state, lastStateUpdate, source);
         if (!oldState.equals(state)) {
             sendStateChangedEvent(state, oldState, lastStateUpdate, lastStateChange, source);
@@ -280,7 +280,7 @@ public abstract class GenericItem implements ActiveItem {
         if (stateChanged) {
             lastState = oldState; // update before we notify listeners
         }
-        notifyListeners(oldState, state);
+        notifyListeners(oldState, state, source);
         sendStateUpdatedEvent(state, lastStateUpdate, source);
         if (stateChanged) {
             sendStateChangedEvent(state, oldState, lastStateUpdate, lastStateChange, source);
@@ -370,6 +370,10 @@ public abstract class GenericItem implements ActiveItem {
     }
 
     protected void notifyListeners(final State oldState, final State newState) {
+        notifyListeners(oldState, newState, null);
+    }
+
+    protected void notifyListeners(final State oldState, final State newState, @Nullable String source) {
         // if nothing has changed, we send update notifications
         Set<StateChangeListener> clonedListeners = new CopyOnWriteArraySet<>(listeners);
         ExecutorService pool = ThreadPoolManager.getPool(ITEM_THREADPOOLNAME);
@@ -377,9 +381,9 @@ public abstract class GenericItem implements ActiveItem {
             final boolean stateChanged = !newState.equals(oldState);
             clonedListeners.forEach(listener -> pool.execute(() -> {
                 try {
-                    listener.stateUpdated(GenericItem.this, newState);
+                    listener.stateUpdated(GenericItem.this, newState, source);
                     if (stateChanged) {
-                        listener.stateChanged(GenericItem.this, oldState, newState);
+                        listener.stateChanged(GenericItem.this, oldState, newState, source);
                     }
                 } catch (Exception e) {
                     logger.warn("failed notifying listener '{}' about state update of item {}: {}", listener,
