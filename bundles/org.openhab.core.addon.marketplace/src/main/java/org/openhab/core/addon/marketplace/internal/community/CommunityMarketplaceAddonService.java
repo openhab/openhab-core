@@ -15,12 +15,19 @@ package org.openhab.core.addon.marketplace.internal.community;
 import static org.openhab.core.addon.Addon.CODE_MATURITY_LEVELS;
 import static org.openhab.core.addon.marketplace.MarketplaceConstants.*;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -105,6 +112,10 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
 
     private static final String PUBLISHED_TAG = "published";
 
+    private static final int HTTP_TOO_MANY_REQUESTS = 429;
+    // nginx zone "bot" of Discourse's rate limit template: 200 requests/min frees one slot every 300 ms
+    private static final Duration NGINX_SLOT = Duration.ofMinutes(1).dividedBy(200);
+
     private final Logger logger = LoggerFactory.getLogger(CommunityMarketplaceAddonService.class);
 
     private @Nullable String apiKey = null;
@@ -164,10 +175,21 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
             URL url = URI.create(COMMUNITY_MARKETPLACE_URL).toURL();
             int pageNb = 1;
             while (url != null) {
-                URLConnection connection = url.openConnection();
+                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
                 connection.addRequestProperty("Accept", "application/json");
                 if (this.apiKey != null) {
                     connection.addRequestProperty("Api-Key", this.apiKey);
+                }
+
+                if (connection.getResponseCode() == HTTP_TOO_MANY_REQUESTS) {
+                    // The forum throttles us. We wait until it accepts requests again and request the same page
+                    // again instead of discarding all pages retrieved so far.
+                    Duration wait = waitAfterTooManyRequests(connection, url);
+                    discardErrorBody(connection);
+                    logger.info("Marketplace page {} answered 429, waiting {} ms before requesting it again", url,
+                            wait.toMillis());
+                    Thread.sleep(wait.toMillis());
+                    continue;
                 }
 
                 try (Reader reader = new InputStreamReader(connection.getInputStream())) {
@@ -190,10 +212,57 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
                     || (t.tags != null && Arrays.stream(t.tags).anyMatch(tag -> PUBLISHED_TAG.equals(tag.name))))
                     .map(t -> Optional.ofNullable(convertTopicItemToAddon(t, users)))
                     .forEach(a -> a.ifPresent(addons::add));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            logger.warn("Interrupted while waiting for the marketplace to accept requests again");
         } catch (Exception e) {
             logger.warn("Unable to retrieve marketplace add-ons: {}", e.getMessage());
         }
         return addons;
+    }
+
+    /**
+     * Determines how long to wait after a 429 response before requesting the same page again.
+     *
+     * The forum answers 429 from two places. Discourse itself sends a Retry-After header (RFC 6585, RFC 9110 section
+     * 10.2.3), either a number of seconds or an HTTP date; that value is used as is. The nginx in front of it rejects
+     * with a plain HTML page and no Retry-After. Its limits are those of Discourse's rate limit template
+     * (discourse_docker, templates/web.ratelimited.template.yml): zone "flood" 12 requests/s and zone "bot"
+     * 200 requests/min per address, both with nodelay. The slower of the two frees one slot every 60 s / 200 =
+     * {@link #NGINX_SLOT}, so after waiting that long one more request is admitted.
+     *
+     * @param connection the connection that answered 429
+     * @param url the requested URL, for the error message
+     * @return the duration to wait, never negative
+     * @throws IOException if the response carries a Retry-After header that cannot be parsed
+     */
+    static Duration waitAfterTooManyRequests(HttpURLConnection connection, URL url) throws IOException {
+        String value = connection.getHeaderField("Retry-After");
+        if (value == null || value.isBlank()) {
+            return NGINX_SLOT;
+        }
+        String trimmed = value.trim();
+        try {
+            return Duration.ofSeconds(Math.max(0, Long.parseLong(trimmed)));
+        } catch (NumberFormatException e) {
+            try {
+                Duration until = Duration.between(ZonedDateTime.now(),
+                        ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME));
+                return until.isNegative() ? Duration.ZERO : until;
+            } catch (DateTimeParseException e2) {
+                throw new IOException("Server returned HTTP response code: 429 with unparsable Retry-After '" + trimmed
+                        + "' for URL: " + url);
+            }
+        }
+    }
+
+    private static void discardErrorBody(HttpURLConnection connection) throws IOException {
+        // reading the error body allows the underlying connection to be reused
+        try (InputStream errorStream = connection.getErrorStream()) {
+            if (errorStream != null) {
+                errorStream.readAllBytes();
+            }
+        }
     }
 
     @Override
