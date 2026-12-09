@@ -137,6 +137,19 @@ public class ChannelTransformationTest {
     }
 
     @Test
+    public void testMultilineTransformationWithColon() throws TransformationException {
+        String function = "|\nfoo = 2\ninput.to_f * foo";
+        String pattern = T1_NAME + ":" + function;
+        Mockito.when(transformationService1Mock.transform(eq(function), eq(T1_INPUT))).thenReturn(T1_RESULT);
+
+        ChannelTransformation transformation = new ChannelTransformation(pattern);
+        String result = transformation.apply(T1_INPUT).orElse(null);
+
+        assertEquals(T1_RESULT, result);
+        assertTrue(ChannelTransformation.isValidTransformation(pattern));
+    }
+
+    @Test
     public void testSingleTransformationWithParens() {
         String pattern = T1_NAME + "(" + T1_PATTERN + ")";
 
@@ -144,6 +157,19 @@ public class ChannelTransformationTest {
         String result = transformation.apply(T1_INPUT).orElse(null);
 
         assertEquals(T1_RESULT, result);
+    }
+
+    @Test
+    public void testMultilineTransformationWithParens() throws TransformationException {
+        String function = "|\nfoo = 2\ninput.to_f * foo";
+        String pattern = T1_NAME + "(" + function + ")";
+        Mockito.when(transformationService1Mock.transform(eq(function), eq(T1_INPUT))).thenReturn(T1_RESULT);
+
+        ChannelTransformation transformation = new ChannelTransformation(pattern);
+        String result = transformation.apply(T1_INPUT).orElse(null);
+
+        assertEquals(T1_RESULT, result);
+        assertTrue(ChannelTransformation.isValidTransformation(pattern));
     }
 
     @Test

@@ -30,6 +30,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -230,5 +231,34 @@ public class ScriptTransformationServiceTest extends JavaTest {
         service.transform(INLINE_SCRIPT, "input");
 
         verify(scriptEngine).eval(INLINE_SCRIPT.substring(1));
+    }
+
+    @Test
+    public void multilineInlineScriptProperlyProcessed() throws TransformationException, ScriptException {
+        String inlineScript = "|first line\nsecond line";
+
+        service.transform(inlineScript, "input");
+
+        verify(scriptEngine).eval(inlineScript.substring(1));
+    }
+
+    @Test
+    public void inlineScriptsWithCollidingHashCodesAreCachedSeparately()
+            throws TransformationException, ScriptException {
+        String firstScript = "input +\n'Aa'";
+        String secondScript = "input +\n'BB'";
+
+        for (int i = 0; i < 2; i++) {
+            service.transform("|" + firstScript, "input");
+            service.transform("|" + secondScript, "input");
+        }
+
+        verify(scriptEngine, times(2)).eval(firstScript);
+        verify(scriptEngine, times(2)).eval(secondScript);
+
+        ArgumentCaptor<String> engineIdentifiers = ArgumentCaptor.forClass(String.class);
+        verify(scriptEngineManager, times(2)).createScriptEngine(eq(SCRIPT_LANGUAGE), engineIdentifiers.capture());
+        assertThat(engineIdentifiers.getAllValues(), hasSize(2));
+        assertThat(engineIdentifiers.getAllValues().get(0), not(is(engineIdentifiers.getAllValues().get(1))));
     }
 }
