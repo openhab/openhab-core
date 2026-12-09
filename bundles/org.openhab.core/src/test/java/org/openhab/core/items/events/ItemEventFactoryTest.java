@@ -178,6 +178,18 @@ public class ItemEventFactoryTest {
     }
 
     @Test
+    public void testCreateEventItemStateUpdatedEventKeepsSource() throws Exception {
+        Event event = factory.createEvent(ItemStateUpdatedEvent.TYPE, "openhab/items/" + ITEM_NAME + "/stateupdated",
+                ITEM_STATE_EVENT_PAYLOAD, SOURCE);
+
+        assertEquals(ItemStateUpdatedEvent.class, event.getClass());
+        ItemStateUpdatedEvent itemStateUpdatedEvent = (ItemStateUpdatedEvent) event;
+        assertEquals(ITEM_NAME, itemStateUpdatedEvent.getItemName());
+        assertEquals(SOURCE, itemStateUpdatedEvent.getSource());
+        assertEquals(ITEM_STATE, itemStateUpdatedEvent.getItemState());
+    }
+
+    @Test
     public void testCreateEventItemStatePredictedEventOnOffType() throws Exception {
         Event event = factory.createEvent(ITEM_STATE_PREDICTED_EVENT_TYPE, ITEM_STATE_PREDICTED_EVENT_TOPIC,
                 ITEM_STATE_PREDICTED_EVENT_PAYLOAD, SOURCE);

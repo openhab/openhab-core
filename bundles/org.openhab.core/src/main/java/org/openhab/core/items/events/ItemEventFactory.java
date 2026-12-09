@@ -91,7 +91,7 @@ public class ItemEventFactory extends AbstractEventFactory {
         } else if (ItemStatePredictedEvent.TYPE.equals(eventType)) {
             return createStatePredictedEvent(topic, payload);
         } else if (ItemStateUpdatedEvent.TYPE.equals(eventType)) {
-            return createStateUpdatedEvent(topic, payload);
+            return createStateUpdatedEvent(topic, payload, source);
         } else if (ItemStateChangedEvent.TYPE.equals(eventType)) {
             return createStateChangedEvent(topic, payload, source);
         } else if (ItemTimeSeriesEvent.TYPE.equals(eventType)) {
@@ -105,20 +105,20 @@ public class ItemEventFactory extends AbstractEventFactory {
         } else if (ItemRemovedEvent.TYPE.equals(eventType)) {
             return createRemovedEvent(topic, payload);
         } else if (GroupStateUpdatedEvent.TYPE.equals(eventType)) {
-            return createGroupStateUpdatedEvent(topic, payload);
+            return createGroupStateUpdatedEvent(topic, payload, source);
         } else if (GroupItemStateChangedEvent.TYPE.equals(eventType)) {
             return createGroupStateChangedEvent(topic, payload);
         }
         throw new IllegalArgumentException("The event type '" + eventType + "' is not supported by this factory.");
     }
 
-    private Event createGroupStateUpdatedEvent(String topic, String payload) {
+    private Event createGroupStateUpdatedEvent(String topic, String payload, @Nullable String source) {
         String itemName = getItemName(topic);
         String memberName = getMemberName(topic);
         ItemStateUpdatedEventPayloadBean bean = deserializePayload(payload, ItemStateUpdatedEventPayloadBean.class);
         State state = getState(bean.getType(), bean.getValue());
         ZonedDateTime lastStateUpdate = bean.getLastStateUpdate();
-        return new GroupStateUpdatedEvent(topic, payload, itemName, memberName, state, lastStateUpdate, null);
+        return new GroupStateUpdatedEvent(topic, payload, itemName, memberName, state, lastStateUpdate, source);
     }
 
     private Event createGroupStateChangedEvent(String topic, String payload) {
@@ -154,12 +154,12 @@ public class ItemEventFactory extends AbstractEventFactory {
         return new ItemStatePredictedEvent(topic, payload, itemName, state, bean.isConfirmation());
     }
 
-    private Event createStateUpdatedEvent(String topic, String payload) {
+    private Event createStateUpdatedEvent(String topic, String payload, @Nullable String source) {
         String itemName = getItemName(topic);
         ItemStateUpdatedEventPayloadBean bean = deserializePayload(payload, ItemStateUpdatedEventPayloadBean.class);
         State state = getState(bean.getType(), bean.getValue());
         ZonedDateTime lastStateUpdate = bean.getLastStateUpdate();
-        return new ItemStateUpdatedEvent(topic, payload, itemName, state, lastStateUpdate, null);
+        return new ItemStateUpdatedEvent(topic, payload, itemName, state, lastStateUpdate, source);
     }
 
     private Event createStateChangedEvent(String topic, String payload, @Nullable String source) {
