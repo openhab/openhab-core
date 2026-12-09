@@ -268,6 +268,7 @@ public class WebClientFactoryImpl implements HttpClientFactory, WebSocketFactory
             logger.debug("creating http client for consumer {}", consumerName);
 
             HttpClient httpClient = new HttpClient();
+            httpClient.setIdleTimeout(HttpClientFactory.DEFAULT_IDLE_TIMEOUT.toMillis());
             httpClient.setSslContextFactory(sslContextFactory != null ? sslContextFactory : createSslContextFactory());
 
             // If proxy is set as property (standard Java property), provide the proxy information to Jetty HTTP
@@ -344,7 +345,7 @@ public class WebClientFactoryImpl implements HttpClientFactory, WebSocketFactory
             }
 
             WebSocketClient webSocketClient = new WebSocketClient(httpClient);
-            webSocketClient.setIdleTimeout(DEFAULT_IDLE_TIMEOUT);
+            webSocketClient.setIdleTimeout(WebSocketFactory.DEFAULT_IDLE_TIMEOUT);
 
             if (startClient) {
                 try {
@@ -436,6 +437,7 @@ public class WebClientFactoryImpl implements HttpClientFactory, WebSocketFactory
             }
 
             HTTP2Client http2Client = new HTTP2Client();
+            http2Client.setIdleTimeout(HttpClientFactory.DEFAULT_IDLE_TIMEOUT.toMillis());
             http2Client.addBean(sslContextFactory != null ? sslContextFactory : createSslContextFactory());
             http2Client.setExecutor(
                     createThreadPool(consumerName, minThreadsCustom, maxThreadsCustom, keepAliveTimeoutCustom));
