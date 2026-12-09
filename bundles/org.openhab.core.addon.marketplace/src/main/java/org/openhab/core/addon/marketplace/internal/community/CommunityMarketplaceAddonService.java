@@ -174,6 +174,8 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
 
             URL url = URI.create(COMMUNITY_MARKETPLACE_URL).toURL();
             int pageNb = 1;
+            // the page that was answered 429 and for which we already waited as the forum asked
+            String throttledPage = null;
             while (url != null) {
                 HttpURLConnection connection = (HttpURLConnection) url.openConnection();
                 connection.addRequestProperty("Accept", "application/json");
@@ -182,15 +184,23 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
                 }
 
                 if (connection.getResponseCode() == HTTP_TOO_MANY_REQUESTS) {
-                    // The forum throttles us. We wait until it accepts requests again and request the same page
-                    // again instead of discarding all pages retrieved so far.
-                    Duration wait = waitAfterTooManyRequests(connection, url);
+                    // The forum throttles us. We wait as long as it asks and request the same page again instead of
+                    // discarding all pages retrieved so far. The wait is the forum's promise to accept the next
+                    // request; a second 429 for the same page after keeping it is an error, not another round.
+                    String retryAfter = connection.getHeaderField("Retry-After");
                     discardErrorBody(connection);
+                    if (url.toString().equals(throttledPage)) {
+                        throw new IOException("Server returned HTTP response code: 429 again after waiting as asked"
+                                + " (Retry-After: " + retryAfter + ") for URL: " + url);
+                    }
+                    Duration wait = waitAfterTooManyRequests(retryAfter, url);
                     logger.info("Marketplace page {} answered 429, waiting {} ms before requesting it again", url,
                             wait.toMillis());
                     Thread.sleep(wait.toMillis());
+                    throttledPage = url.toString();
                     continue;
                 }
+                throttledPage = null;
 
                 try (Reader reader = new InputStreamReader(connection.getInputStream())) {
                     DiscourseCategoryResponseDTO parsed = gson.fromJson(reader, DiscourseCategoryResponseDTO.class);
@@ -214,7 +224,9 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
                     .forEach(a -> a.ifPresent(addons::add));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            logger.warn("Interrupted while waiting for the marketplace to accept requests again");
+            // Thrown instead of returning the incomplete list, so that the cache does not keep it.
+            throw new IllegalStateException("Interrupted while waiting for the marketplace to accept requests again",
+                    e);
         } catch (Exception e) {
             logger.warn("Unable to retrieve marketplace add-ons: {}", e.getMessage());
         }
@@ -231,13 +243,15 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
      * 200 requests/min per address, both with nodelay. The slower of the two frees one slot every 60 s / 200 =
      * {@link #NGINX_SLOT}, so after waiting that long one more request is admitted.
      *
-     * @param connection the connection that answered 429
+     * An HTTP date in the past means the forum accepts requests again right away, so no wait is needed; the caller
+     * treats a second 429 for the same page as an error, so this cannot turn into a request loop.
+     *
+     * @param value the Retry-After header of the 429 response, or null if it has none
      * @param url the requested URL, for the error message
      * @return the duration to wait, never negative
-     * @throws IOException if the response carries a Retry-After header that cannot be parsed
+     * @throws IOException if the Retry-After header cannot be parsed
      */
-    static Duration waitAfterTooManyRequests(HttpURLConnection connection, URL url) throws IOException {
-        String value = connection.getHeaderField("Retry-After");
+    static Duration waitAfterTooManyRequests(@Nullable String value, URL url) throws IOException {
         if (value == null || value.isBlank()) {
             return NGINX_SLOT;
         }
