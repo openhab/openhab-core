@@ -16,6 +16,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 
@@ -65,26 +66,15 @@ public class NetUtilTest {
         network = NetUtil.getIpv4NetAddress("192.168.5.8", (short) 29);
         assertThat(network, is("192.168.5.8"));
 
-        try {
-            network = NetUtil.getIpv4NetAddress("192.168.5.8", (short) 33);
-        } catch (IllegalArgumentException iae) {
-            assertThat(iae.getMessage(), is("Netmask '33' is out of bounds (1-32)"));
-        }
-        try {
-            network = NetUtil.getIpv4NetAddress("192.168.58", (short) 24);
-        } catch (IllegalArgumentException iae) {
-            assertThat(iae.getMessage(), is("IP '192.168.58' is not a valid IPv4 address"));
-        }
-        try {
-            network = NetUtil.getIpv4NetAddress("SOME_TEXT", (short) 24);
-        } catch (IllegalArgumentException iae) {
-            assertThat(iae.getMessage(), is("IP 'SOME_TEXT' is not a valid IPv4 address"));
-        }
-        try {
-            network = NetUtil.getIpv4NetAddress("SOME_TEXT", (short) 42);
-        } catch (IllegalArgumentException iae) {
-            assertThat(iae.getMessage(), is("IP 'SOME_TEXT' is not a valid IPv4 address"));
-        }
+        IllegalArgumentException iae = assertThrows(IllegalArgumentException.class,
+                () -> NetUtil.getIpv4NetAddress("192.168.5.8", (short) 33));
+        assertThat(iae.getMessage(), is("Netmask '33' is out of bounds (1-32)"));
+        iae = assertThrows(IllegalArgumentException.class, () -> NetUtil.getIpv4NetAddress("192.168.58", (short) 24));
+        assertThat(iae.getMessage(), is("IP '192.168.58' is not a valid IPv4 address"));
+        iae = assertThrows(IllegalArgumentException.class, () -> NetUtil.getIpv4NetAddress("SOME_TEXT", (short) 24));
+        assertThat(iae.getMessage(), is("IP 'SOME_TEXT' is not a valid IPv4 address"));
+        iae = assertThrows(IllegalArgumentException.class, () -> NetUtil.getIpv4NetAddress("SOME_TEXT", (short) 42));
+        assertThat(iae.getMessage(), is("IP 'SOME_TEXT' is not a valid IPv4 address"));
     }
 
     @Test
@@ -110,26 +100,18 @@ public class NetUtilTest {
         broadcast = NetUtil.getIpv4NetBroadcastAddress("192.168.5.8", (short) 29);
         assertThat(broadcast, is("192.168.5.15"));
 
-        try {
-            broadcast = NetUtil.getIpv4NetBroadcastAddress("192.168.5.8", (short) 33);
-        } catch (IllegalArgumentException iae) {
-            assertThat(iae.getMessage(), is("Prefix '33' is out of bounds (1-32)"));
-        }
-        try {
-            broadcast = NetUtil.getIpv4NetBroadcastAddress("192.168.58", (short) 24);
-        } catch (IllegalArgumentException iae) {
-            assertThat(iae.getMessage(), is("IP '192.168.58' is not a valid IPv4 address"));
-        }
-        try {
-            broadcast = NetUtil.getIpv4NetBroadcastAddress("192.168.58", (short) 24);
-        } catch (IllegalArgumentException iae) {
-            assertThat(iae.getMessage(), is("IP '192.168.58' is not a valid IPv4 address"));
-        }
-        try {
-            broadcast = NetUtil.getIpv4NetBroadcastAddress("SOME_TEXT", (short) 42);
-        } catch (IllegalArgumentException iae) {
-            assertThat(iae.getMessage(), is("IP 'SOME_TEXT' is not a valid IPv4 address"));
-        }
+        IllegalArgumentException iae = assertThrows(IllegalArgumentException.class,
+                () -> NetUtil.getIpv4NetBroadcastAddress("192.168.5.8", (short) 33));
+        assertThat(iae.getMessage(), is("Prefix '33' is out of bounds (1-32)"));
+        iae = assertThrows(IllegalArgumentException.class,
+                () -> NetUtil.getIpv4NetBroadcastAddress("192.168.58", (short) 24));
+        assertThat(iae.getMessage(), is("IP '192.168.58' is not a valid IPv4 address"));
+        iae = assertThrows(IllegalArgumentException.class,
+                () -> NetUtil.getIpv4NetBroadcastAddress("192.168.58", (short) 24));
+        assertThat(iae.getMessage(), is("IP '192.168.58' is not a valid IPv4 address"));
+        iae = assertThrows(IllegalArgumentException.class,
+                () -> NetUtil.getIpv4NetBroadcastAddress("SOME_TEXT", (short) 42));
+        assertThat(iae.getMessage(), is("IP 'SOME_TEXT' is not a valid IPv4 address"));
     }
 
     @Test
