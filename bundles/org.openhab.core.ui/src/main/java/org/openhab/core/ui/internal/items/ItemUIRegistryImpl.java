@@ -1066,11 +1066,13 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         target.setIcon(source.getIcon());
         target.setStaticIcon(source.isStaticIcon());
         target.setLabel(source.getLabel());
+        target.setConfirmCmd(source.getConfirmCmd());
         target.getVisibility().addAll(copyAll(source.getVisibility()));
         target.getLabelColor().addAll(copyAll(source.getLabelColor()));
         target.getValueColor().addAll(copyAll(source.getValueColor()));
         target.getIconColor().addAll(copyAll(source.getIconColor()));
         target.getIconRules().addAll(copyAll(source.getIconRules()));
+        target.getConfirmCmdRules().addAll(copyAll(source.getConfirmCmdRules()));
     }
 
     private Collection<? extends Rule> copyAll(List<Rule> rules) {
@@ -1106,11 +1108,13 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         target.setIcon(source.getIcon());
         target.setStaticIcon(source.isStaticIcon());
         target.setLabel(source.getLabel());
+        target.setConfirmCmd(source.getConfirmCmd());
         target.setVisibility(source.getVisibility());
         target.setLabelColor(source.getLabelColor());
         target.setValueColor(source.getValueColor());
         target.setIconColor(source.getIconColor());
         target.setIconRules(source.getIconRules());
+        target.setConfirmCmdRules(source.getConfirmCmdRules());
 
         switch (source) {
             case Image imageWidget:
