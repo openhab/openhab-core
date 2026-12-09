@@ -723,6 +723,9 @@ public class FileFormatResource implements RESTResource {
             @Parameter(description = "Array of item names. If empty or omitted, return all Items.") @Nullable List<String> itemNames) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForItems: mediaType = {}, itemNames = {}", acceptHeader, itemNames);
+        if (acceptHeader == null) {
+            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        }
         ItemSerializer serializer = getItemSerializer(acceptHeader);
         if (serializer == null) {
             return Response.status(Response.Status.UNSUPPORTED_MEDIA_TYPE)
@@ -774,6 +777,9 @@ public class FileFormatResource implements RESTResource {
             @Parameter(description = "Array of Thing UIDs. If empty or omitted, return all Things from the Registry.") @Nullable List<String> thingUIDs) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForThings: mediaType = {}, thingUIDs = {}", acceptHeader, thingUIDs);
+        if (acceptHeader == null) {
+            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        }
         ThingSerializer serializer = getThingSerializer(acceptHeader);
         if (serializer == null) {
             return Response.status(Response.Status.UNSUPPORTED_MEDIA_TYPE)
@@ -814,6 +820,9 @@ public class FileFormatResource implements RESTResource {
             @Parameter(description = "Array of rule UIDs. If empty or omitted, return all rules.") @Nullable List<String> ruleUIDs) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForRules: mediaType = {}, ruleUIDs = {}", acceptHeader, ruleUIDs);
+        if (acceptHeader == null) {
+            return JSONResponse.createErrorResponse(Response.Status.UNSUPPORTED_MEDIA_TYPE, "Missing Accept header!");
+        }
         RuleSerializer serializer = getRuleSerializer(acceptHeader);
         if (serializer == null) {
             return JSONResponse.createErrorResponse(Response.Status.UNSUPPORTED_MEDIA_TYPE,
@@ -925,6 +934,9 @@ public class FileFormatResource implements RESTResource {
             @Parameter(description = "Array of rule template UIDs. If empty or omitted, return all rule templates.") @Nullable List<String> templateUIDs) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForRuleTemplates: mediaType = {}, templateUIDs = {}", acceptHeader, templateUIDs);
+        if (acceptHeader == null) {
+            return JSONResponse.createErrorResponse(Response.Status.UNSUPPORTED_MEDIA_TYPE, "Missing Accept header!");
+        }
         RuleTemplateSerializer serializer = getRuleTemplateSerializer(acceptHeader);
         if (serializer == null) {
             return JSONResponse.createErrorResponse(Response.Status.UNSUPPORTED_MEDIA_TYPE,
@@ -976,6 +988,9 @@ public class FileFormatResource implements RESTResource {
             @Parameter(description = "Array of Sitemap names. If empty or omitted, return all Sitemaps from the Registry.") @Nullable List<String> sitemapNames) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForSitemaps: mediaType = {}, sitemapNames = {}", acceptHeader, sitemapNames);
+        if (acceptHeader == null) {
+            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        }
         SitemapSerializer serializer = getSitemapSerializer(acceptHeader);
         if (serializer == null) {
             return Response.status(Response.Status.UNSUPPORTED_MEDIA_TYPE)
@@ -1022,6 +1037,9 @@ public class FileFormatResource implements RESTResource {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForSemanticTags: mediaType = {}, semanticTagUIDs = {}", acceptHeader,
                 semanticTagUIDs);
+        if (acceptHeader == null) {
+            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        }
         SemanticTagSerializer serializer = getSemanticTagSerializer(acceptHeader);
         if (serializer == null) {
             return Response.status(Response.Status.UNSUPPORTED_MEDIA_TYPE)
@@ -1086,6 +1104,9 @@ public class FileFormatResource implements RESTResource {
             @RequestBody(description = "JSON data", required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = FileFormatDTO.class))) FileFormatDTO data) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("create: mediaType = {}", acceptHeader);
+        if (acceptHeader == null) {
+            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        }
 
         List<SemanticTag> tags = new ArrayList<>();
         List<Thing> things = new ArrayList<>();
@@ -1229,6 +1250,9 @@ public class FileFormatResource implements RESTResource {
                     @Content(mediaType = "text/vnd.openhab.dsl.sitemap", schema = @Schema(example = DSL_SITEMAPS_EXAMPLE)) }) String input) {
         String contentTypeHeader = httpHeaders.getHeaderString(HttpHeaders.CONTENT_TYPE);
         logger.debug("parse: contentType = {}", contentTypeHeader);
+        if (contentTypeHeader == null) {
+            return missingHeaderResponse(HttpHeaders.CONTENT_TYPE);
+        }
 
         // First parse the input
         Collection<SemanticTag> tags = List.of();
@@ -1573,6 +1597,11 @@ public class FileFormatResource implements RESTResource {
                 : uid2.startsWith("Equipment") ? 1 : uid2.startsWith("Point") ? 2 : uid2.startsWith("Property") ? 3 : 4;
         int groupCompare = Integer.compare(rank1, rank2);
         return groupCompare != 0 ? groupCompare : uid1.compareTo(uid2);
+    }
+
+    private static Response missingHeaderResponse(String headerName) {
+        return Response.status(Response.Status.UNSUPPORTED_MEDIA_TYPE).type(MediaType.TEXT_PLAIN)
+                .entity("Missing " + headerName + " header!").build();
     }
 
     private @Nullable SemanticTagSerializer getSemanticTagSerializer(String mediaType) {
