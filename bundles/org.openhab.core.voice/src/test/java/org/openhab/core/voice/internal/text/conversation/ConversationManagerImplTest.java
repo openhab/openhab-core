@@ -31,6 +31,8 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
@@ -90,6 +92,52 @@ public class ConversationManagerImplTest {
         Conversation conversation = conversationManager.getConversation(id, false);
 
         assertNull(conversation);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "kitchen.panel", "kitchen panel", "kitchen/panel", "k\u00f6che", "conv-1\n" })
+    public void getConversationRejectsCreatingConversationWithInvalidId(String id) throws ConversationException {
+        when(storageMock.get(id)).thenReturn(null);
+
+        assertThrows(IllegalArgumentException.class, () -> conversationManager.getConversation(id, true));
+        assertThrows(IllegalArgumentException.class, () -> conversationManager.getConversation(id));
+        assertNull(conversationManager.getConversation(id, false));
+
+        verify(eventPublisherMock, never()).post(any());
+        verify(storageMock, never()).put(any(), any());
+        assertTrue(conversationManager.getConversations().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "a", "conv-1", "Conv_2", "ui-12-34" })
+    public void getConversationCreatesConversationWithValidId(String id) {
+        when(storageMock.get(id)).thenReturn(null);
+
+        Conversation conversation = conversationManager.getConversation(id, true);
+
+        assertNotNull(conversation);
+        assertEquals(id, conversation.getId());
+    }
+
+    @Test
+    public void storedConversationWithInvalidIdCanOnlyBeLoadedListedAndRemoved() {
+        String id = "kitchen.panel";
+        Instant created = Instant.now().minus(5, ChronoUnit.MINUTES);
+        PersistedConversationDTO persistedConversationDTO = new PersistedConversationDTO(id, created, created,
+                new ArrayList<>(List.of(new PersistedMessageDTO(1, ConversationRole.USER, "Hello"))));
+        when(storageMock.getKeys()).thenReturn(Set.of(id));
+        when(storageMock.get(id)).thenReturn(persistedConversationDTO);
+
+        Collection<Conversation> conversations = conversationManager.getConversations();
+        assertEquals(1, conversations.size());
+        assertEquals(id, conversations.iterator().next().getId());
+
+        assertNotNull(conversationManager.getConversation(id, false));
+        assertThrows(IllegalArgumentException.class, () -> conversationManager.getConversation(id, true));
+        assertThrows(IllegalArgumentException.class, () -> conversationManager.getConversation(id));
+
+        conversationManager.removeConversation(id);
+        verify(storageMock).remove(id);
     }
 
     @Test

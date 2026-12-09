@@ -125,7 +125,7 @@ public class VoiceResource implements RESTResource {
     }
 
     @GET
-    @Path("/conversations/{id: [a-zA-Z_0-9-]+}")
+    @Path("/conversations/{id: " + ConversationManager.CONVERSATION_ID_REGEX + "}")
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "getConversationById", summary = "Get a conversation.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = ConversationDTO.class))),
@@ -139,7 +139,7 @@ public class VoiceResource implements RESTResource {
     }
 
     @DELETE
-    @Path("/conversations/{id: [a-zA-Z_0-9-]+}")
+    @Path("/conversations/{id: " + ConversationManager.CONVERSATION_ID_REGEX + "}")
     @Operation(operationId = "deleteConversationById", summary = "Deletes a full conversation or its messages since a given message id.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "404", description = "Conversation or message not found") })
@@ -198,10 +198,11 @@ public class VoiceResource implements RESTResource {
     @Operation(operationId = "interpretText", summary = "Sends a text to a given human language interpreter(s).", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = String.class))),
             @ApiResponse(responseCode = "404", description = "No human language interpreter was found."),
-            @ApiResponse(responseCode = "400", description = "interpretation exception occurs") })
+            @ApiResponse(responseCode = "400", description = "Invalid conversation id or interpretation exception occurs") })
     public Response interpret(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
-            @QueryParam("conversation") @Parameter(description = "Conversation id") @Nullable String conversationId,
+            @QueryParam("conversation") @Parameter(description = "Conversation id, must match "
+                    + ConversationManager.CONVERSATION_ID_REGEX) @Nullable String conversationId,
             @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text,
@@ -228,10 +229,11 @@ public class VoiceResource implements RESTResource {
     @Operation(operationId = "interpretTextByDefaultInterpreter", summary = "Sends a text to the default human language interpreter(s).", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = String.class))),
             @ApiResponse(responseCode = "404", description = "No human language interpreter was found."),
-            @ApiResponse(responseCode = "400", description = "interpretation exception occurs") })
+            @ApiResponse(responseCode = "400", description = "Invalid conversation id or interpretation exception occurs") })
     public Response interpret(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
-            @QueryParam("conversation") @Parameter(description = "Conversation id") @Nullable String conversationId,
+            @QueryParam("conversation") @Parameter(description = "Conversation id, must match "
+                    + ConversationManager.CONVERSATION_ID_REGEX) @Nullable String conversationId,
             @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text) {
@@ -256,7 +258,7 @@ public class VoiceResource implements RESTResource {
     @Produces(MediaType.TEXT_PLAIN)
     @Operation(operationId = "interpretJson", summary = "Sends a text to human language interpreter(s).", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = String.class))),
-            @ApiResponse(responseCode = "400", description = "Invalid request or interpretation exception occurs"),
+            @ApiResponse(responseCode = "400", description = "Invalid request, invalid conversation id or interpretation exception occurs"),
             @ApiResponse(responseCode = "404", description = "No human language interpreter was found.") })
     public Response interpret(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,

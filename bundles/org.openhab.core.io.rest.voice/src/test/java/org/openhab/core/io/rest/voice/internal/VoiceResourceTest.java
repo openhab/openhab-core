@@ -18,9 +18,13 @@ import static org.mockito.Mockito.*;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.voice.VoiceManager;
@@ -32,6 +36,7 @@ import org.openhab.core.voice.text.conversation.ConversationManager;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 
+import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Response;
 
 /**
@@ -197,5 +202,58 @@ public class VoiceResourceTest {
 
         Response response = voiceResource.interpret(null, request);
         assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "", " ", "conv-1", "Conv_2", "ui-12-34" })
+    public void testInterpretAcceptsValidConversationIds(String conversationId) throws InterpretationException {
+        mockInterpreters();
+
+        assertEquals(Response.Status.OK.getStatusCode(),
+                voiceResource.interpret(null, conversationId, null, null, "hello", "system").getStatus());
+        assertEquals(Response.Status.OK.getStatusCode(),
+                voiceResource.interpret(null, conversationId, null, null, "hello").getStatus());
+        assertEquals(Response.Status.OK.getStatusCode(), voiceResource
+                .interpret(null, new InterpretationRequestDTO("hello", null, conversationId, null, null)).getStatus());
+
+        verify(voiceManager).interpret("hello", new InterpretationArguments("system", conversationId, "*", null, null));
+        verify(voiceManager, times(2)).interpret("hello",
+                new InterpretationArguments("", conversationId, "*", null, null));
+    }
+
+    @Test
+    public void testInterpretReturnsBadRequestForInvalidConversationId() throws InterpretationException {
+        mockInterpreters();
+        String message = "Invalid conversation id 'kitchen.panel': must match "
+                + ConversationManager.CONVERSATION_ID_REGEX;
+        when(voiceManager.interpret(eq("hello"), any(InterpretationArguments.class)))
+                .thenThrow(new InterpretationException(message));
+
+        for (Response response : List.of(voiceResource.interpret(null, "kitchen.panel", null, null, "hello", "system"),
+                voiceResource.interpret(null, "kitchen.panel", null, null, "hello"), voiceResource.interpret(null,
+                        new InterpretationRequestDTO("hello", null, "kitchen.panel", null, null)))) {
+            assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+            assertTrue(String.valueOf(response.getEntity()).contains(message));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "conv-1", "Conv_2", "kitchen.panel", "kitchen panel", "k\u00f6che" })
+    public void testConversationPathsAcceptExactlyTheValidConversationIds(String conversationId)
+            throws NoSuchMethodException {
+        boolean valid = Pattern.matches(ConversationManager.CONVERSATION_ID_REGEX, conversationId);
+        for (var method : List.of(VoiceResource.class.getMethod("getConversation", String.class),
+                VoiceResource.class.getMethod("deleteConversation", String.class, Integer.class))) {
+            String path = Objects.requireNonNull(method.getAnnotation(Path.class)).value();
+            String pathRegex = path.substring(path.indexOf("{id: ") + 5, path.lastIndexOf('}'));
+            assertEquals(valid, Pattern.matches(pathRegex, conversationId), path);
+        }
+    }
+
+    private void mockInterpreters() throws InterpretationException {
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(voiceManager.getHLIsByIds("system")).thenReturn(List.of(hli));
+        when(voiceManager.getDefaultHLIs()).thenReturn(List.of(hli));
+        when(voiceManager.interpret(eq("hello"), any(InterpretationArguments.class))).thenReturn("hi");
     }
 }
