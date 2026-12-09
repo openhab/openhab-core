@@ -14,17 +14,18 @@ package org.openhab.core.io.net.http;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.eclipse.jetty.client.InputStreamRequestContent;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
@@ -101,8 +102,25 @@ public class HttpUtilTest extends BaseHttpUtilTest {
         verify(httpClientMock).newRequest(URI.create(URL));
         verify(requestMock).method(HttpMethod.PATCH);
         verify(requestMock).timeout(500, TimeUnit.MILLISECONDS);
-        verify(requestMock).body(argThat(content -> content instanceof InputStreamRequestContent inputStreamContent
-                && "text/plain".equals(inputStreamContent.getContentType())));
+        // the length has to be known, otherwise Jetty sends the body with chunked transfer encoding
+        verify(requestMock).body(argThat(content -> "text/plain".equals(content.getContentType())
+                && content.getLength() == payload.getBytes(StandardCharsets.UTF_8).length));
         verify(requestMock).send();
+    }
+
+    @Test
+    public void testFailingContentStreamDoesNotAddProxy() {
+        InputStream failingStream = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("read failed");
+            }
+        };
+
+        assertThrows(IOException.class, () -> HttpUtil.executeUrl("POST", URL, null, failingStream, "text/plain", 500,
+                "proxy.example.org", 8080, null, null, null));
+
+        // the proxy would stay registered on the shared client, as the request is never sent
+        verify(httpClientMock, never()).getProxyConfiguration();
     }
 }

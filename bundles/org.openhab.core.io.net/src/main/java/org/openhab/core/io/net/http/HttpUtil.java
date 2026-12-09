@@ -31,10 +31,10 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.jetty.client.Authentication;
 import org.eclipse.jetty.client.AuthenticationStore;
 import org.eclipse.jetty.client.BasicAuthentication;
+import org.eclipse.jetty.client.BytesRequestContent;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.HttpProxy;
-import org.eclipse.jetty.client.InputStreamRequestContent;
 import org.eclipse.jetty.client.ProxyConfiguration;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.http.HttpHeader;
@@ -198,6 +198,19 @@ public class HttpUtil {
             throw new IOException(e);
         }
 
+        final HttpMethod method = HttpUtil.createHttpMethod(httpMethod);
+
+        // A stream body has no known length, so Jetty 12 would always send it with chunked transfer encoding,
+        // which many embedded devices cannot parse. Buffering it lets Jetty send a Content-Length header.
+        // Read it before the proxy is added to the shared client, so that a failing stream cannot leave it behind.
+        byte[] body = null;
+        if (content != null && (HttpMethod.POST.equals(method) || HttpMethod.PUT.equals(method)
+                || HttpMethod.PATCH.equals(method))) {
+            try (content) {
+                body = content.readAllBytes();
+            }
+        }
+
         HttpProxy proxy = null;
         // Only configure a proxy if a host is provided
         if (proxyHost != null && !proxyHost.isBlank() && proxyPort != null && shouldUseProxy(uri, nonProxyHosts)) {
@@ -210,8 +223,6 @@ public class HttpUtil {
             authStore.addAuthentication(
                     new BasicAuthentication(proxy.getURI(), Authentication.ANY_REALM, proxyUser, proxyPassword));
         }
-
-        final HttpMethod method = HttpUtil.createHttpMethod(httpMethod);
 
         final Request request = httpClient.newRequest(uri).method(method).timeout(timeout, TimeUnit.MILLISECONDS);
 
@@ -237,11 +248,9 @@ public class HttpUtil {
             request.headers(f -> f.add(HttpHeader.AUTHORIZATION, basicAuthentication));
         }
 
-        // add content if a valid method is given ...
-        if (content != null && (HttpMethod.POST.equals(method) || HttpMethod.PUT.equals(method)
-                || HttpMethod.PATCH.equals(method))) {
-            request.body(contentType != null ? new InputStreamRequestContent(contentType, content)
-                    : new InputStreamRequestContent(content));
+        if (body != null) {
+            request.body(
+                    contentType != null ? new BytesRequestContent(contentType, body) : new BytesRequestContent(body));
         }
 
         if (LOGGER.isDebugEnabled()) {
