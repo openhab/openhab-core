@@ -270,9 +270,8 @@ public class AutoUpdateManager {
     private void postPrediction(Item item, State predictedState, boolean isConfirmation, @Nullable String source) {
         boolean isAccepted = isAcceptedState(predictedState, item);
         if (isAccepted) {
-            eventPublisher
-                    .post(ItemEventFactory.createStatePredictedEvent(item.getName(), predictedState, isConfirmation,
-                            source));
+            eventPublisher.post(
+                    ItemEventFactory.createStatePredictedEvent(item.getName(), predictedState, isConfirmation, source));
         } else {
             logger.debug("Received prediction of a not accepted type ({}) for item {}",
                     predictedState.getClass().getSimpleName(), item.getName());
