@@ -39,8 +39,7 @@ public class GroupItemStateChangedEvent extends ItemStateChangedEvent {
     protected GroupItemStateChangedEvent(String topic, String payload, String itemName, String memberName,
             State newItemState, State oldItemState, @Nullable ZonedDateTime lastStateUpdate,
             @Nullable ZonedDateTime lastStateChange) {
-        this(topic, payload, itemName, memberName, newItemState, oldItemState, lastStateUpdate, lastStateChange,
-                null);
+        this(topic, payload, itemName, memberName, newItemState, oldItemState, lastStateUpdate, lastStateChange, null);
     }
 
     protected GroupItemStateChangedEvent(String topic, String payload, String itemName, String memberName,

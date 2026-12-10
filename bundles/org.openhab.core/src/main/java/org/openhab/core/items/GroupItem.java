@@ -455,8 +455,7 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
     }
 
     private void sendGroupStateChangedEvent(String memberName, State newState, State oldState,
-            @Nullable ZonedDateTime lastStateUpdate, @Nullable ZonedDateTime lastStateChange,
-            @Nullable String source) {
+            @Nullable ZonedDateTime lastStateUpdate, @Nullable ZonedDateTime lastStateChange, @Nullable String source) {
         EventPublisher eventPublisher1 = this.eventPublisher;
         if (eventPublisher1 != null) {
             eventPublisher1.post(ItemEventFactory.createGroupStateChangedEvent(getName(), memberName, newState,

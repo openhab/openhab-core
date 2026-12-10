@@ -481,8 +481,8 @@ public class ItemEventFactory extends AbstractEventFactory {
     public static GroupItemStateChangedEvent createGroupStateChangedEvent(String itemName, String memberName,
             State newState, State oldState, @Nullable ZonedDateTime lastStateUpdate,
             @Nullable ZonedDateTime lastStateChange) {
-        return createGroupStateChangedEvent(itemName, memberName, newState, oldState, lastStateUpdate,
-                lastStateChange, null);
+        return createGroupStateChangedEvent(itemName, memberName, newState, oldState, lastStateUpdate, lastStateChange,
+                null);
     }
 
     /**
