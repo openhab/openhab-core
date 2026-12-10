@@ -41,7 +41,6 @@ import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.i18n.UnitProvider;
 import org.openhab.core.items.GenericItem;
 import org.openhab.core.items.GroupItem;
@@ -94,7 +93,6 @@ public class PersistenceExtensionsTest {
     private @Mock @NonNullByDefault({}) PersistenceManager persistenceManagerMock;
     private @Mock @NonNullByDefault({}) ItemRegistry itemRegistryMock;
     private @Mock @NonNullByDefault({}) UnitProvider unitProviderMock;
-    private @Mock @NonNullByDefault({}) TimeZoneProvider timeZoneProviderMock;
 
     private @Mock @NonNullByDefault({}) PersistenceServiceConfigurationRegistry persistenceServiceConfigurationRegistryMock;
 
@@ -134,7 +132,6 @@ public class PersistenceExtensionsTest {
         when(itemRegistryMock.get(TEST_ENERGYPRICE_QUANTITY_NUMBER)).thenReturn(energyPriceQuantityItem);
 
         when(persistenceServiceConfigurationRegistryMock.get(anyString())).thenReturn(null);
-        when(timeZoneProviderMock.getTimeZone()).thenReturn(ZoneId.systemDefault());
 
         new PersistenceExtensions(persistenceManagerMock, new PersistenceServiceRegistry() {
             private final PersistenceService testPersistenceService = new TestPersistenceService(itemRegistryMock);
@@ -160,7 +157,7 @@ public class PersistenceExtensionsTest {
             public @Nullable PersistenceService get(@Nullable String serviceId) {
                 return TestPersistenceService.SERVICE_ID.equals(serviceId) ? testPersistenceService : null;
             }
-        }, persistenceServiceConfigurationRegistryMock, timeZoneProviderMock);
+        }, persistenceServiceConfigurationRegistryMock);
     }
 
     @Test
@@ -3678,7 +3675,8 @@ public class PersistenceExtensionsTest {
         ZonedDateTime now = ZonedDateTime.now();
         int historicHours = 27;
         int futureHours = 27;
-        createTestCachedValuesPersistenceService(now, historicHours, futureHours);
+        TestCachedValuesPersistenceService persistenceService = createTestCachedValuesPersistenceService(now,
+                historicHours, futureHours, spy(new TestCachedValuesPersistenceService()));
 
         assertNotNull(PersistenceExtensions.getAllStatesBetween(numberItem, now.minusHours(historicHours),
                 now.plusHours(futureHours), TestCachedValuesPersistenceService.ID));
@@ -3695,7 +3693,12 @@ public class PersistenceExtensionsTest {
         TimeSeries timeSeries = new TimeSeries(Policy.REPLACE);
         timeSeries.add(now.minusHours(5).toInstant(), STATE);
         timeSeries.add(now.plusHours(5).toInstant(), STATE);
+        clearInvocations(persistenceService);
         PersistenceExtensions.persist(numberItem, timeSeries, TestCachedValuesPersistenceService.ID);
+        // the whole time series is handed over to the service in a single call
+        verify(persistenceService).store(eq(numberItem), eq(timeSeries), isNull());
+        // the default implementation of the bulk method stores every entry
+        verify(persistenceService, times(timeSeries.size())).store(eq(numberItem), any(), any(), isNull());
         verify(persistenceManagerMock, times(1)).handleExternalPersistenceDataChange(any(), eq(numberItem));
         historicItem = PersistenceExtensions.previousState(numberItem, TestCachedValuesPersistenceService.ID);
         assertNotNull(historicItem);
@@ -3879,12 +3882,18 @@ public class PersistenceExtensionsTest {
         assertNull(historicItem);
     }
 
-    private void createTestCachedValuesPersistenceService(ZonedDateTime now, int historicHours, int futureHours) {
+    private TestCachedValuesPersistenceService createTestCachedValuesPersistenceService(ZonedDateTime now,
+            int historicHours, int futureHours) {
+        return createTestCachedValuesPersistenceService(now, historicHours, futureHours,
+                new TestCachedValuesPersistenceService());
+    }
+
+    private TestCachedValuesPersistenceService createTestCachedValuesPersistenceService(ZonedDateTime now,
+            int historicHours, int futureHours, TestCachedValuesPersistenceService persistenceService) {
         // Check that test is relevant and fail if badly configured
         assertTrue(historicHours == 0 || historicHours > 5);
         assertTrue(futureHours == 0 || futureHours > 5);
 
-        TestCachedValuesPersistenceService persistenceService = new TestCachedValuesPersistenceService();
         new PersistenceExtensions(persistenceManagerMock, new PersistenceServiceRegistry() {
 
             @Override
@@ -3908,7 +3917,7 @@ public class PersistenceExtensionsTest {
             public @Nullable PersistenceService get(@Nullable String serviceId) {
                 return TestCachedValuesPersistenceService.ID.equals(serviceId) ? persistenceService : null;
             }
-        }, persistenceServiceConfigurationRegistryMock, timeZoneProviderMock);
+        }, persistenceServiceConfigurationRegistryMock);
 
         if (historicHours > 0) {
             ZonedDateTime beginHistory = now.minusHours(historicHours);
@@ -3927,5 +3936,6 @@ public class PersistenceExtensionsTest {
             persistenceService.store(numberItem, endFuture.minusHours(2), new DecimalType(100));
             persistenceService.store(numberItem, endFuture.minusHours(1), new DecimalType(0));
         }
+        return persistenceService;
     }
 }
