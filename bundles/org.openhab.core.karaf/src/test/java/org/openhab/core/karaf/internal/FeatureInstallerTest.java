@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.karaf.features.Feature;
 import org.apache.karaf.features.FeaturesService;
@@ -86,6 +87,8 @@ public class FeatureInstallerTest {
     private final List<Set<String>> installRequests = Collections.synchronizedList(new ArrayList<>());
 
     private final CountDownLatch installerCreated = new CountDownLatch(1);
+    private final AtomicInteger listingsAfterGroupedInstall = new AtomicInteger();
+    private volatile boolean deactivateBeforeFirstSingleInstall;
     private volatile boolean deactivateOnSingleInstall;
     private volatile boolean failListingAfterFailedInstall;
     private volatile boolean failListingAfterFailedSingleInstall;
@@ -111,6 +114,11 @@ public class FeatureInstallerTest {
             if (listingFails) {
                 throw new IOException("Error listing features");
             }
+            // the features are listed after the failed grouped request, and again right before the first single request
+            if (deactivateBeforeFirstSingleInstall && installRequests.size() == 1
+                    && listingsAfterGroupedInstall.incrementAndGet() == 2) {
+                deactivateInstaller();
+            }
             synchronized (installedFeatures) {
                 return installedFeatures.stream().map(FeatureInstallerTest::feature).toArray(Feature[]::new);
             }
@@ -119,8 +127,7 @@ public class FeatureInstallerTest {
             Set<String> request = Set.copyOf(invocation.getArgument(0));
             installRequests.add(request);
             if (deactivateOnSingleInstall && request.size() == 1) {
-                assertTrue(installerCreated.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
-                Objects.requireNonNull(installer).deactivate();
+                deactivateInstaller();
             }
             // like Karaf, install nothing of a request if one of its features cannot be deployed
             for (String name : request) {
@@ -293,6 +300,22 @@ public class FeatureInstallerTest {
 
         verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
         assertEquals(2, installRequests.size());
+    }
+
+    @Test
+    public void deactivationBeforeFirstSingleInstallStopsInstallingOneAtATime() throws Exception {
+        brokenFeatures.add(BROKEN);
+        deactivateBeforeFirstSingleInstall = true;
+
+        startInstaller("good1,broken,good2");
+
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        assertEquals(List.of(Set.of(GOOD_1, BROKEN, GOOD_2)), installRequests);
+    }
+
+    private void deactivateInstaller() throws InterruptedException {
+        assertTrue(installerCreated.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        Objects.requireNonNull(installer).deactivate();
     }
 
     private void startInstaller(String bindings) {
