@@ -544,6 +544,7 @@ public class UnitsTest {
         assertEquals(Units.MIRED, value.getUnit());
     }
 
+    @Test
     public void testGrains() {
         assertThat(ImperialUnits.GRAIN.getSymbol(), is("gr"));
         QuantityType<?> oneHundredGrains = QuantityType.valueOf("100 gr");
