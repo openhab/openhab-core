@@ -187,6 +187,9 @@ public class PersistenceExtensions {
      * Persists a <code>state</code> at a given <code>timestamp</code> of an <code>item</code> through the default
      * persistence service.
      *
+     * The value must be accepted by the item. For dimmers, rollershutters, and colors, use a
+     * {@link org.openhab.core.library.types.PercentType} for a percentage instead of a plain decimal.
+     *
      * @param item the item to store
      * @param timestamp the date for the item state to be stored
      * @param state the state to be stored
@@ -234,6 +237,9 @@ public class PersistenceExtensions {
     /**
      * Persists a <code>state</code> at a given <code>timestamp</code> of an <code>item</code> through the default
      * persistence service.
+     *
+     * The value must be accepted by the item. For dimmers, rollershutters, and colors, use a
+     * {@link org.openhab.core.library.types.PercentType} for a percentage instead of a plain decimal.
      *
      * @param item the item to store
      * @param timestamp the date for the item state to be stored
@@ -325,19 +331,23 @@ public class PersistenceExtensions {
         TimeZoneProvider tzProvider = timeZoneProvider;
         ZoneId timeZone = tzProvider != null ? tzProvider.getTimeZone() : ZoneId.systemDefault();
         if (service instanceof ModifiablePersistenceService modifiableService) {
-            boolean changed = timeSeries.getPolicy() == TimeSeries.Policy.REPLACE;
-            if (changed) {
+            var entries = timeSeries.getStates().<TimeSeries.Entry> mapMulti((entry, output) -> {
+                State converted = normalizeHistoricalState(item, entry.timestamp().atZone(timeZone), entry.state());
+                if (converted != null) {
+                    output.accept(new TimeSeries.Entry(entry.timestamp(), converted));
+                }
+            }).toList();
+            if (entries.isEmpty()) {
+                return;
+            }
+            if (timeSeries.getPolicy() == TimeSeries.Policy.REPLACE) {
                 internalRemoveAllStatesBetween(item, timeSeries.getBegin().atZone(timeZone),
                         timeSeries.getEnd().atZone(timeZone), modifiableService, getAlias(item, effectiveServiceId));
             }
             String alias = getAlias(item, effectiveServiceId);
-            var entries = timeSeries.getStates().iterator();
-            while (entries.hasNext()) {
-                var entry = entries.next();
-                changed |= storeHistoricalState(modifiableService, item, entry.timestamp().atZone(timeZone),
-                        entry.state(), alias);
-            }
-            if (changed && manager != null) {
+            entries.forEach(
+                    entry -> modifiableService.store(item, entry.timestamp().atZone(timeZone), entry.state(), alias));
+            if (manager != null) {
                 manager.handleExternalPersistenceDataChange(service, item);
             }
             return;
@@ -348,14 +358,21 @@ public class PersistenceExtensions {
 
     private static boolean storeHistoricalState(ModifiablePersistenceService service, Item item,
             ZonedDateTime timestamp, State state, @Nullable String alias) {
-        State converted = HistoricalStateConverter.convert(item, state);
+        State converted = normalizeHistoricalState(item, timestamp, state);
         if (converted == null) {
-            LoggerFactory.getLogger(PersistenceExtensions.class)
-                    .warn("Cannot persist state '{}' for item '{}' at '{}'.", state, item.getName(), timestamp);
             return false;
         }
         service.store(item, timestamp, converted, alias);
         return true;
+    }
+
+    private static @Nullable State normalizeHistoricalState(Item item, ZonedDateTime timestamp, State state) {
+        State converted = HistoricalStateConverter.convert(item, state);
+        if (converted == null) {
+            LoggerFactory.getLogger(PersistenceExtensions.class)
+                    .warn("Cannot persist state '{}' for item '{}' at '{}'.", state, item.getName(), timestamp);
+        }
+        return converted;
     }
 
     /**

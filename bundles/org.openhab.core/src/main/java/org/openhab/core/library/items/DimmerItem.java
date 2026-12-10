@@ -101,7 +101,7 @@ public class DimmerItem extends SwitchItem {
 
     @Override
     public void setState(State state, @Nullable String source) {
-        State convertedState = convertDimmerState(state);
+        State convertedState = normalizeState(state);
         if (convertedState != null) {
             applyState(convertedState, source);
         } else {
@@ -109,8 +109,8 @@ public class DimmerItem extends SwitchItem {
         }
     }
 
-    @Nullable
-    State convertDimmerState(State state) {
+    @Override
+    public @Nullable State normalizeState(State state) {
         if (!isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
             return null;
         }

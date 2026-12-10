@@ -75,7 +75,7 @@ public class DateTimeItem extends GenericItem {
 
     @Override
     public void setState(State state, @Nullable String source) {
-        State convertedState = convertDateTimeState(state);
+        State convertedState = normalizeState(state);
         if (convertedState != null) {
             applyState(convertedState, source);
         } else {
@@ -83,8 +83,8 @@ public class DateTimeItem extends GenericItem {
         }
     }
 
-    @Nullable
-    State convertDateTimeState(State state) {
+    @Override
+    public @Nullable State normalizeState(State state) {
         if (!isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
             return null;
         }

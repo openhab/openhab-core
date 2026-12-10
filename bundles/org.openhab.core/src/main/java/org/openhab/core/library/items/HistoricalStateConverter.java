@@ -15,7 +15,6 @@ package org.openhab.core.library.items;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.GenericItem;
-import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.types.State;
 
@@ -30,17 +29,8 @@ public final class HistoricalStateConverter {
      */
     public static @Nullable State convert(Item item, State state) {
         return switch (item) {
-            case GroupItem group -> {
-                Item baseItem = group.getBaseItem();
-                yield baseItem == null ? state : convert(baseItem, state);
-            }
-            case ColorItem color -> color.convertColorState(state, null);
-            case DimmerItem dimmer -> dimmer.convertDimmerState(state);
-            case SwitchItem switchItem -> switchItem.convertSwitchState(state);
-            case RollershutterItem shutter -> shutter.convertRollershutterState(state);
-            case NumberItem number -> number.convertNumberState(state);
-            case DateTimeItem dateTime -> dateTime.convertDateTimeState(state);
-            default -> GenericItem.acceptsStateType(item.getAcceptedDataTypes(), state) ? state : null;
+            case GenericItem generic -> generic.normalizeState(state);
+            default -> item.getAcceptedDataTypes().stream().anyMatch(type -> type.isInstance(state)) ? state : null;
         };
     }
 }

@@ -80,9 +80,9 @@ public class RollershutterItemTest {
     public void convertsOnlyAcceptedRollershutterStates() {
         RollershutterItem item = new RollershutterItem("Test");
         item.setState(PercentType.ZERO);
-        assertEquals(PercentType.HUNDRED, item.convertRollershutterState(UpDownType.DOWN));
-        assertEquals(PercentType.ZERO, item.convertRollershutterState(UpDownType.UP));
-        assertNull(item.convertRollershutterState(new DecimalType(50)));
+        assertEquals(PercentType.HUNDRED, item.normalizeState(UpDownType.DOWN));
+        assertEquals(PercentType.ZERO, item.normalizeState(UpDownType.UP));
+        assertNull(item.normalizeState(new DecimalType(50)));
         assertEquals(PercentType.ZERO, item.getState());
     }
 }

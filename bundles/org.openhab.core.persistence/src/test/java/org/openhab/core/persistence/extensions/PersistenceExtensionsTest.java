@@ -3672,6 +3672,9 @@ public class PersistenceExtensionsTest {
 
         PersistenceExtensions.persist(dimmer, timestamp, "ON", TestCachedValuesPersistenceService.ID);
         PersistenceExtensions.persist(dimmer, timestamp, new DecimalType(50), TestCachedValuesPersistenceService.ID);
+        TimeSeries invalidReplacement = new TimeSeries(Policy.REPLACE);
+        invalidReplacement.add(timestamp.toInstant(), new DecimalType(50));
+        PersistenceExtensions.persist(dimmer, invalidReplacement, TestCachedValuesPersistenceService.ID);
 
         HistoricItem record = PersistenceExtensions.persistedState(dimmer, timestamp,
                 TestCachedValuesPersistenceService.ID);

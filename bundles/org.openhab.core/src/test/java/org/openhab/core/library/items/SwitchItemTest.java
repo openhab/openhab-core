@@ -34,8 +34,8 @@ public class SwitchItemTest {
         SwitchItem item = new SwitchItem("Test");
         item.setState(OnOffType.OFF);
 
-        assertEquals(OnOffType.ON, item.convertSwitchState(OnOffType.ON));
-        assertNull(item.convertSwitchState(new DecimalType(1)));
+        assertEquals(OnOffType.ON, item.normalizeState(OnOffType.ON));
+        assertNull(item.normalizeState(new DecimalType(1)));
         assertEquals(OnOffType.OFF, item.getState());
     }
 

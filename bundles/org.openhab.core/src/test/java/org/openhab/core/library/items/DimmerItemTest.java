@@ -92,9 +92,9 @@ public class DimmerItemTest {
     @Test
     public void convertsOnlyAcceptedDimmerStates() {
         DimmerItem item = createDimmerItem(PercentType.ZERO);
-        assertEquals(PercentType.HUNDRED, item.convertDimmerState(OnOffType.ON));
-        assertEquals(new PercentType(75), item.convertDimmerState(new HSBType("23,42,75")));
-        assertNull(item.convertDimmerState(new DecimalType(50)));
+        assertEquals(PercentType.HUNDRED, item.normalizeState(OnOffType.ON));
+        assertEquals(new PercentType(75), item.normalizeState(new HSBType("23,42,75")));
+        assertNull(item.normalizeState(new DecimalType(50)));
         assertEquals(PercentType.ZERO, item.getState());
     }
 }

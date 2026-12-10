@@ -86,8 +86,20 @@ public class ColorItem extends DimmerItem {
         }
     }
 
-    @Nullable
-    State convertColorState(State state, @Nullable HSBType currentColor) {
+    /**
+     * Normalizes a historical color without borrowing hue or saturation from the live state.
+     */
+    @Override
+    public @Nullable State normalizeState(State state) {
+        return convertColorState(state, null);
+    }
+
+    /**
+     * Normalizes a color update using the supplied color as context for brightness-only states.
+     *
+     * @since 5.3
+     */
+    public @Nullable State convertColorState(State state, @Nullable HSBType currentColor) {
         if (!isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
             return null;
         }

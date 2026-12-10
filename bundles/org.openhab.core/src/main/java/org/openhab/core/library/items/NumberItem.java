@@ -173,7 +173,7 @@ public class NumberItem extends GenericItem implements MetadataAwareItem {
         if (state instanceof UnDefType) {
             return null;
         }
-        State convertedState = convertNumberState(state);
+        State convertedState = normalizeState(state);
         if (convertedState == null && state instanceof QuantityType<?>) {
             logger.warn("Failed to update item '{}' because '{}' could not be converted to the item unit '{}'", name,
                     state, unit);
@@ -181,8 +181,8 @@ public class NumberItem extends GenericItem implements MetadataAwareItem {
         return convertedState;
     }
 
-    @Nullable
-    State convertNumberState(State state) {
+    @Override
+    public @Nullable State normalizeState(State state) {
         if (state instanceof UnDefType) {
             return state;
         }
@@ -193,9 +193,14 @@ public class NumberItem extends GenericItem implements MetadataAwareItem {
             } else {
                 // QuantityType update to a NumberItem with unit, convert to item unit (if possible)
                 Unit<?> stateUnit = quantityType.getUnit();
-                return (stateUnit.isCompatible(unit) || stateUnit.inverse().isCompatible(unit))
-                        ? quantityType.toInvertibleUnit(unit)
-                        : null;
+                try {
+                    return (stateUnit.isCompatible(unit) || stateUnit.inverse().isCompatible(unit))
+                            ? quantityType.toInvertibleUnit(unit)
+                            : null;
+                } catch (ArithmeticException | IllegalArgumentException e) {
+                    // Reciprocal units cannot represent a zero input.
+                    return null;
+                }
             }
         } else if (state instanceof DecimalType decimalType) {
             if (dimension == null) {

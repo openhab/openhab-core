@@ -85,8 +85,8 @@ public class NumberItemTest {
         NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
         item.setState(new QuantityType<>("23 °C"));
 
-        assertThat(item.convertNumberState(new QuantityType<>("68 °F")), is(new QuantityType<>("20 °C")));
-        assertNull(item.convertNumberState(new QuantityType<>("1 kg")));
+        assertThat(item.normalizeState(new QuantityType<>("68 °F")), is(new QuantityType<>("20 °C")));
+        assertNull(item.normalizeState(new QuantityType<>("1 kg")));
         assertThat(item.getState(), is(new QuantityType<>("23 °C")));
     }
 
@@ -291,6 +291,7 @@ public class NumberItemTest {
     public void testMiredToKelvin() {
         NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
         item.addedMetadata(getUnitMetadata(Units.KELVIN));
+        assertNull(item.normalizeState(new QuantityType<>("0 mired")));
         item.setState(new QuantityType<>("370 mired"));
 
         assertThat(item.getState().format("%.0f K"), is("2703 K"));

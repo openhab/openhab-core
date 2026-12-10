@@ -118,7 +118,7 @@ public class RollershutterItem extends GenericItem {
 
     @Override
     public void setState(State state, @Nullable String source) {
-        State convertedState = convertRollershutterState(state);
+        State convertedState = normalizeState(state);
         if (convertedState != null) {
             applyState(convertedState, source);
         } else {
@@ -126,8 +126,8 @@ public class RollershutterItem extends GenericItem {
         }
     }
 
-    @Nullable
-    State convertRollershutterState(State state) {
+    @Override
+    public @Nullable State normalizeState(State state) {
         if (!isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
             return null;
         }

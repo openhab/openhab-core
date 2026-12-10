@@ -78,7 +78,7 @@ public class SwitchItem extends GenericItem {
 
     @Override
     public void setState(State state, @Nullable String source) {
-        State acceptedState = convertSwitchState(state);
+        State acceptedState = normalizeState(state);
         if (acceptedState != null) {
             applyState(acceptedState, source);
         } else {
@@ -86,8 +86,8 @@ public class SwitchItem extends GenericItem {
         }
     }
 
-    @Nullable
-    State convertSwitchState(State state) {
+    @Override
+    public @Nullable State normalizeState(State state) {
         return isAcceptedState(ACCEPTED_DATA_TYPES, state) ? state : null;
     }
 
