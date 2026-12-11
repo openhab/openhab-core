@@ -36,6 +36,7 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jetty.client.AuthenticationStore;
 import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.client.HttpProxy;
 import org.eclipse.jetty.client.ProxyConfiguration;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
@@ -197,6 +198,42 @@ public class HttpUtilTest extends BaseHttpUtilTest {
         executeViaProxy(8080);
 
         verify(clientFactoryMock, times(1)).createHttpClient(any());
+    }
+
+    @Test
+    public void inheritedProxiesAreReplacedByTheRequestedProxy() throws Exception {
+        mockResponse(HttpStatus.OK_200);
+        HttpClient proxyClientMock = mockProxyClient();
+        ProxyConfiguration proxyConfig = new ProxyConfiguration();
+        proxyConfig.addProxy(new HttpProxy("inherited.example.org", 3128));
+        when(proxyClientMock.getProxyConfiguration()).thenReturn(proxyConfig);
+        when(clientFactoryMock.createHttpClient(any())).thenReturn(proxyClientMock);
+
+        executeViaProxy(8080);
+
+        assertEquals(1, proxyConfig.getProxies().size());
+        HttpProxy proxy = (HttpProxy) proxyConfig.getProxies().get(0);
+        assertEquals("proxy.example.org", proxy.getAddress().getHost());
+        assertEquals(8080, proxy.getAddress().getPort());
+    }
+
+    @Test
+    public void absentAndEmptyProxyUsernamesUseSeparateProxyClients() throws Exception {
+        mockResponse(HttpStatus.OK_200);
+        HttpClient withoutUser = mockProxyClient();
+        HttpClient withEmptyUser = mockProxyClient();
+        AuthenticationStore withoutUserStore = mock(AuthenticationStore.class);
+        AuthenticationStore withEmptyUserStore = mock(AuthenticationStore.class);
+        when(withoutUser.getAuthenticationStore()).thenReturn(withoutUserStore);
+        when(withEmptyUser.getAuthenticationStore()).thenReturn(withEmptyUserStore);
+        when(clientFactoryMock.createHttpClient(any())).thenReturn(withoutUser, withEmptyUser);
+
+        HttpUtil.executeUrl("GET", URL, null, null, null, 500, "proxy.example.org", 8080, null, "secret", null);
+        HttpUtil.executeUrl("GET", URL, null, null, null, 500, "proxy.example.org", 8080, "", "secret", null);
+
+        verify(clientFactoryMock, times(2)).createHttpClient(any());
+        verify(withoutUserStore, never()).addAuthentication(any());
+        verify(withEmptyUserStore).addAuthentication(any());
     }
 
     @Test
