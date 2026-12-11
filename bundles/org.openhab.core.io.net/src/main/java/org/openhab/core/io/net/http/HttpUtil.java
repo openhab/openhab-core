@@ -29,6 +29,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
@@ -414,7 +415,7 @@ public class HttpUtil {
         final Iterator<ProxyClient> it = PROXY_HTTP_CLIENTS.values().iterator();
         while (PROXY_HTTP_CLIENTS.size() > MAX_PROXY_HTTP_CLIENTS && it.hasNext()) {
             final ProxyClient entry = it.next();
-            if (entry != keep) {
+            if (!entry.equals(keep)) {
                 it.remove();
                 retire(entry, toStop);
             }
@@ -771,7 +772,7 @@ public class HttpUtil {
 
     protected void unsetHttpClientFactory(final HttpClientFactory httpClientFactory) {
         synchronized (PROXY_LOCK) {
-            if (HttpUtil.httpClientFactory == httpClientFactory) {
+            if (Objects.equals(HttpUtil.httpClientFactory, httpClientFactory)) {
                 HttpUtil.httpClientFactory = null;
             }
         }
