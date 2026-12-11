@@ -379,16 +379,18 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                     .getPersistenceService();
                             String alias = container.getAlias(item);
                             var entries = new ArrayList<TimeSeries.Entry>();
-                            HSBType previousColor = null;
+                            TimeSeries.Entry previousColor = null;
                             for (var entry : timeSeries.getStates().toList()) {
-                                State converted = normalizeTimeSeriesState(service, item, entry, alias, previousColor);
+                                State converted = normalizeTimeSeriesState(service, item, entry, alias, previousColor,
+                                        timeSeries.getPolicy());
                                 if (converted == null) {
                                     logger.warn("Cannot persist state '{}' for item '{}' at '{}'.", entry.state(),
                                             item.getName(), entry.timestamp());
                                 } else {
-                                    entries.add(new TimeSeries.Entry(entry.timestamp(), converted));
-                                    if (converted instanceof HSBType color) {
-                                        previousColor = color;
+                                    var normalizedEntry = new TimeSeries.Entry(entry.timestamp(), converted);
+                                    entries.add(normalizedEntry);
+                                    if (converted instanceof HSBType) {
+                                        previousColor = normalizedEntry;
                                     }
                                 }
                             }
@@ -437,14 +439,13 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
     }
 
     private @Nullable State normalizeTimeSeriesState(ModifiablePersistenceService service, Item item,
-            TimeSeries.Entry entry, @Nullable String alias, @Nullable HSBType previousColor) {
+            TimeSeries.Entry entry, @Nullable String alias, TimeSeries.@Nullable Entry previousColor,
+            TimeSeries.Policy policy) {
         State state = entry.state();
         if (item instanceof ColorItem color
                 && (state instanceof OnOffType || (state instanceof PercentType && !(state instanceof HSBType)))) {
-            if (previousColor != null) {
-                return color.convertColorState(state, previousColor);
-            }
-            if (service instanceof QueryablePersistenceService queryable) {
+            if ((previousColor == null || policy == TimeSeries.Policy.ADD)
+                    && service instanceof QueryablePersistenceService queryable) {
                 ZonedDateTime timestamp = entry.timestamp().minusNanos(1).atZone(ZoneId.systemDefault());
                 FilterCriteria filter = new FilterCriteria().setItemName(item.getName()).setEndDate(timestamp)
                         .setOrdering(DESCENDING).setPageSize(1);
@@ -452,10 +453,17 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                         alias);
                 if (history != null) {
                     var previous = history.iterator();
-                    if (previous.hasNext() && previous.next().getState() instanceof HSBType historicalColor) {
-                        return color.convertColorState(state, historicalColor);
+                    if (previous.hasNext()) {
+                        var historical = previous.next();
+                        if (historical.getState() instanceof HSBType historicalColor && (previousColor == null
+                                || historical.getTimestamp().toInstant().isAfter(previousColor.timestamp()))) {
+                            return color.convertColorState(state, historicalColor);
+                        }
                     }
                 }
+            }
+            if (previousColor != null && previousColor.state() instanceof HSBType seriesColor) {
+                return color.convertColorState(state, seriesColor);
             }
         }
         State converted = HistoricalStateConverter.convert(item, state);
