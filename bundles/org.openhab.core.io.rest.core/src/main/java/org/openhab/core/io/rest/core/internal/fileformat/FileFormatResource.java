@@ -717,14 +717,15 @@ public class FileFormatResource implements RESTResource {
                             @Content(mediaType = "text/vnd.openhab.dsl.item", schema = @Schema(example = DSL_ITEMS_EXAMPLE)),
                             @Content(mediaType = "application/yaml", schema = @Schema(example = YAML_ITEMS_EXAMPLE)) }),
                     @ApiResponse(responseCode = "404", description = "One or more items not found in registry."),
+                    @ApiResponse(responseCode = "406", description = "Accept header missing or not acceptable."),
                     @ApiResponse(responseCode = "415", description = "Unsupported media type.") })
     public Response createFileFormatForItems(final @Context HttpHeaders httpHeaders,
             @DefaultValue("true") @QueryParam("hideDefaultParameters") @Parameter(description = "if true, exclude the configuration parameters having the default value from the result.") boolean hideDefaultParameters,
             @Parameter(description = "Array of item names. If empty or omitted, return all Items.") @Nullable List<String> itemNames) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForItems: mediaType = {}, itemNames = {}", acceptHeader, itemNames);
-        if (acceptHeader == null) {
-            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        if (acceptHeader == null || acceptHeader.isBlank()) {
+            return missingHeaderResponse(Response.Status.NOT_ACCEPTABLE, HttpHeaders.ACCEPT);
         }
         ItemSerializer serializer = getItemSerializer(acceptHeader);
         if (serializer == null) {
@@ -771,14 +772,15 @@ public class FileFormatResource implements RESTResource {
                             @Content(mediaType = "text/vnd.openhab.dsl.thing", schema = @Schema(example = DSL_THINGS_EXAMPLE)),
                             @Content(mediaType = "application/yaml", schema = @Schema(example = YAML_THINGS_EXAMPLE)) }),
                     @ApiResponse(responseCode = "404", description = "One or more things not found in registry."),
+                    @ApiResponse(responseCode = "406", description = "Accept header missing or not acceptable."),
                     @ApiResponse(responseCode = "415", description = "Unsupported media type.") })
     public Response createFileFormatForThings(final @Context HttpHeaders httpHeaders,
             @DefaultValue("true") @QueryParam("hideDefaultParameters") @Parameter(description = "if true, exclude the configuration parameters having the default value from the result.") boolean hideDefaultParameters,
             @Parameter(description = "Array of Thing UIDs. If empty or omitted, return all Things from the Registry.") @Nullable List<String> thingUIDs) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForThings: mediaType = {}, thingUIDs = {}", acceptHeader, thingUIDs);
-        if (acceptHeader == null) {
-            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        if (acceptHeader == null || acceptHeader.isBlank()) {
+            return missingHeaderResponse(Response.Status.NOT_ACCEPTABLE, HttpHeaders.ACCEPT);
         }
         ThingSerializer serializer = getThingSerializer(acceptHeader);
         if (serializer == null) {
@@ -813,6 +815,7 @@ public class FileFormatResource implements RESTResource {
                             @Content(mediaType = "application/vnd.openhab.dsl.rule", schema = @Schema(example = DSL_RULE_EXAMPLE)),
                             @Content(mediaType = "application/yaml", schema = @Schema(example = YAML_RULE_EXAMPLE)) }),
                     @ApiResponse(responseCode = "404", description = "One or more rules not found in the registry."),
+                    @ApiResponse(responseCode = "406", description = "Accept header missing or not acceptable."),
                     @ApiResponse(responseCode = "415", description = "Unsupported media type."),
                     @ApiResponse(responseCode = "422", description = "Unable to serialize rule.") })
     public Response createFileFormatForRules(@Context HttpHeaders httpHeaders,
@@ -820,8 +823,8 @@ public class FileFormatResource implements RESTResource {
             @Parameter(description = "Array of rule UIDs. If empty or omitted, return all rules.") @Nullable List<String> ruleUIDs) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForRules: mediaType = {}, ruleUIDs = {}", acceptHeader, ruleUIDs);
-        if (acceptHeader == null) {
-            return JSONResponse.createErrorResponse(Response.Status.UNSUPPORTED_MEDIA_TYPE, "Missing Accept header!");
+        if (acceptHeader == null || acceptHeader.isBlank()) {
+            return JSONResponse.createErrorResponse(Response.Status.NOT_ACCEPTABLE, "Missing Accept header!");
         }
         RuleSerializer serializer = getRuleSerializer(acceptHeader);
         if (serializer == null) {
@@ -927,6 +930,7 @@ public class FileFormatResource implements RESTResource {
                     @ApiResponse(responseCode = "200", description = "OK", content = {
                             @Content(mediaType = "application/yaml", schema = @Schema(example = YAML_RULE_TEMPLATE_EXAMPLE)) }),
                     @ApiResponse(responseCode = "404", description = "One or more rule templates not found in the registry."),
+                    @ApiResponse(responseCode = "406", description = "Accept header missing or not acceptable."),
                     @ApiResponse(responseCode = "415", description = "Unsupported media type."),
                     @ApiResponse(responseCode = "422", description = "Unable to serialize rule template.") })
     public Response createFileFormatForRuleTemplates(@Context HttpHeaders httpHeaders,
@@ -934,8 +938,8 @@ public class FileFormatResource implements RESTResource {
             @Parameter(description = "Array of rule template UIDs. If empty or omitted, return all rule templates.") @Nullable List<String> templateUIDs) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForRuleTemplates: mediaType = {}, templateUIDs = {}", acceptHeader, templateUIDs);
-        if (acceptHeader == null) {
-            return JSONResponse.createErrorResponse(Response.Status.UNSUPPORTED_MEDIA_TYPE, "Missing Accept header!");
+        if (acceptHeader == null || acceptHeader.isBlank()) {
+            return JSONResponse.createErrorResponse(Response.Status.NOT_ACCEPTABLE, "Missing Accept header!");
         }
         RuleTemplateSerializer serializer = getRuleTemplateSerializer(acceptHeader);
         if (serializer == null) {
@@ -983,13 +987,14 @@ public class FileFormatResource implements RESTResource {
                             @Content(mediaType = "text/vnd.openhab.dsl.sitemap", schema = @Schema(example = DSL_SITEMAPS_EXAMPLE)),
                             @Content(mediaType = "application/yaml", schema = @Schema(example = YAML_SITEMAPS_EXAMPLE)) }),
                     @ApiResponse(responseCode = "404", description = "One or more sitemaps not found in registry."),
+                    @ApiResponse(responseCode = "406", description = "Accept header missing or not acceptable."),
                     @ApiResponse(responseCode = "415", description = "Unsupported media type.") })
     public Response createFileFormatForSitemaps(final @Context HttpHeaders httpHeaders,
             @Parameter(description = "Array of Sitemap names. If empty or omitted, return all Sitemaps from the Registry.") @Nullable List<String> sitemapNames) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForSitemaps: mediaType = {}, sitemapNames = {}", acceptHeader, sitemapNames);
-        if (acceptHeader == null) {
-            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        if (acceptHeader == null || acceptHeader.isBlank()) {
+            return missingHeaderResponse(Response.Status.NOT_ACCEPTABLE, HttpHeaders.ACCEPT);
         }
         SitemapSerializer serializer = getSitemapSerializer(acceptHeader);
         if (serializer == null) {
@@ -1029,6 +1034,7 @@ public class FileFormatResource implements RESTResource {
             @SecurityRequirement(name = "oauth2", scopes = { "admin" }) }, responses = {
                     @ApiResponse(responseCode = "200", description = "OK", content = @Content(mediaType = "application/yaml", schema = @Schema(example = YAML_SEMANTIC_TAGS_EXAMPLE))),
                     @ApiResponse(responseCode = "404", description = "One or more semantic tags not found in registry."),
+                    @ApiResponse(responseCode = "406", description = "Accept header missing or not acceptable."),
                     @ApiResponse(responseCode = "415", description = "Unsupported media type.") })
     public Response createFileFormatForSemanticTags(final @Context HttpHeaders httpHeaders,
             @DefaultValue("false") @QueryParam("hideNonEditableTags") @Parameter(description = "if true, exclude the non editable semantic tags from the result.") boolean hideNonEditableTags,
@@ -1037,8 +1043,8 @@ public class FileFormatResource implements RESTResource {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("createFileFormatForSemanticTags: mediaType = {}, semanticTagUIDs = {}", acceptHeader,
                 semanticTagUIDs);
-        if (acceptHeader == null) {
-            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        if (acceptHeader == null || acceptHeader.isBlank()) {
+            return missingHeaderResponse(Response.Status.NOT_ACCEPTABLE, HttpHeaders.ACCEPT);
         }
         SemanticTagSerializer serializer = getSemanticTagSerializer(acceptHeader);
         if (serializer == null) {
@@ -1094,6 +1100,7 @@ public class FileFormatResource implements RESTResource {
                             @Content(mediaType = "application/vnd.openhab.dsl.rule", schema = @Schema(example = DSL_RULE_EXAMPLE)),
                             @Content(mediaType = "text/vnd.openhab.dsl.sitemap", schema = @Schema(example = DSL_SITEMAPS_EXAMPLE)) }),
                     @ApiResponse(responseCode = "400", description = "Invalid JSON data."),
+                    @ApiResponse(responseCode = "406", description = "Accept header missing or not acceptable."),
                     @ApiResponse(responseCode = "415", description = "Unsupported media type."),
                     @ApiResponse(responseCode = "422", description = "Unable to serialize entity.") })
     public Response create(final @Context HttpHeaders httpHeaders,
@@ -1104,8 +1111,8 @@ public class FileFormatResource implements RESTResource {
             @RequestBody(description = "JSON data", required = true, content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = FileFormatDTO.class))) FileFormatDTO data) {
         String acceptHeader = httpHeaders.getHeaderString(HttpHeaders.ACCEPT);
         logger.debug("create: mediaType = {}", acceptHeader);
-        if (acceptHeader == null) {
-            return missingHeaderResponse(HttpHeaders.ACCEPT);
+        if (acceptHeader == null || acceptHeader.isBlank()) {
+            return missingHeaderResponse(Response.Status.NOT_ACCEPTABLE, HttpHeaders.ACCEPT);
         }
 
         List<SemanticTag> tags = new ArrayList<>();
@@ -1251,7 +1258,7 @@ public class FileFormatResource implements RESTResource {
         String contentTypeHeader = httpHeaders.getHeaderString(HttpHeaders.CONTENT_TYPE);
         logger.debug("parse: contentType = {}", contentTypeHeader);
         if (contentTypeHeader == null) {
-            return missingHeaderResponse(HttpHeaders.CONTENT_TYPE);
+            return missingHeaderResponse(Response.Status.UNSUPPORTED_MEDIA_TYPE, HttpHeaders.CONTENT_TYPE);
         }
 
         // First parse the input
@@ -1599,9 +1606,8 @@ public class FileFormatResource implements RESTResource {
         return groupCompare != 0 ? groupCompare : uid1.compareTo(uid2);
     }
 
-    private static Response missingHeaderResponse(String headerName) {
-        return Response.status(Response.Status.UNSUPPORTED_MEDIA_TYPE).type(MediaType.TEXT_PLAIN)
-                .entity("Missing " + headerName + " header!").build();
+    private static Response missingHeaderResponse(StatusType status, String headerName) {
+        return Response.status(status).type(MediaType.TEXT_PLAIN).entity("Missing " + headerName + " header!").build();
     }
 
     private @Nullable SemanticTagSerializer getSemanticTagSerializer(String mediaType) {
