@@ -34,7 +34,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.eclipse.jetty.client.HttpAuthenticationStore;
+import org.eclipse.jetty.client.AuthenticationStore;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.ProxyConfiguration;
 import org.eclipse.jetty.http.HttpHeader;
@@ -63,7 +63,7 @@ public class HttpUtilTest extends BaseHttpUtilTest {
     private HttpClient mockProxyClient() throws Exception {
         HttpClient proxyClientMock = mock(HttpClient.class);
         when(proxyClientMock.getProxyConfiguration()).thenReturn(new ProxyConfiguration());
-        when(proxyClientMock.getAuthenticationStore()).thenReturn(new HttpAuthenticationStore());
+        when(proxyClientMock.getAuthenticationStore()).thenReturn(mock(AuthenticationStore.class));
         when(proxyClientMock.newRequest(URI.create(URL))).thenReturn(requestMock);
         return proxyClientMock;
     }
@@ -164,7 +164,7 @@ public class HttpUtilTest extends BaseHttpUtilTest {
         ProxyConfiguration proxyConfigMock = new ProxyConfiguration();
         when(clientFactoryMock.createHttpClient(any())).thenReturn(proxyClientMock);
         when(proxyClientMock.getProxyConfiguration()).thenReturn(proxyConfigMock);
-        when(proxyClientMock.getAuthenticationStore()).thenReturn(new HttpAuthenticationStore());
+        when(proxyClientMock.getAuthenticationStore()).thenReturn(mock(AuthenticationStore.class));
         when(proxyClientMock.newRequest(URI.create(URL))).thenReturn(requestMock);
 
         HttpUtil.executeUrl("GET", URL, null, null, null, 500, "proxy.example.org", 8080, "user", "secret", null);
@@ -180,7 +180,8 @@ public class HttpUtilTest extends BaseHttpUtilTest {
     public void requestsWithoutProxyUseTheCommonHttpClient() throws Exception {
         mockResponse(HttpStatus.OK_200);
 
-        HttpUtil.executeUrl("GET", URL, 500);
+        // explicit "no proxy", the shorter overload would read the JVM proxy properties
+        HttpUtil.executeUrl("GET", URL, null, null, null, 500, null, null, null, null, null);
 
         verify(clientFactoryMock).getCommonHttpClient();
         verify(clientFactoryMock, never()).createHttpClient(any());
@@ -229,13 +230,18 @@ public class HttpUtilTest extends BaseHttpUtilTest {
         when(clientFactoryMock.createHttpClient(any())).thenReturn(clients[0],
                 java.util.Arrays.copyOfRange(clients, 1, clients.length));
 
-        for (int i = 0; i < clients.length; i++) {
+        for (int i = 0; i < MAX_PROXY_CLIENTS; i++) {
             executeViaProxy(8000 + i);
         }
+        // use the first client again, so that the second one is the least recently used (not the oldest one)
+        executeViaProxy(8000);
+        executeViaProxy(8000 + MAX_PROXY_CLIENTS);
 
-        verify(clients[0]).stop();
-        for (int i = 1; i < clients.length; i++) {
-            verify(clients[i], never()).stop();
+        verify(clients[1]).stop();
+        for (int i = 0; i < clients.length; i++) {
+            if (i != 1) {
+                verify(clients[i], never()).stop();
+            }
         }
     }
 

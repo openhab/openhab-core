@@ -39,6 +39,7 @@ import org.eclipse.jetty.client.BytesRequestContent;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.HttpProxy;
+import org.eclipse.jetty.client.ProxyConfiguration;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
@@ -332,8 +333,8 @@ public class HttpUtil {
      */
     private static ProxyClient acquireProxyClient(String proxyHost, int proxyPort, String proxyUser,
             String proxyPassword) throws IOException {
-        final ProxyKey key = new ProxyKey(proxyHost, proxyPort, proxyUser == null ? "" : proxyUser,
-                proxyPassword == null ? "" : proxyPassword);
+        // an absent user stays distinct from an explicitly empty one
+        final ProxyKey key = new ProxyKey(proxyHost, proxyPort, proxyUser, proxyPassword == null ? "" : proxyPassword);
         final List<HttpClient> toStop = new ArrayList<>();
         try {
             synchronized (PROXY_LOCK) {
@@ -351,10 +352,12 @@ public class HttpUtil {
                     final HttpClient client = factory.createHttpClient(PROXY_CLIENT_CONSUMER_NAME);
                     try {
                         // drop proxies inherited from system properties, this client must only use the given one
-                        client.getProxyConfiguration().getProxies().clear();
+                        // (getProxies() is a read-only snapshot, so the proxies have to be removed one by one)
+                        final ProxyConfiguration proxyConfig = client.getProxyConfiguration();
+                        new ArrayList<>(proxyConfig.getProxies()).forEach(proxyConfig::removeProxy);
                         HttpProxy proxy = new HttpProxy(proxyHost, proxyPort);
-                        client.getProxyConfiguration().getProxies().add(proxy);
-                        if (!key.user().isBlank()) {
+                        proxyConfig.addProxy(proxy);
+                        if (key.user() != null) {
                             client.getAuthenticationStore().addAuthentication(new BasicAuthentication(proxy.getURI(),
                                     Authentication.ANY_REALM, key.user(), key.password()));
                         }
