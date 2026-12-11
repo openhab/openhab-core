@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -377,15 +378,20 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                             ModifiablePersistenceService service = (ModifiablePersistenceService) container
                                     .getPersistenceService();
                             String alias = container.getAlias(item);
-                            var entries = timeSeries.getStates().<TimeSeries.Entry> mapMulti((entry, output) -> {
-                                State converted = normalizeTimeSeriesState(service, item, entry, alias);
+                            var entries = new ArrayList<TimeSeries.Entry>();
+                            HSBType previousColor = null;
+                            for (var entry : timeSeries.getStates().toList()) {
+                                State converted = normalizeTimeSeriesState(service, item, entry, alias, previousColor);
                                 if (converted == null) {
                                     logger.warn("Cannot persist state '{}' for item '{}' at '{}'.", entry.state(),
                                             item.getName(), entry.timestamp());
                                 } else {
-                                    output.accept(new TimeSeries.Entry(entry.timestamp(), converted));
+                                    entries.add(new TimeSeries.Entry(entry.timestamp(), converted));
+                                    if (converted instanceof HSBType color) {
+                                        previousColor = color;
+                                    }
                                 }
-                            }).toList();
+                            }
                             if (entries.isEmpty()) {
                                 return;
                             }
@@ -431,17 +437,25 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
     }
 
     private @Nullable State normalizeTimeSeriesState(ModifiablePersistenceService service, Item item,
-            TimeSeries.Entry entry, @Nullable String alias) {
+            TimeSeries.Entry entry, @Nullable String alias, @Nullable HSBType previousColor) {
         State state = entry.state();
-        if (item instanceof ColorItem color && service instanceof QueryablePersistenceService queryable
+        if (item instanceof ColorItem color
                 && (state instanceof OnOffType || (state instanceof PercentType && !(state instanceof HSBType)))) {
-            ZonedDateTime timestamp = entry.timestamp().minusNanos(1).atZone(ZoneId.systemDefault());
-            FilterCriteria filter = new FilterCriteria().setItemName(item.getName()).setEndDate(timestamp)
-                    .setOrdering(DESCENDING).setPageSize(1);
-            var previous = safeCaller.create(queryable, QueryablePersistenceService.class).build().query(filter, alias)
-                    .iterator();
-            if (previous.hasNext() && previous.next().getState() instanceof HSBType previousColor) {
+            if (previousColor != null) {
                 return color.convertColorState(state, previousColor);
+            }
+            if (service instanceof QueryablePersistenceService queryable) {
+                ZonedDateTime timestamp = entry.timestamp().minusNanos(1).atZone(ZoneId.systemDefault());
+                FilterCriteria filter = new FilterCriteria().setItemName(item.getName()).setEndDate(timestamp)
+                        .setOrdering(DESCENDING).setPageSize(1);
+                var history = safeCaller.create(queryable, QueryablePersistenceService.class).build().query(filter,
+                        alias);
+                if (history != null) {
+                    var previous = history.iterator();
+                    if (previous.hasNext() && previous.next().getState() instanceof HSBType historicalColor) {
+                        return color.convertColorState(state, historicalColor);
+                    }
+                }
             }
         }
         State converted = HistoricalStateConverter.convert(item, state);

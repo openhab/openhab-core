@@ -590,6 +590,52 @@ public class PersistenceManagerTest {
     }
 
     @Test
+    public void historicalBrightnessUsesEarlierColorInSameSeries() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+        ColorItem color = new ColorItem("HistoricalColor");
+        color.addTimeSeriesListener(manager);
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.build()).thenReturn(service);
+        ZonedDateTime timestamp = ZonedDateTime.now().minusMinutes(1);
+        HSBType red = new HSBType("0,100,75");
+        service.store(color, timestamp.minusMinutes(2), new HSBType("240,100,75"));
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(timestamp.minusMinutes(1).toInstant(), red);
+        series.add(timestamp.toInstant(), new PercentType(50));
+
+        color.setTimeSeries(series);
+
+        verify(service, timeout(1000)).store(color, timestamp.minusMinutes(1), red);
+        verify(service, timeout(1000)).store(color, timestamp, new HSBType("0,100,50"));
+    }
+
+    @Test
+    public void historicalBrightnessFallsBackWhenColorQueryFails() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+        ColorItem color = new ColorItem("HistoricalColor");
+        color.addTimeSeriesListener(manager);
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.build()).thenReturn(service);
+        doReturn(null).when(service).query(any(FilterCriteria.class), isNull());
+        ZonedDateTime timestamp = ZonedDateTime.now().minusMinutes(1);
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(timestamp.toInstant(), new PercentType(50));
+        HSBType red = new HSBType("0,100,75");
+        series.add(timestamp.plusSeconds(10).toInstant(), red);
+
+        color.setTimeSeries(series);
+
+        verify(service, timeout(1000)).store(color, timestamp, new HSBType("0,0,50"));
+        verify(service, timeout(1000)).store(color, timestamp.plusSeconds(10), red);
+    }
+
+    @Test
     public void storeTimeSeriesWithDecimalStateRestoresScaledDecimalState() {
         TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
         manager.addPersistenceService(service);
