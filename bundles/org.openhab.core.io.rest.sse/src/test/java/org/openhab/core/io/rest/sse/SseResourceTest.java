@@ -39,6 +39,7 @@ import org.openhab.core.items.events.ItemEventFactory;
 import org.openhab.core.items.events.ItemStateEvent;
 import org.openhab.core.library.types.DecimalType;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.sse.OutboundSseEvent;
@@ -60,6 +61,7 @@ public class SseResourceTest {
 
     private @Mock @NonNullByDefault({}) SseItemStatesEventBuilder itemStatesEventBuilder;
     private @Mock @NonNullByDefault({}) Sse sse;
+    private @Mock @NonNullByDefault({}) HttpServletRequest request;
     private @Mock @NonNullByDefault({}) HttpServletResponse response;
     private @Mock @NonNullByDefault({}) SecurityContext securityContext;
     private @Mock @NonNullByDefault({}) SseEventSink sink;
@@ -119,7 +121,7 @@ public class SseResourceTest {
 
     private void listen(boolean admin) {
         when(securityContext.isUserInRole(Role.ADMIN)).thenReturn(admin);
-        sseResource.listen(sink, response, securityContext, "openhab/*");
+        sseResource.listen(sink, request, response, securityContext, "openhab/*");
     }
 
     private static Event event(String type, String topic, String payload) {
