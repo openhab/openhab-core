@@ -299,6 +299,16 @@ public class NumberItemTest {
 
     @SuppressWarnings("null")
     @Test
+    public void normalizesLargeDecimalWithoutLosingPrecision() {
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
+        item.addedMetadata(getUnitMetadata(Units.KELVIN));
+        DecimalType value = new DecimalType("1e400");
+
+        assertThat(item.normalizeState(value), is(new QuantityType<>(value.toBigDecimal(), Units.KELVIN)));
+    }
+
+    @SuppressWarnings("null")
+    @Test
     public void testKelvinToMired() {
         NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
         item.addedMetadata(getUnitMetadata(Units.MIRED));

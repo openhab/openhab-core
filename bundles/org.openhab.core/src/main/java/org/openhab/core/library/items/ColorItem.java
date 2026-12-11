@@ -127,7 +127,8 @@ public class ColorItem extends DimmerItem {
 
     @Override
     public void setTimeSeries(TimeSeries timeSeries) {
-        if (timeSeries.getStates().allMatch(s -> s.state() instanceof HSBType)) {
+        // Keep brightness-only states intact so persistence can use the color at their timestamp.
+        if (timeSeries.getStates().allMatch(s -> s.state() instanceof PercentType || s.state() instanceof OnOffType)) {
             applyTimeSeries(timeSeries);
         } else {
             logSetTypeError(timeSeries);

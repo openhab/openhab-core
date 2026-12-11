@@ -18,7 +18,11 @@ import org.openhab.core.items.GenericItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.types.State;
 
-/** Converts historical states without updating the item or publishing events. */
+/**
+ * Converts historical states without updating the item or publishing events.
+ *
+ * @author Jinyi Huang - Initial contribution
+ */
 @NonNullByDefault
 public final class HistoricalStateConverter {
     private HistoricalStateConverter() {
@@ -26,6 +30,8 @@ public final class HistoricalStateConverter {
 
     /**
      * Returns the converted state, or {@code null} if the item cannot accept it.
+     *
+     * @since 5.3
      */
     public static @Nullable State convert(Item item, State state) {
         return switch (item) {

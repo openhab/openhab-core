@@ -208,7 +208,7 @@ public class NumberItem extends GenericItem implements MetadataAwareItem {
                 return decimalType;
             } else {
                 // DecimalType update for a NumberItem with dimension, convert to QuantityType
-                return new QuantityType<>(decimalType.doubleValue(), unit);
+                return new QuantityType<>(decimalType.toBigDecimal(), unit);
             }
         }
         return null;

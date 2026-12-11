@@ -444,7 +444,8 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                 return color.convertColorState(state, previousColor);
             }
         }
-        return HistoricalStateConverter.convert(item, state);
+        State converted = HistoricalStateConverter.convert(item, state);
+        return converted == UnDefType.UNDEF ? UnDefType.NULL : converted;
     }
 
     @Override

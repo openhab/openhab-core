@@ -554,12 +554,29 @@ public class PersistenceManagerTest {
     }
 
     @Test
+    public void bindingTimeSeriesPersistsUndefinedAsNull() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+        StringItem item = new StringItem("HistoricalString");
+        ZonedDateTime timestamp = ZonedDateTime.now().minusMinutes(1);
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(timestamp.toInstant(), UnDefType.UNDEF);
+
+        manager.timeSeriesUpdated(item, series);
+
+        verify(service, timeout(1000)).store(item, timestamp, UnDefType.NULL);
+    }
+
+    @Test
     public void historicalBrightnessUsesPreviouslyPersistedColor() {
         TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
         manager.addPersistenceService(service);
         addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
                 PersistenceStrategy.Globals.FORECAST, null);
         ColorItem color = new ColorItem("HistoricalColor");
+        color.addTimeSeriesListener(manager);
         when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(safeCallerBuilderMock);
         when(safeCallerBuilderMock.build()).thenReturn(service);
         ZonedDateTime timestamp = ZonedDateTime.now().minusMinutes(1);
@@ -567,9 +584,9 @@ public class PersistenceManagerTest {
         TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
         series.add(timestamp.toInstant(), new PercentType(50));
 
-        manager.timeSeriesUpdated(color, series);
+        color.setTimeSeries(series);
 
-        verify(service).store(color, timestamp, new HSBType("23,42,50"));
+        verify(service, timeout(1000)).store(color, timestamp, new HSBType("23,42,50"));
     }
 
     @Test
