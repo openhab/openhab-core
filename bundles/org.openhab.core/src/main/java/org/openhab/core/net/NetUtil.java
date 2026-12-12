@@ -718,13 +718,13 @@ public class NetUtil implements NetworkAddressService {
             addresses.removeLast(); // remove broadcast address
         }
 
-        return addresses.stream().map(m -> {
+        return addresses.stream().<InetAddress> mapMulti((m, downstream) -> {
             try {
-                return InetAddress.getByAddress(m);
+                downstream.accept(InetAddress.getByAddress(m));
             } catch (UnknownHostException e) {
-                return null;
+                // skip addresses that cannot be converted
             }
-        }).filter(f -> f != null).sorted((a, b) -> {
+        }).sorted((a, b) -> {
             byte[] aOct = a.getAddress();
             byte[] bOct = b.getAddress();
             int r = 0;
