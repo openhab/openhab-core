@@ -15,12 +15,19 @@ package org.openhab.core.addon.marketplace.internal.community;
 import static org.openhab.core.addon.Addon.CODE_MATURITY_LEVELS;
 import static org.openhab.core.addon.marketplace.MarketplaceConstants.*;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -105,6 +112,10 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
 
     private static final String PUBLISHED_TAG = "published";
 
+    private static final int HTTP_TOO_MANY_REQUESTS = 429;
+    // nginx zone "bot" of Discourse's rate limit template: 200 requests/min frees one slot every 300 ms
+    private static final Duration NGINX_SLOT = Duration.ofMinutes(1).dividedBy(200);
+
     private final Logger logger = LoggerFactory.getLogger(CommunityMarketplaceAddonService.class);
 
     private @Nullable String apiKey = null;
@@ -163,12 +174,33 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
 
             URL url = URI.create(COMMUNITY_MARKETPLACE_URL).toURL();
             int pageNb = 1;
+            // the page that was answered 429 and for which we already waited as the forum asked
+            String throttledPage = null;
             while (url != null) {
-                URLConnection connection = url.openConnection();
+                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
                 connection.addRequestProperty("Accept", "application/json");
                 if (this.apiKey != null) {
                     connection.addRequestProperty("Api-Key", this.apiKey);
                 }
+
+                if (connection.getResponseCode() == HTTP_TOO_MANY_REQUESTS) {
+                    // The forum throttles us. We wait as long as it asks and request the same page again instead of
+                    // discarding all pages retrieved so far. The wait is the forum's promise to accept the next
+                    // request; a second 429 for the same page after keeping it is an error, not another round.
+                    String retryAfter = connection.getHeaderField("Retry-After");
+                    discardErrorBody(connection);
+                    if (url.toString().equals(throttledPage)) {
+                        throw new IOException("Server returned HTTP response code: 429 again after waiting as asked"
+                                + " (Retry-After: " + retryAfter + ") for URL: " + url);
+                    }
+                    Duration wait = waitAfterTooManyRequests(retryAfter, url);
+                    logger.info("Marketplace page {} answered 429, waiting {} ms before requesting it again", url,
+                            wait.toMillis());
+                    Thread.sleep(wait.toMillis());
+                    throttledPage = url.toString();
+                    continue;
+                }
+                throttledPage = null;
 
                 try (Reader reader = new InputStreamReader(connection.getInputStream())) {
                     DiscourseCategoryResponseDTO parsed = gson.fromJson(reader, DiscourseCategoryResponseDTO.class);
@@ -190,10 +222,61 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
                     || (t.tags != null && Arrays.stream(t.tags).anyMatch(tag -> PUBLISHED_TAG.equals(tag.name))))
                     .map(t -> Optional.ofNullable(convertTopicItemToAddon(t, users)))
                     .forEach(a -> a.ifPresent(addons::add));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            // Thrown instead of returning the incomplete list, so that the cache does not keep it.
+            throw new IllegalStateException("Interrupted while waiting for the marketplace to accept requests again",
+                    e);
         } catch (Exception e) {
             logger.warn("Unable to retrieve marketplace add-ons: {}", e.getMessage());
         }
         return addons;
+    }
+
+    /**
+     * Determines how long to wait after a 429 response before requesting the same page again.
+     *
+     * The forum answers 429 from two places. Discourse itself sends a Retry-After header (RFC 6585, RFC 9110 section
+     * 10.2.3), either a number of seconds or an HTTP date; that value is used as is. The nginx in front of it rejects
+     * with a plain HTML page and no Retry-After. Its limits are those of Discourse's rate limit template
+     * (discourse_docker, templates/web.ratelimited.template.yml): zone "flood" 12 requests/s and zone "bot"
+     * 200 requests/min per address, both with nodelay. The slower of the two frees one slot every 60 s / 200 =
+     * {@link #NGINX_SLOT}, so after waiting that long one more request is admitted.
+     *
+     * An HTTP date in the past means the forum accepts requests again right away, so no wait is needed; the caller
+     * treats a second 429 for the same page as an error, so this cannot turn into a request loop.
+     *
+     * @param value the Retry-After header of the 429 response, or null if it has none
+     * @param url the requested URL, for the error message
+     * @return the duration to wait, never negative
+     * @throws IOException if the Retry-After header cannot be parsed
+     */
+    static Duration waitAfterTooManyRequests(@Nullable String value, URL url) throws IOException {
+        if (value == null || value.isBlank()) {
+            return NGINX_SLOT;
+        }
+        String trimmed = value.trim();
+        try {
+            return Duration.ofSeconds(Math.max(0, Long.parseLong(trimmed)));
+        } catch (NumberFormatException e) {
+            try {
+                Duration until = Duration.between(ZonedDateTime.now(),
+                        ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME));
+                return until.isNegative() ? Duration.ZERO : until;
+            } catch (DateTimeParseException e2) {
+                throw new IOException("Server returned HTTP response code: 429 with unparsable Retry-After '" + trimmed
+                        + "' for URL: " + url);
+            }
+        }
+    }
+
+    private static void discardErrorBody(HttpURLConnection connection) throws IOException {
+        // reading the error body allows the underlying connection to be reused
+        try (InputStream errorStream = connection.getErrorStream()) {
+            if (errorStream != null) {
+                errorStream.readAllBytes();
+            }
+        }
     }
 
     @Override
