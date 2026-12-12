@@ -513,7 +513,7 @@
     <dependency>
       <groupId>com.neuronrobotics</groupId>
       <artifactId>nrjavaserial</artifactId>
-      <version>5.2.1.OH1</version>
+      <version>5.2.1.OH2</version>
       <scope>compile</scope>
     </dependency>
 
