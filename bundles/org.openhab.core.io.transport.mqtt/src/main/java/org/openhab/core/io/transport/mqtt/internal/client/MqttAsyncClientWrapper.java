@@ -72,6 +72,11 @@ public abstract class MqttAsyncClientWrapper implements HostnameVerifier {
      */
     public abstract CompletableFuture<?> publish(String topic, byte[] payload, boolean retain, int qos);
 
+    public CompletableFuture<?> publish(String topic, byte[] payload, boolean retain, int qos,
+            @Nullable Long messageExpiryInterval) {
+        return publish(topic, payload, retain, qos);
+    }
+
     /**
      * subscribe a client callback to a topic
      *

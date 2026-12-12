@@ -43,6 +43,7 @@ import com.hivemq.client.mqtt.mqtt5.message.unsubscribe.Mqtt5Unsubscribe;
  * @author Mark Herwege - Added flag for hostname validation
  * @author Mark Herwege - Added parameter for cleanStart
  * @author Mark Herwege - Added parameter for WebSocket path
+ * @author Cody Cutrer - Encode the Message Expiry Interval property
  */
 @NonNullByDefault
 public class Mqtt5AsyncClientWrapper extends MqttAsyncClientWrapper {
@@ -97,9 +98,17 @@ public class Mqtt5AsyncClientWrapper extends MqttAsyncClientWrapper {
 
     @Override
     public CompletableFuture<Mqtt5PublishResult> publish(String topic, byte[] payload, boolean retain, int qos) {
-        Mqtt5Publish publishMessage = Mqtt5Publish.builder().topic(topic).qos(getMqttQosFromInt(qos)).payload(payload)
-                .retain(retain).build();
-        return client.publish(publishMessage);
+        return publish(topic, payload, retain, qos, null);
+    }
+
+    @Override
+    public CompletableFuture<Mqtt5PublishResult> publish(String topic, byte[] payload, boolean retain, int qos,
+            @Nullable Long messageExpiryInterval) {
+        var builder = Mqtt5Publish.builder().topic(topic).qos(getMqttQosFromInt(qos)).payload(payload).retain(retain);
+        if (messageExpiryInterval != null) {
+            builder.messageExpiryInterval(messageExpiryInterval);
+        }
+        return client.publish(builder.build());
     }
 
     @Override
