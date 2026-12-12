@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
@@ -169,7 +170,7 @@ public class AutoUpdateManager {
                     break;
                 case OPTIMISTIC:
                     logger.trace("Optimistically updating item '{}'", itemName);
-                    postPrediction(item, state, false);
+                    postPrediction(item, state, false, commandEvent.getSource());
                     if (sendOptimisticUpdates) {
                         postUpdate(item, state, EVENT_SOURCE_OPTIMISTIC);
                     }
@@ -179,7 +180,7 @@ public class AutoUpdateManager {
                     break;
                 case REVERT:
                     logger.trace("Sending current item state to revert controls '{}'", itemName);
-                    postPrediction(item, item.getState(), true);
+                    postPrediction(item, item.getState(), true, commandEvent.getSource());
                     break;
             }
         }
@@ -266,11 +267,11 @@ public class AutoUpdateManager {
         }
     }
 
-    private void postPrediction(Item item, State predictedState, boolean isConfirmation) {
+    private void postPrediction(Item item, State predictedState, boolean isConfirmation, @Nullable String source) {
         boolean isAccepted = isAcceptedState(predictedState, item);
         if (isAccepted) {
-            eventPublisher
-                    .post(ItemEventFactory.createStatePredictedEvent(item.getName(), predictedState, isConfirmation));
+            eventPublisher.post(
+                    ItemEventFactory.createStatePredictedEvent(item.getName(), predictedState, isConfirmation, source));
         } else {
             logger.debug("Received prediction of a not accepted type ({}) for item {}",
                     predictedState.getClass().getSimpleName(), item.getName());

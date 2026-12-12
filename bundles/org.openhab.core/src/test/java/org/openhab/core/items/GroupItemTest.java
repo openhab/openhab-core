@@ -13,9 +13,11 @@
 package org.openhab.core.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -26,8 +28,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.events.Event;
+import org.openhab.core.items.events.GroupItemStateChangedEvent;
+import org.openhab.core.items.events.GroupStateUpdatedEvent;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.SwitchItem;
+import org.openhab.core.library.types.OnOffType;
 
 /**
  * The {@link GroupItemTest} contains tests for {@link GroupItem}
@@ -96,6 +102,24 @@ public class GroupItemTest {
         assertEquals(Set.of(), groupItem.getMembers());
         assertEquals(List.of(), member1.getGroupNames());
         assertEquals(List.of(), member2.getGroupNames());
+    }
+
+    @Test
+    public void testGroupEventsCarryMemberSource() {
+        GroupItem groupItem = new GroupItem(ITEM_NAME, new SwitchItem("base"), new GroupFunction.Equality());
+        groupItem.setItemStateConverter((state, item) -> OnOffType.ON);
+        List<Event> postedEvents = new ArrayList<>();
+        groupItem.setEventPublisher(postedEvents::add);
+        SwitchItem member = new SwitchItem("member");
+        groupItem.addMember(member);
+
+        groupItem.stateUpdated(member, OnOffType.ON, "binding:type:id:channel");
+
+        assertEquals(2, postedEvents.size());
+        assertTrue(postedEvents.get(0) instanceof GroupStateUpdatedEvent);
+        assertEquals("binding:type:id:channel", postedEvents.get(0).getSource());
+        assertTrue(postedEvents.get(1) instanceof GroupItemStateChangedEvent);
+        assertEquals("binding:type:id:channel", postedEvents.get(1).getSource());
     }
 
     @Test
