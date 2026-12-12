@@ -95,7 +95,7 @@ public interface AudioManager {
      * Plays an audio file from the "sounds" folder using the default audio sink.
      *
      * @param fileName The file from the "sounds" folder
-     * @throws AudioException in case the file does not exist or cannot be opened
+     * @throws AudioException in case the file is outside of the sounds folder, does not exist or cannot be opened
      */
     void playFile(String fileName) throws AudioException;
 
@@ -104,7 +104,7 @@ public interface AudioManager {
      *
      * @param fileName The file from the "sounds" folder
      * @param volume The volume to be used or null if the default notification volume should be used
-     * @throws AudioException in case the file does not exist or cannot be opened
+     * @throws AudioException in case the file is outside of the sounds folder, does not exist or cannot be opened
      */
     void playFile(String fileName, @Nullable PercentType volume) throws AudioException;
 
@@ -113,7 +113,7 @@ public interface AudioManager {
      *
      * @param fileName The file from the "sounds" folder
      * @param sinkId The id of the audio sink to use or null for the default
-     * @throws AudioException in case the file does not exist or cannot be opened
+     * @throws AudioException in case the file is outside of the sounds folder, does not exist or cannot be opened
      */
     void playFile(String fileName, @Nullable String sinkId) throws AudioException;
 
@@ -123,24 +123,24 @@ public interface AudioManager {
      * @param fileName The file from the "sounds" folder
      * @param sinkId The id of the audio sink to use or null for the default
      * @param volume The volume to be used or null if the default notification volume should be used
-     * @throws AudioException in case the file does not exist or cannot be opened
+     * @throws AudioException in case the file is outside of the sounds folder, does not exist or cannot be opened
      */
     void playFile(String fileName, @Nullable String sinkId, @Nullable PercentType volume) throws AudioException;
 
     /**
      * Stream audio from the passed url using the default audio sink.
      *
-     * @param url The url to stream from or null if streaming should be stopped
-     * @throws AudioException in case the url stream cannot be opened
+     * @param url The http or https url to stream from or null if streaming should be stopped
+     * @throws AudioException in case the url is not supported or the url stream cannot be opened
      */
     void stream(@Nullable String url) throws AudioException;
 
     /**
      * Stream audio from the passed url to the given sink
      *
-     * @param url The url to stream from or null if streaming should be stopped
+     * @param url The http or https url to stream from or null if streaming should be stopped
      * @param sinkId The id of the audio sink to use or null for the default
-     * @throws AudioException in case the url stream cannot be opened
+     * @throws AudioException in case the url is not supported or the url stream cannot be opened
      */
     void stream(@Nullable String url, @Nullable String sinkId) throws AudioException;
 

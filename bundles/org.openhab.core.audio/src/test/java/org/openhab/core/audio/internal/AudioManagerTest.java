@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
@@ -33,7 +34,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -73,6 +77,7 @@ import org.openhab.core.library.types.PercentType;
  * @author Christoph Weitkamp - Added parameter to adjust the volume
  * @author Wouter Born - Migrate tests from Groovy to Java
  * @author Henning Treu - Convert to plain java tests
+ * @author Dan Cunningham - Tests for sound file names outside of the sounds folder
  */
 @NonNullByDefault
 public class AudioManagerTest {
@@ -207,6 +212,59 @@ public class AudioManagerTest {
 
         assertThat(audioSink.audioFormat.isCompatible(audioStream.getFormat()), is(true));
         audioStream.close();
+    }
+
+    @Test
+    public void audioManagerPlaysAudioFilesFromSubfoldersOfTheSoundsFolder() throws AudioException, IOException {
+        audioSinkRegistry.addAudioSink(audioSink);
+        Path soundsFolder = Path.of(fileHandler.mp3FilePath()).getParent();
+        Files.createDirectory(soundsFolder.resolve("doorbell"));
+        Files.copy(Path.of(fileHandler.mp3FilePath()), soundsFolder.resolve("doorbell").resolve("chime.mp3"));
+
+        audioManager.playFile("doorbell/chime.mp3", audioSink.getId());
+        assertThat(audioSink.isStreamProcessed, is(true));
+
+        audioSink.isStreamProcessed = false;
+        audioManager.playFile("doorbell/../" + fileHandler.mp3FileName(), audioSink.getId());
+        assertThat(audioSink.isStreamProcessed, is(true));
+
+        audioSink.isStreamProcessed = false;
+        audioManager.playFile("/" + fileHandler.mp3FileName(), audioSink.getId());
+        assertThat(audioSink.isStreamProcessed, is(true));
+    }
+
+    @Test
+    public void audioManagerDoesNotPlayAudioFilesFromOutsideOfTheSoundsFolder() throws IOException {
+        audioSinkRegistry.addAudioSink(audioSink);
+        Path soundsFolder = Path.of(fileHandler.mp3FilePath()).getParent();
+        Path outside = Files.copy(Path.of(fileHandler.mp3FilePath()), soundsFolder.resolveSibling("outside.mp3"));
+        Files.createDirectory(soundsFolder.resolveSibling("sounds2"));
+        Files.copy(Path.of(fileHandler.mp3FilePath()), soundsFolder.resolveSibling("sounds2").resolve("outside.mp3"));
+
+        for (String fileName : List.of("../outside.mp3", "../sounds2/outside.mp3", "../sounds/../outside.mp3",
+                outside.toAbsolutePath().toString(), "doorbell\0.mp3")) {
+            assertThrows(AudioException.class, () -> audioManager.playFile(fileName, audioSink.getId()), fileName);
+            assertThat(fileName, audioSink.isStreamProcessed, is(false));
+        }
+    }
+
+    @Test
+    public void audioManagerRecordsAudioFilesOnlyToTheSoundsFolder() throws AudioException {
+        AudioFormat audioFormat = new AudioFormat(AudioFormat.CONTAINER_NONE, AudioFormat.CODEC_PCM_SIGNED, false, 16,
+                null, 16000L, 1);
+        audioSourceRegistry.addAudioSource(audioSource);
+        when(audioSource.getSupportedFormats()).thenReturn(Set.of(audioFormat));
+        when(audioSource.getInputStream(any(AudioFormat.class)))
+                .thenAnswer(invocation -> new ByteArrayAudioStream(new byte[32000], audioFormat));
+        Path soundsFolder = Path.of(fileHandler.mp3FilePath()).getParent();
+
+        assertThrows(AudioException.class, () -> audioManager.record(1, "../record", audioSource.getId()));
+        assertThrows(AudioException.class, () -> audioManager.record(1, "../record.wav", audioSource.getId()));
+        assertThat(Files.exists(soundsFolder.resolveSibling("record.wav")), is(false));
+        verify(audioSource, never()).getInputStream(any(AudioFormat.class));
+
+        audioManager.record(1, "record", audioSource.getId());
+        assertThat(Files.exists(soundsFolder.resolve("record.wav")), is(true));
     }
 
     @Test

@@ -21,6 +21,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.ByteBuffer;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.text.ParseException;
 import java.util.Collection;
@@ -79,6 +80,7 @@ import org.slf4j.LoggerFactory;
  * @author Wouter Born - Sort audio sink and source options
  * @author Miguel Álvarez - Add record from source
  * @author Florian Hotze - Track audio sinks and sources using {@link AudioSinkRegistry} and {@link AudioSourceRegistry}
+ * @author Dan Cunningham - Keep sound file names inside the sounds folder
  */
 @NonNullByDefault
 @Component(immediate = true, configurationPid = "org.openhab.audio", //
@@ -217,9 +219,29 @@ public class AudioManagerImpl implements AudioManager, ConfigOptionProvider {
     @Override
     public void playFile(String fileName, @Nullable String sinkId, @Nullable PercentType volume) throws AudioException {
         Objects.requireNonNull(fileName, "File cannot be played as fileName is null.");
-        File file = Path.of(OpenHAB.getConfigFolder(), SOUND_DIR, fileName).toFile();
-        FileAudioStream is = new FileAudioStream(file);
+        FileAudioStream is = new FileAudioStream(getSoundFile(fileName));
         play(is, sinkId, volume);
+    }
+
+    /**
+     * Resolves a file name against the "sounds" folder.
+     *
+     * @param fileName the file name relative to the "sounds" folder
+     * @return the file inside of the "sounds" folder
+     * @throws AudioException if the file name is not valid or leads outside of the "sounds" folder
+     */
+    private static File getSoundFile(String fileName) throws AudioException {
+        Path soundsFolder = Path.of(OpenHAB.getConfigFolder(), SOUND_DIR).toAbsolutePath().normalize();
+        Path file;
+        try {
+            file = Path.of(soundsFolder.toString(), fileName).normalize();
+        } catch (InvalidPathException e) {
+            throw new AudioException("File '" + fileName + "' is not a valid file name.");
+        }
+        if (!file.startsWith(soundsFolder)) {
+            throw new AudioException("File '" + fileName + "' is not inside of the sounds folder.");
+        }
+        return file.toFile();
     }
 
     @Override
@@ -266,6 +288,8 @@ public class AudioManagerImpl implements AudioManager, ConfigOptionProvider {
 
     @Override
     public void record(int seconds, String filename, @Nullable String sourceId) throws AudioException {
+        String recordFilename = filename.endsWith(".wav") ? filename : filename + ".wav";
+        File recordFile = getSoundFile(recordFilename);
         var audioSource = sourceId != null ? getSource(sourceId) : getSource();
         if (audioSource == null) {
             throw new AudioException("Audio source '" + (sourceId != null ? sourceId : "default") + "' not available");
@@ -304,14 +328,11 @@ public class AudioManagerImpl implements AudioManager, ConfigOptionProvider {
         } catch (IOException e) {
             logger.warn("IOException while reading audioStream: {}", e.getMessage());
         }
-        String recordFilename = filename.endsWith(".wav") ? filename : filename + ".wav";
         logger.info("Saving record file: {}", recordFilename);
         byte[] audioBytes = new byte[recordBuffer.position()];
         logger.info("Saving bytes: {}", audioBytes.length);
         recordBuffer.rewind();
         recordBuffer.get(audioBytes);
-        File recordFile = new File(
-                OpenHAB.getConfigFolder() + File.separator + SOUND_DIR + File.separator + recordFilename);
         try (FileOutputStream fileOutputStream = new FileOutputStream(recordFile)) {
             AudioSystem.write(
                     new AudioInputStream(new ByteArrayInputStream(audioBytes), jAudioFormat,
