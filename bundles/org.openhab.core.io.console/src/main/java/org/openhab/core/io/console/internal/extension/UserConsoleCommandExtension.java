@@ -82,9 +82,13 @@ public class UserConsoleCommandExtension extends AbstractConsoleCommandExtension
                     if (args.length == 4) {
                         User existingUser = userRegistry.get(args[1]);
                         if (existingUser == null) {
-                            User newUser = userRegistry.register(args[1], args[2], Set.of(args[3]));
-                            console.println(newUser.toString());
-                            console.println("User created.");
+                            try {
+                                User newUser = userRegistry.register(args[1], args[2], Set.of(args[3]));
+                                console.println(newUser.toString());
+                                console.println("User created.");
+                            } catch (IllegalArgumentException e) {
+                                console.println("Cannot create user: " + e.getMessage());
+                            }
                         } else {
                             console.println("The user already exists.");
                         }
@@ -109,8 +113,12 @@ public class UserConsoleCommandExtension extends AbstractConsoleCommandExtension
                     if (args.length == 3) {
                         User user = userRegistry.get(args[1]);
                         if (user != null) {
-                            userRegistry.changePassword(user, args[2]);
-                            console.println("Password changed.");
+                            try {
+                                userRegistry.changePassword(user, args[2]);
+                                console.println("Password changed.");
+                            } catch (IllegalArgumentException e) {
+                                console.println("Cannot change password: " + e.getMessage());
+                            }
                         } else {
                             console.println("User not found.");
                         }
