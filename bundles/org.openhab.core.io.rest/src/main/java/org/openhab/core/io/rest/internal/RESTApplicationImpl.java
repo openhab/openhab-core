@@ -33,7 +33,7 @@ import jakarta.ws.rs.core.Application;
  * @author Markus Rathgeb - Initial contribution
  * @author Holger Friedrich - Drop the Jersey warning about resources without a provider interface
  */
-@Component(service = Application.class)
+@Component(service = Application.class, immediate = true)
 @JakartarsName(RESTConstants.JAX_RS_NAME)
 @JakartarsApplicationBase("rest")
 @NonNullByDefault
@@ -55,6 +55,10 @@ public class RESTApplicationImpl extends Application {
      * <p>
      * Jersey logs through java.util.logging. A filter is used instead of a level, because Pax Logging overwrites the
      * java.util.logging levels whenever its configuration is applied.
+     * <p>
+     * The whiteboard also builds its implicit default application, which logs the warning for the servlet integration
+     * classes. To have the filter in place for every build, this component is immediate and its bundle starts before
+     * the whiteboard and stops after it, see the start level in the openhab-core-base feature.
      */
     @Activate
     public RESTApplicationImpl() {
