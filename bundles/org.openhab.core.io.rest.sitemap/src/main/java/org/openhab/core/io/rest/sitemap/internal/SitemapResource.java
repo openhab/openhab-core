@@ -81,6 +81,7 @@ import org.openhab.core.sitemap.dto.SitemapDefinitionDTO;
 import org.openhab.core.sitemap.registry.ManagedSitemapProvider;
 import org.openhab.core.sitemap.registry.SitemapFactory;
 import org.openhab.core.sitemap.registry.SitemapRegistry;
+import org.openhab.core.transform.util.ItemDisplayStateUtil;
 import org.openhab.core.types.State;
 import org.openhab.core.ui.items.ItemUIRegistry;
 import org.openhab.core.ui.items.ItemUIRegistry.WidgetLabelSource;
@@ -253,10 +254,12 @@ public class SitemapResource
     }
 
     @GET
+    @RolesAllowed({ Role.ADMIN })
     @Path("/*/definition")
     @Produces(MediaType.APPLICATION_JSON)
-    @Operation(operationId = "getSitemapDefinitions", summary = "Get all available sitemap definitions.", responses = {
-            @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = EnrichedSitemapDefinitionDTO.class)))) })
+    @Operation(operationId = "getSitemapDefinitions", summary = "Get all available sitemap definitions.", security = {
+            @SecurityRequirement(name = "oauth2", scopes = { "admin" }) }, responses = {
+                    @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = EnrichedSitemapDefinitionDTO.class)))) })
     public Response getSitemapsDefinition() {
         logger.debug("Received HTTP GET request from IP {} at '{}'", request.getRemoteAddr(), uriInfo.getPath());
         Collection<EnrichedSitemapDefinitionDTO> responseObject = sitemapRegistry.getAll().stream()
@@ -265,11 +268,13 @@ public class SitemapResource
     }
 
     @GET
+    @RolesAllowed({ Role.ADMIN })
     @Path("/{sitemapname: [a-zA-Z_0-9]+}/definition")
     @Produces(MediaType.APPLICATION_JSON)
-    @Operation(operationId = "getSitemapDefinitionByName", summary = "Get sitemap definition by name.", responses = {
-            @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = EnrichedSitemapDefinitionDTO.class))),
-            @ApiResponse(responseCode = "404", description = "Sitemap not found") })
+    @Operation(operationId = "getSitemapDefinitionByName", summary = "Get sitemap definition by name.", security = {
+            @SecurityRequirement(name = "oauth2", scopes = { "admin" }) }, responses = {
+                    @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = EnrichedSitemapDefinitionDTO.class))),
+                    @ApiResponse(responseCode = "404", description = "Sitemap not found") })
     public Response getSitemapDefinition(@Context HttpHeaders headers,
             @PathParam("sitemapname") @Parameter(description = "sitemap name") String sitemapname) {
         logger.debug("Received HTTP GET request from IP {} at '{}'.", request.getRemoteAddr(), uriInfo.getPath());
@@ -726,7 +731,10 @@ public class SitemapResource
         bean.iconcolor = convertItemValueColor(itemUIRegistry.getIconColor(widget), itemState);
         bean.label = itemUIRegistry.getLabel(widget);
         bean.labelSource = itemUIRegistry.getLabelSource(widget).toString();
-        bean.pattern = itemUIRegistry.getFormatPattern(widget);
+        String pattern = itemUIRegistry.getFormatPattern(widget);
+        // Sends only the format part of a transformation, since the rest can contain an inline script and the label
+        // already shows the result.
+        bean.pattern = pattern != null ? ItemDisplayStateUtil.withoutTransformation(pattern) : null;
         bean.unit = itemUIRegistry.getUnitForWidget(widget);
         bean.type = widget.getWidgetType();
         bean.visibility = itemUIRegistry.getVisiblity(widget);

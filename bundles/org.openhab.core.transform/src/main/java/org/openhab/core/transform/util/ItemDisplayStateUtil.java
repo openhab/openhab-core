@@ -44,6 +44,7 @@ import org.slf4j.LoggerFactory;
  *
  * @author Florian Hotze - Initial contribution (extracted from SseItemStatesEventBuilder)
  * @author Kai Kreuzer - Linear-time transformation matching
+ * @author Dan Cunningham - Remove the transformation from a pattern
  */
 @NonNullByDefault
 public class ItemDisplayStateUtil {
@@ -57,6 +58,26 @@ public class ItemDisplayStateUtil {
      */
     public static final Pattern EXTRACT_TRANSFORM_FUNCTION_PATTERN = Pattern
             .compile("(?m)^([^(\\r\\n\\x{85}\\x{2028}\\x{2029}]*+)\\((.*)\\):(.*)");
+
+    /**
+     * Removes the transformation from a pattern and keeps only its format part, for example {@code %s} of
+     * {@code MAP(en.map):%s}. The rest of a transformation pattern can contain the script of an inline
+     * transformation, so only administrators should get it. A pattern without a transformation is returned
+     * unchanged. When the transformation does not start the pattern, or other text follows it on later lines, an
+     * empty string is returned, since that text can be part of a script.
+     *
+     * @param pattern the pattern
+     * @return the format part of a transformation pattern, an empty string when the pattern holds more than the
+     *         transformation (see above), or the pattern itself when it holds no transformation
+     * @since 5.3.0
+     */
+    public static String withoutTransformation(String pattern) {
+        Matcher matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern);
+        if (!matcher.find()) {
+            return pattern;
+        }
+        return matcher.start() == 0 && pattern.substring(matcher.end()).isBlank() ? matcher.group(3) : "";
+    }
 
     /**
      * Transform an arbitrary value with a transformation service

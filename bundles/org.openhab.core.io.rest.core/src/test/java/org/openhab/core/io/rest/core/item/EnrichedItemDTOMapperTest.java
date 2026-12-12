@@ -16,8 +16,10 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.i18n.UnitProvider;
@@ -25,13 +27,20 @@ import org.openhab.core.items.GenericItem;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.items.NumberItem;
+import org.openhab.core.library.items.StringItem;
+import org.openhab.core.service.StateDescriptionService;
 import org.openhab.core.test.java.JavaTest;
+import org.openhab.core.types.StateDescription;
+import org.openhab.core.types.StateDescriptionFragmentBuilder;
 
 /**
  * @author Kai Kreuzer - Initial contribution
+ * @author Dan Cunningham - Tests for leaving out transformation patterns
  */
 @NonNullByDefault
 public class EnrichedItemDTOMapperTest extends JavaTest {
+
+    private static final String INLINE_SCRIPT_PATTERN = "JS(|'pk-secret' + input):%s";
 
     @BeforeEach
     public void setup() {
@@ -83,6 +92,59 @@ public class EnrichedItemDTOMapperTest extends JavaTest {
                 null, null, null);
         assertThat(dto.members.length, is(2));
         assertThat(((EnrichedGroupItemDTO) dto.members[0]).members.length, is(1));
+    }
+
+    @Test
+    public void testTransformationPatternIsOnlyKeptWhenAsked() {
+        StringItem item = createItem("parcel", INLINE_SCRIPT_PATTERN);
+
+        assertThat(getPattern(EnrichedItemDTOMapper.map(item, false, null, null, null, null)), is("%s"));
+        assertThat(getPattern(EnrichedItemDTOMapper.map(item, false, null, null, null, null, false)), is("%s"));
+        assertThat(getPattern(EnrichedItemDTOMapper.map(item, false, null, null, null, null, true)),
+                is(INLINE_SCRIPT_PATTERN));
+
+        // A pattern that ends with a line break still runs as a transformation, so it is cut too.
+        StringItem itemWithLineBreak = createItem("parcel2", INLINE_SCRIPT_PATTERN + "\n");
+        assertThat(getPattern(EnrichedItemDTOMapper.map(itemWithLineBreak, false, null, null, null, null)), is("%s"));
+
+        StringItem itemWithUnit = createItem("parcel3", "JS(|input * 'pk-secret'.length):%.1f kg");
+        assertThat(getPattern(EnrichedItemDTOMapper.map(itemWithUnit, false, null, null, null, null)), is("%.1f kg"));
+
+        // The match is on the second line, so the first line can be part of a script.
+        StringItem itemWithScriptOnTwoLines = createItem("parcel4",
+                "JS(|var token='pk-secret';\ninput > 0?send(input):fail(token)\n):%s");
+        assertThat(getPattern(EnrichedItemDTOMapper.map(itemWithScriptOnTwoLines, false, null, null, null, null)),
+                is(""));
+
+        StringItem itemWithFormat = createItem("weight", "%.1f kg");
+        assertThat(getPattern(EnrichedItemDTOMapper.map(itemWithFormat, false, null, null, null, null)), is("%.1f kg"));
+    }
+
+    @Test
+    public void testTransformationPatternOfGroupMembers() {
+        GroupItem group = new GroupItem("parcels");
+        group.addMember(createItem("parcel", INLINE_SCRIPT_PATTERN));
+
+        EnrichedGroupItemDTO dto = (EnrichedGroupItemDTO) EnrichedItemDTOMapper.map(group, true, null, null, null, null,
+                false);
+        assertThat(getPattern(dto.members[0]), is("%s"));
+
+        dto = (EnrichedGroupItemDTO) EnrichedItemDTOMapper.map(group, true, null, null, null, null, true);
+        assertThat(getPattern(dto.members[0]), is(INLINE_SCRIPT_PATTERN));
+    }
+
+    private static StringItem createItem(String name, String pattern) {
+        StateDescriptionService stateDescriptionService = mock(StateDescriptionService.class);
+        when(stateDescriptionService.getStateDescription(name, null))
+                .thenReturn(StateDescriptionFragmentBuilder.create().withPattern(pattern).build().toStateDescription());
+        StringItem item = new StringItem(name);
+        item.setStateDescriptionService(stateDescriptionService);
+        return item;
+    }
+
+    private static @Nullable String getPattern(EnrichedItemDTO dto) {
+        StateDescription stateDescription = dto.stateDescription;
+        return stateDescription == null ? null : stateDescription.getPattern();
     }
 
     @Test

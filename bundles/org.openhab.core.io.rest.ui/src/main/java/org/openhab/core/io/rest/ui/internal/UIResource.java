@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -25,6 +26,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.auth.Role;
 import org.openhab.core.common.registry.RegistryChangeListener;
+import org.openhab.core.io.rest.JSONResponse;
 import org.openhab.core.io.rest.RESTConstants;
 import org.openhab.core.io.rest.RESTResource;
 import org.openhab.core.io.rest.Stream2JSONInputStream;
@@ -68,6 +70,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Request;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
+import jakarta.ws.rs.core.SecurityContext;
 
 /**
  * This class acts as a REST resource for the UI resources and is registered with the
@@ -75,6 +78,7 @@ import jakarta.ws.rs.core.Response.Status;
  *
  * @author Yannick Schaus - Initial contribution
  * @author Wouter Born - Migrated to OpenAPI annotations
+ * @author Dan Cunningham - System namespaces only for administrators
  */
 @Component(service = { RESTResource.class, UIResource.class })
 @JakartarsResource
@@ -128,8 +132,13 @@ public class UIResource implements RESTResource {
     @Produces({ MediaType.APPLICATION_JSON })
     @Operation(operationId = "getRegisteredUIComponentsInNamespace", summary = "Get all registered UI components in the specified namespace.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = EnrichedRootUIComponent.class)))) })
-    public Response getAllComponents(@Context Request request, @PathParam("namespace") String namespace,
+    public Response getAllComponents(@Context Request request, @Context SecurityContext securityContext,
+            @PathParam("namespace") String namespace,
             @QueryParam("summary") @Parameter(description = "summary fields only") @Nullable Boolean summary) {
+        Response denied = denyIfAdminOnly(securityContext, namespace);
+        if (denied != null) {
+            return denied;
+        }
         UIComponentRegistry registry = componentRegistryFactory.getRegistry(namespace);
         Stream<EnrichedRootUIComponent> components = registry.getAll().stream()
                 .map(c -> new EnrichedRootUIComponent(c, registry.isEditable(c.getUID())));
@@ -182,14 +191,34 @@ public class UIResource implements RESTResource {
     @Operation(operationId = "getUIComponentInNamespace", summary = "Get a specific UI component in the specified namespace.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = EnrichedRootUIComponent.class))),
             @ApiResponse(responseCode = "404", description = "Component not found") })
-    public Response getComponentByUID(@PathParam("namespace") String namespace,
-            @PathParam("componentUID") String componentUID) {
+    public Response getComponentByUID(@Context SecurityContext securityContext,
+            @PathParam("namespace") String namespace, @PathParam("componentUID") String componentUID) {
+        Response denied = denyIfAdminOnly(securityContext, namespace);
+        if (denied != null) {
+            return denied;
+        }
         UIComponentRegistry registry = componentRegistryFactory.getRegistry(namespace);
         RootUIComponent component = registry.get(componentUID);
         if (component == null) {
             return Response.status(Status.NOT_FOUND).build();
         }
         return Response.ok(new EnrichedRootUIComponent(component, registry.isEditable(componentUID))).build();
+    }
+
+    /**
+     * Refuses the system namespaces to users who are not administrators. Sitemaps made in the UI are stored in the
+     * "system:sitemap" namespace, and their Image and Video URLs can contain a camera login. Namespaces are compared
+     * the way their storage file is named, since other spellings such as "system_sitemap" open the same file, and
+     * only plain ASCII names are accepted, since case-insensitive file systems also match letters such as "ſ" to "s".
+     */
+    private static @Nullable Response denyIfAdminOnly(SecurityContext securityContext, String namespace) {
+        if (securityContext.isUserInRole(Role.ADMIN) || (namespace.matches("[A-Za-z0-9_.:-]+")
+                && !namespace.replace(':', '_').toLowerCase(Locale.ROOT).startsWith("system_"))) {
+            return null;
+        }
+        return securityContext.getUserPrincipal() == null
+                ? JSONResponse.createErrorResponse(Status.UNAUTHORIZED, "Authentication required")
+                : JSONResponse.createErrorResponse(Status.FORBIDDEN, "Access denied");
     }
 
     @POST

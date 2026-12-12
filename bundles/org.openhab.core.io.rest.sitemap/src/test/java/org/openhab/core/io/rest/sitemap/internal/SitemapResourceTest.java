@@ -18,6 +18,7 @@ import static org.hamcrest.collection.IsCollectionWithSize.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -32,6 +33,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.auth.Role;
 import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.io.rest.sitemap.SitemapSubscriptionService;
@@ -41,6 +43,7 @@ import org.openhab.core.items.events.ItemEvent;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.OpenClosedType;
 import org.openhab.core.library.types.PercentType;
+import org.openhab.core.service.StateDescriptionService;
 import org.openhab.core.sitemap.Condition;
 import org.openhab.core.sitemap.Group;
 import org.openhab.core.sitemap.Rule;
@@ -54,10 +57,12 @@ import org.openhab.core.sitemap.registry.SitemapRegistry;
 import org.openhab.core.test.java.JavaTest;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.State;
+import org.openhab.core.types.StateDescriptionFragmentBuilder;
 import org.openhab.core.ui.items.ItemUIRegistry;
 import org.openhab.core.ui.items.ItemUIRegistry.WidgetLabelSource;
 import org.osgi.framework.BundleContext;
 
+import jakarta.annotation.security.RolesAllowed;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
@@ -70,6 +75,7 @@ import jakarta.ws.rs.core.UriInfo;
  * @author Henning Treu - Initial contribution
  * @author Laurent Garnier - Extended tests for static icon and icon based on conditional rules
  * @author Mark Herwege - Implement sitemap registry
+ * @author Dan Cunningham - Tests for admin-only definitions and transformation patterns
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -175,6 +181,15 @@ public class SitemapResourceTest extends JavaTest {
         assertThat(body, hasSize(1));
         assertThat(body.get(0).name, is(SITEMAP_NAME));
         assertThat(body.get(0).editable, is(true));
+    }
+
+    @Test
+    public void sitemapDefinitionsAreOnlyForAdministrators() throws NoSuchMethodException {
+        assertThat(rolesAllowed(SitemapResource.class.getMethod("getSitemapsDefinition")), is(List.of(Role.ADMIN)));
+        assertThat(
+                rolesAllowed(SitemapResource.class.getMethod("getSitemapDefinition", HttpHeaders.class, String.class)),
+                is(List.of(Role.ADMIN)));
+        assertThat(rolesAllowed(SitemapResource.class.getMethod("getSitemaps")), hasItem(Role.USER));
     }
 
     @Test
@@ -467,6 +482,44 @@ public class SitemapResourceTest extends JavaTest {
         assertThat(pageDTO.widgets.get(2).item, notNullValue());
         assertThat(pageDTO.widgets.get(2).item.name, is(ITEM_NAME));
         assertThat(pageDTO.widgets.get(2).item.state, is("50"));
+    }
+
+    @Test
+    public void whenGetPageDataShouldNotReturnTransformationPattern() throws ItemNotFoundException {
+        String inlineScriptPattern = "JS(|'pk-secret' + input):%s";
+        StateDescriptionService stateDescriptionServiceMock = mock(StateDescriptionService.class);
+        when(stateDescriptionServiceMock.getStateDescription(eq(ITEM_NAME), any())).thenReturn(
+                StateDescriptionFragmentBuilder.create().withPattern(inlineScriptPattern).build().toStateDescription());
+        item.setStateDescriptionService(stateDescriptionServiceMock);
+        item.setState(new PercentType(50));
+        configureItemUIRegistry(item.getState(), OnOffType.ON);
+        List<Widget> mainpageWidgets = widgets.subList(1, 4);
+        when(itemUIRegistryMock.getFormatPattern(mainpageWidgets.getFirst())).thenReturn("%d %%");
+        when(itemUIRegistryMock.getFormatPattern(mainpageWidgets.get(1))).thenReturn(inlineScriptPattern);
+        // A pattern that ends with a line break still runs as a transformation, so it is cut too.
+        when(itemUIRegistryMock.getFormatPattern(mainpageWidgets.get(2))).thenReturn(inlineScriptPattern + "\n");
+
+        Response response = sitemapResource.getPageData(headersMock, null, null, SITEMAP_NAME, SITEMAP_NAME, null,
+                false);
+
+        PageDTO pageDTO = (PageDTO) response.getEntity();
+        assertThat((Collection<?>) pageDTO.widgets, hasSize(3));
+        assertThat(pageDTO.widgets.getFirst().pattern, is("%d %%"));
+        assertThat(pageDTO.widgets.get(1).pattern, is("%s"));
+        assertThat(pageDTO.widgets.get(2).pattern, is("%s"));
+        assertThat(pageDTO.widgets.getFirst().item.stateDescription.getPattern(), is("%s"));
+    }
+
+    /**
+     * Returns the roles that may call a resource method. As in the REST API's role check, a role annotation on the
+     * method replaces the one on its class.
+     */
+    private static List<String> rolesAllowed(Method method) {
+        RolesAllowed rolesAllowed = method.getAnnotation(RolesAllowed.class);
+        if (rolesAllowed == null) {
+            rolesAllowed = method.getDeclaringClass().getAnnotation(RolesAllowed.class);
+        }
+        return rolesAllowed == null ? List.of() : List.of(rolesAllowed.value());
     }
 
     private void configureItemUIRegistryWithSubpages(State state1, State state2, State state3)

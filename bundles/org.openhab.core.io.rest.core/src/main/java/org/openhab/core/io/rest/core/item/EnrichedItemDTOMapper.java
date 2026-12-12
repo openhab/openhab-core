@@ -36,6 +36,7 @@ import org.openhab.core.library.types.DateTimeType;
 import org.openhab.core.transform.TransformationException;
 import org.openhab.core.transform.TransformationHelper;
 import org.openhab.core.transform.TransformationService;
+import org.openhab.core.transform.util.ItemDisplayStateUtil;
 import org.openhab.core.types.State;
 import org.openhab.core.types.StateDescription;
 import org.openhab.core.types.StateDescriptionFragmentBuilder;
@@ -50,6 +51,7 @@ import jakarta.ws.rs.core.UriBuilder;
  *
  * @author Dennis Nobel - Initial contribution
  * @author Jochen Hiller - Fix #473630 - handle optional dependency to TransformationHelper
+ * @author Dan Cunningham - Leave out transformation patterns for non-administrators
  */
 @NonNullByDefault
 public class EnrichedItemDTOMapper {
@@ -57,7 +59,8 @@ public class EnrichedItemDTOMapper {
     private static final Logger LOGGER = LoggerFactory.getLogger(EnrichedItemDTOMapper.class);
 
     /**
-     * Maps item into enriched item DTO object.
+     * Maps item into enriched item DTO object. A transformation pattern in the state description is reduced to its
+     * format part.
      *
      * @param item the item
      * @param drillDown defines whether the whole tree should be traversed or only direct members are considered
@@ -71,19 +74,46 @@ public class EnrichedItemDTOMapper {
      */
     public static EnrichedItemDTO map(Item item, boolean drillDown, @Nullable Predicate<Item> itemFilter,
             @Nullable UriBuilder uriBuilder, @Nullable Locale locale, @Nullable ZoneId zoneId) {
+        return map(item, drillDown, itemFilter, uriBuilder, locale, zoneId, false);
+    }
+
+    /**
+     * Maps item into enriched item DTO object.
+     *
+     * @param item the item
+     * @param drillDown defines whether the whole tree should be traversed or only direct members are considered
+     * @param itemFilter a predicate that filters items while traversing the tree (true means that an item is
+     *            considered, can be null)
+     * @param uriBuilder if present the URI builder contains one template that will be replaced by the specific item
+     *            name
+     * @param locale locale (can be null)
+     * @param zoneId time-zone id (can be null)
+     * @param includeTransformationPattern whether a transformation pattern stays whole in the state description.
+     *            Otherwise the pattern goes through {@link ItemDisplayStateUtil#withoutTransformation(String)}, which
+     *            keeps only the format part, for example {@code %s} of {@code MAP(en.map):%s}. The rest can contain the
+     *            script of an inline transformation, so only administrators should get it. The result of the
+     *            transformation is in the transformed state either way.
+     * @return item DTO object
+     * @since 5.3.0
+     */
+    public static EnrichedItemDTO map(Item item, boolean drillDown, @Nullable Predicate<Item> itemFilter,
+            @Nullable UriBuilder uriBuilder, @Nullable Locale locale, @Nullable ZoneId zoneId,
+            boolean includeTransformationPattern) {
         ItemDTO itemDTO = ItemDTOMapper.map(item);
-        return map(item, itemDTO, drillDown, itemFilter, uriBuilder, locale, zoneId, new ArrayList<>());
+        return map(item, itemDTO, drillDown, itemFilter, uriBuilder, locale, zoneId, includeTransformationPattern,
+                new ArrayList<>());
     }
 
     private static EnrichedItemDTO mapRecursive(Item item, @Nullable Predicate<Item> itemFilter,
-            @Nullable UriBuilder uriBuilder, @Nullable Locale locale, @Nullable ZoneId zoneId, List<Item> parents) {
+            @Nullable UriBuilder uriBuilder, @Nullable Locale locale, @Nullable ZoneId zoneId,
+            boolean includeTransformationPattern, List<Item> parents) {
         ItemDTO itemDTO = ItemDTOMapper.map(item);
-        return map(item, itemDTO, true, itemFilter, uriBuilder, locale, zoneId, parents);
+        return map(item, itemDTO, true, itemFilter, uriBuilder, locale, zoneId, includeTransformationPattern, parents);
     }
 
     private static EnrichedItemDTO map(Item item, ItemDTO itemDTO, boolean drillDown,
             @Nullable Predicate<Item> itemFilter, @Nullable UriBuilder uriBuilder, @Nullable Locale locale,
-            @Nullable ZoneId zoneId, List<Item> parents) {
+            @Nullable ZoneId zoneId, boolean includeTransformationPattern, List<Item> parents) {
         if (item instanceof GroupItem) {
             // only add as parent item if it is a group, otherwise duplicate memberships trigger false warnings
             parents.add(item);
@@ -113,7 +143,10 @@ public class EnrichedItemDTOMapper {
         Long lastStateChange = Optional.ofNullable(item.getLastStateChange()).map(zdt -> zdt.toInstant().toEpochMilli())
                 .orElse(null);
 
-        StateDescription stateDescription = considerTransformation(item.getStateDescription(locale));
+        StateDescription stateDescription = item.getStateDescription(locale);
+        if (!includeTransformationPattern) {
+            stateDescription = withoutTransformation(stateDescription);
+        }
 
         final String link;
         if (uriBuilder != null) {
@@ -141,8 +174,8 @@ public class EnrichedItemDTOMapper {
                                 "Recursive group membership found: {} is a member of {}, but it is also one of its ancestors.",
                                 member.getName(), groupItem.getName());
                     } else if (itemFilter == null || itemFilter.test(member)) {
-                        members.add(
-                                mapRecursive(member, itemFilter, uriBuilder, locale, zoneId, new ArrayList<>(parents)));
+                        members.add(mapRecursive(member, itemFilter, uriBuilder, locale, zoneId,
+                                includeTransformationPattern, new ArrayList<>(parents)));
                     }
                 }
                 memberDTOs = members.toArray(new EnrichedItemDTO[0]);
@@ -159,14 +192,15 @@ public class EnrichedItemDTOMapper {
         return enrichedItemDTO;
     }
 
-    private static @Nullable StateDescription considerTransformation(@Nullable StateDescription stateDescription) {
+    private static @Nullable StateDescription withoutTransformation(@Nullable StateDescription stateDescription) {
         if (stateDescription != null) {
             String pattern = stateDescription.getPattern();
             if (pattern != null) {
-                return TransformationHelper.isTransform(pattern)
-                        ? StateDescriptionFragmentBuilder.create(stateDescription).withPattern(pattern).build()
-                                .toStateDescription()
-                        : stateDescription;
+                String format = ItemDisplayStateUtil.withoutTransformation(pattern);
+                if (!format.equals(pattern)) {
+                    return StateDescriptionFragmentBuilder.create(stateDescription).withPattern(format).build()
+                            .toStateDescription();
+                }
             }
         }
         return stateDescription;

@@ -75,6 +75,7 @@ import org.openhab.core.semantics.ItemSemanticsProblem;
 import org.openhab.core.semantics.SemanticTagRegistry;
 import org.openhab.core.semantics.SemanticsPredicates;
 import org.openhab.core.semantics.SemanticsService;
+import org.openhab.core.transform.util.ItemDisplayStateUtil;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.State;
 import org.openhab.core.types.TypeParser;
@@ -148,6 +149,7 @@ import jakarta.ws.rs.core.UriInfo;
  * @author Wouter Born - Migrated to OpenAPI annotations
  * @author Mark Herwege - Added option to retrieve item groups with item REST call
  * @author Dan Cunningham - Serve only images with their stored MIME type
+ * @author Dan Cunningham - Leave out transformation scripts for non-administrators
  */
 @Component
 @JakartarsResource
@@ -159,6 +161,7 @@ import jakarta.ws.rs.core.UriInfo;
 @NonNullByDefault
 public class ItemResource implements RESTResource {
     private static final String REST_SOURCE = "org.openhab.core.io.rest";
+    private static final String STATE_DESCRIPTION_NAMESPACE = "stateDescription";
 
     /** The URI path to this resource */
     public static final String PATH_ITEMS = "items";
@@ -261,14 +264,18 @@ public class ItemResource implements RESTResource {
             @DefaultValue("false") @QueryParam("recursive") @Parameter(description = "get member items recursively") boolean recursive,
             @DefaultValue("false") @QueryParam("parents") @Parameter(description = "get parent group items recursively") boolean parents,
             @QueryParam("fields") @Parameter(description = "limit output to the given fields (comma separated)") @Nullable String fields,
-            @DefaultValue("false") @QueryParam("staticDataOnly") @Parameter(description = "provides a cacheable list of values not expected to change regularly and checks the If-Modified-Since header, all other parameters are ignored except \"metadata\"") boolean staticDataOnly) {
+            @DefaultValue("false") @QueryParam("staticDataOnly") @Parameter(description = "provides a cacheable list of values not expected to change regularly and checks the If-Modified-Since header, all other parameters are ignored except \"metadata\"") boolean staticDataOnly,
+            @Context SecurityContext securityContext) {
         final Locale locale = localeService.getLocale(language);
         final ZoneId zoneId = timeZoneProvider.getTimeZone();
         final Set<String> namespaces = splitAndFilterNamespaces(namespaceSelector, locale);
+        final boolean isAdmin = securityContext.isUserInRole(Role.ADMIN);
 
         final UriBuilder uriBuilder = uriBuilder(uriInfo, httpHeaders);
 
         if (staticDataOnly) {
+            // This list is cached with one Last-Modified for every user, so it leaves out transformation scripts for
+            // administrators too.
             if (lastModified != null) {
                 Response.ResponseBuilder responseBuilder = request.evaluatePreconditions(lastModified);
                 if (responseBuilder != null) {
@@ -280,8 +287,8 @@ public class ItemResource implements RESTResource {
             }
 
             Stream<EnrichedItemDTO> itemStream = getItems(type, tags).stream() //
-                    .map(item -> EnrichedItemDTOMapper.map(item, false, null, uriBuilder, locale, zoneId)) //
-                    .peek(dto -> addMetadata(dto, namespaces, null)) //
+                    .map(item -> EnrichedItemDTOMapper.map(item, false, null, uriBuilder, locale, zoneId, false)) //
+                    .peek(dto -> addMetadata(dto, namespaces, null, false)) //
                     .peek(dto -> dto.editable = isEditable(dto));
             itemStream = dtoMapper.limitToFields(itemStream,
                     "name,label,type,groupType,function,category,editable,groupNames,link,tags,metadata,commandDescription,stateDescription");
@@ -291,12 +298,12 @@ public class ItemResource implements RESTResource {
         }
 
         Stream<EnrichedItemDTO> itemStream = getItems(type, tags).stream() //
-                .map(item -> EnrichedItemDTOMapper.map(item, recursive, null, uriBuilder, locale, zoneId)) //
+                .map(item -> EnrichedItemDTOMapper.map(item, recursive, null, uriBuilder, locale, zoneId, isAdmin)) //
                 .peek(dto -> {
                     if (parents) {
-                        addParents(dto, uriInfo, httpHeaders, locale, zoneId);
+                        addParents(dto, uriInfo, httpHeaders, locale, zoneId, isAdmin);
                     }
-                }).peek(dto -> addMetadata(dto, namespaces, null)) //
+                }).peek(dto -> addMetadata(dto, namespaces, null, isAdmin)) //
                 .peek(dto -> dto.editable = isEditable(dto)) //
                 .peek(dto -> {
                     if (dto instanceof EnrichedGroupItemDTO enrichedGroupItemDTO) {
@@ -352,10 +359,12 @@ public class ItemResource implements RESTResource {
             @DefaultValue(".*") @QueryParam("metadata") @Parameter(description = "metadata selector - a comma separated list or a regular expression (returns all if no value given)") @Nullable String namespaceSelector,
             @DefaultValue("true") @QueryParam("recursive") @Parameter(description = "get member items if the item is a group item") boolean recursive,
             @DefaultValue("false") @QueryParam("parents") @Parameter(description = "get parent group items recursively") boolean parents,
-            @PathParam("itemName") @Parameter(description = "item name") String itemName) {
+            @PathParam("itemName") @Parameter(description = "item name") String itemName,
+            @Context SecurityContext securityContext) {
         final Locale locale = localeService.getLocale(language);
         final ZoneId zoneId = timeZoneProvider.getTimeZone();
         final Set<String> namespaces = splitAndFilterNamespaces(namespaceSelector, locale);
+        final boolean isAdmin = securityContext.isUserInRole(Role.ADMIN);
 
         // get item
         Item item = getItem(itemName);
@@ -363,11 +372,11 @@ public class ItemResource implements RESTResource {
         // if it exists
         if (item != null) {
             EnrichedItemDTO dto = EnrichedItemDTOMapper.map(item, recursive, null, uriBuilder(uriInfo, httpHeaders),
-                    locale, zoneId);
+                    locale, zoneId, isAdmin);
             if (parents) {
-                addParents(dto, uriInfo, httpHeaders, locale, zoneId);
+                addParents(dto, uriInfo, httpHeaders, locale, zoneId, isAdmin);
             }
-            addMetadata(dto, namespaces, null);
+            addMetadata(dto, namespaces, null, isAdmin);
             dto.editable = isEditable(dto);
             if (dto instanceof EnrichedGroupItemDTO enrichedGroupItemDTO) {
                 for (EnrichedItemDTO member : enrichedGroupItemDTO.members) {
@@ -1041,7 +1050,8 @@ public class ItemResource implements RESTResource {
     public Response getSemanticItem(final @Context UriInfo uriInfo, final @Context HttpHeaders httpHeaders,
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
             @PathParam("itemName") @Parameter(description = "item name") String itemName,
-            @PathParam("semanticClass") @Parameter(description = "semantic class") String semanticClassName) {
+            @PathParam("semanticClass") @Parameter(description = "semantic class") String semanticClassName,
+            @Context SecurityContext securityContext) {
         final Locale locale = localeService.getLocale(language);
         final ZoneId zoneId = timeZoneProvider.getTimeZone();
 
@@ -1057,7 +1067,7 @@ public class ItemResource implements RESTResource {
         }
 
         EnrichedItemDTO dto = EnrichedItemDTOMapper.map(foundItem, false, null, uriBuilder(uriInfo, httpHeaders),
-                locale, zoneId);
+                locale, zoneId, securityContext.isUserInRole(Role.ADMIN));
         dto.editable = isEditable(dto);
         return JSONResponse.createResponse(Status.OK, dto, null);
     }
@@ -1123,7 +1133,9 @@ public class ItemResource implements RESTResource {
      */
     private Response getItemResponse(final @Nullable UriBuilder uriBuilder, Status status, @Nullable Item item,
             Locale locale, ZoneId zoneId, @Nullable String errormessage) {
-        Object entity = null != item ? EnrichedItemDTOMapper.map(item, true, null, uriBuilder, locale, zoneId) : null;
+        // Only administrators can create or change Items, so the response keeps the transformation pattern.
+        Object entity = null != item ? EnrichedItemDTOMapper.map(item, true, null, uriBuilder, locale, zoneId, true)
+                : null;
         return JSONResponse.createResponse(status, entity, errormessage);
     }
 
@@ -1157,7 +1169,8 @@ public class ItemResource implements RESTResource {
         return items;
     }
 
-    private void addMetadata(EnrichedItemDTO dto, Set<String> namespaces, @Nullable Predicate<Metadata> filter) {
+    private void addMetadata(EnrichedItemDTO dto, Set<String> namespaces, @Nullable Predicate<Metadata> filter,
+            boolean includeTransformationPattern) {
         Map<String, Object> metadata = new HashMap<>();
         for (String namespace : namespaces) {
             MetadataKey key = new MetadataKey(namespace, dto.name);
@@ -1165,19 +1178,28 @@ public class ItemResource implements RESTResource {
             if (md != null && (filter == null || filter.test(md))) {
                 MetadataDTO mdDto = new MetadataDTO();
                 mdDto.value = md.getValue();
-                mdDto.config = md.getConfiguration().isEmpty() ? null : md.getConfiguration();
+                Map<String, Object> config = md.getConfiguration();
+                if (!includeTransformationPattern && STATE_DESCRIPTION_NAMESPACE.equals(namespace)
+                        && config.get("pattern") instanceof String pattern) {
+                    String format = ItemDisplayStateUtil.withoutTransformation(pattern);
+                    if (!format.equals(pattern)) {
+                        config = new HashMap<>(config);
+                        config.put("pattern", format);
+                    }
+                }
+                mdDto.config = config.isEmpty() ? null : config;
                 mdDto.editable = isEditable(key);
                 metadata.put(namespace, mdDto);
             }
         }
         if (dto instanceof EnrichedGroupItemDTO tO) {
             for (EnrichedItemDTO member : tO.members) {
-                addMetadata(member, namespaces, filter);
+                addMetadata(member, namespaces, filter, includeTransformationPattern);
             }
         }
         if (dto.parents != null) {
             for (EnrichedItemDTO parent : dto.parents) {
-                addMetadata(parent, namespaces, filter);
+                addMetadata(parent, namespaces, filter, includeTransformationPattern);
             }
         }
         if (!metadata.isEmpty()) {
@@ -1186,13 +1208,14 @@ public class ItemResource implements RESTResource {
         }
     }
 
-    private void addParents(EnrichedItemDTO dto, UriInfo uriInfo, HttpHeaders httpHeaders, Locale locale,
-            ZoneId zoneId) {
+    private void addParents(EnrichedItemDTO dto, UriInfo uriInfo, HttpHeaders httpHeaders, Locale locale, ZoneId zoneId,
+            boolean isAdmin) {
         dto.parents = dto.groupNames.stream() //
                 .map(groupName -> getItem(groupName)).filter(Objects::nonNull) //
                 .map(parentItem -> EnrichedItemDTOMapper.map(parentItem, false, null, uriBuilder(uriInfo, httpHeaders),
-                        locale, zoneId)) //
-                .peek(parentEnrichedItemDto -> addParents(parentEnrichedItemDto, uriInfo, httpHeaders, locale, zoneId)) //
+                        locale, zoneId, isAdmin)) //
+                .peek(parentEnrichedItemDto -> addParents(parentEnrichedItemDto, uriInfo, httpHeaders, locale, zoneId,
+                        isAdmin)) //
                 .toArray(size -> new EnrichedItemDTO[size]);
     }
 

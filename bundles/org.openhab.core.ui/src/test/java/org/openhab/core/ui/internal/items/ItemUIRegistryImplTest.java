@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
 
+import javax.measure.quantity.Length;
 import javax.measure.quantity.Temperature;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -111,6 +112,7 @@ import org.openhab.core.ui.items.ItemUIRegistry.WidgetLabelSource;
  * @author Laurent Garnier - Tests updated to consider multiple AND conditions + tests added for getVisiblity
  * @author Laurent Garnier - Tests added for getCategory
  * @author Mark Herwege - Implement sitemap registry
+ * @author Dan Cunningham - Tests for transformation patterns of Number items with a dimension
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -1159,6 +1161,46 @@ public class ItemUIRegistryImplTest {
         String unit = uiRegistry.getUnitForWidget(widgetMock);
 
         assertThat(unit, is(equalTo("°C")));
+    }
+
+    @Test
+    public void getFormatPatternKeepsTransformationOfNumberItemWithDimension() throws Exception {
+        NumberItem item = mock(NumberItem.class);
+        when(registryMock.getItem(ITEM_NAME)).thenReturn(item);
+        doReturn(Length.class).when(item).getDimension();
+
+        when(widgetMock.getLabel()).thenReturn("Label [JS(|input % n + 1):%.1f m]");
+        assertThat(uiRegistry.getFormatPattern(widgetMock), is("JS(|input % n + 1):%.1f m"));
+
+        when(widgetMock.getLabel()).thenReturn("Label [%.1f m]");
+        assertThat(uiRegistry.getFormatPattern(widgetMock), is("%.1f m"));
+
+        when(widgetMock.getLabel()).thenReturn("Label [MAP(x.map):%.1f m extra]");
+        assertThat(uiRegistry.getFormatPattern(widgetMock), is("MAP(x.map):%.1f m"));
+
+        when(widgetMock.getLabel()).thenReturn("Label [JS(|input * 2):]");
+        assertThat(uiRegistry.getFormatPattern(widgetMock), is("JS(|input * 2):"));
+    }
+
+    @Test
+    public void getUnitForWidgetIgnoresTransformationScript() throws Exception {
+        NumberItem item = mock(NumberItem.class);
+        when(registryMock.getItem(ITEM_NAME)).thenReturn(item);
+        doReturn(Length.class).when(item).getDimension();
+        when(item.getUnitSymbol()).thenReturn("m");
+
+        when(widgetMock.getLabel())
+                .thenReturn("Label [DSL(|transform(\"MAP\", \"x.map\", input + \"?key=SECRET\")):%s]");
+        assertThat(uiRegistry.getUnitForWidget(widgetMock), is(nullValue()));
+
+        when(widgetMock.getLabel()).thenReturn("Label [JS(|input * 2):%.1f km]");
+        assertThat(uiRegistry.getUnitForWidget(widgetMock), is("km"));
+
+        // Without a label, the pattern comes from the state description.
+        when(widgetMock.getLabel()).thenReturn(null);
+        when(item.getStateDescription()).thenReturn(StateDescriptionFragmentBuilder.create()
+                .withPattern("JS(|input + 'token-SECRET'):%s").build().toStateDescription());
+        assertThat(uiRegistry.getUnitForWidget(widgetMock), is(nullValue()));
     }
 
     @Test

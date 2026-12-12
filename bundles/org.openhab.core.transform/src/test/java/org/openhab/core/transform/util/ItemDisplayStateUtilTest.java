@@ -45,6 +45,7 @@ import org.osgi.framework.ServiceReference;
  * Unit tests for {@link ItemDisplayStateUtil}.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Tests for removing the transformation from a pattern
  */
 public class ItemDisplayStateUtilTest {
 
@@ -119,6 +120,24 @@ public class ItemDisplayStateUtilTest {
                 zoneId);
 
         assertThat(result, is("Active"));
+    }
+
+    @Test
+    public void withoutTransformationKeepsOnlyTheFormatPart() {
+        assertThat(ItemDisplayStateUtil.withoutTransformation("MAP(en.map):%s"), is("%s"));
+        assertThat(ItemDisplayStateUtil.withoutTransformation("JS(|input * 'secret'.length):%.1f kg"), is("%.1f kg"));
+        assertThat(ItemDisplayStateUtil.withoutTransformation("JS(|'secret' + input):%s\n"), is("%s"));
+        assertThat(ItemDisplayStateUtil.withoutTransformation("JS(|'secret' + input):%s\r\n"), is("%s"));
+        assertThat(ItemDisplayStateUtil.withoutTransformation("JS(|'secret'):"), is(""));
+        assertThat(ItemDisplayStateUtil.withoutTransformation("%.1f °C"), is("%.1f °C"));
+        // The match is on the second line, so the first line can be part of a script.
+        assertThat(ItemDisplayStateUtil
+                .withoutTransformation("JS(|var token='secret';\ninput > 0?send(input):fail(token)\n):%s"), is(""));
+        // The match is on the last line, whose end is part of the script.
+        assertThat(ItemDisplayStateUtil.withoutTransformation("JS(|var t = input;\nreturn f(t):'secret'"), is(""));
+        // The match starts the pattern, but the script goes on over the following lines.
+        assertThat(ItemDisplayStateUtil
+                .withoutTransformation("JS(|var t = input > 0 ? f(input):'secret';\nreturn t;\n):%s"), is(""));
     }
 
     @Test

@@ -39,6 +39,7 @@ import org.openhab.core.automation.Rule;
 import org.openhab.core.automation.RuleExecution;
 import org.openhab.core.automation.RuleManager;
 import org.openhab.core.automation.RuleRegistry;
+import org.openhab.core.automation.RuleStatusInfo;
 import org.openhab.core.automation.Trigger;
 import org.openhab.core.automation.dto.ActionDTO;
 import org.openhab.core.automation.dto.ActionDTOMapper;
@@ -112,6 +113,7 @@ import jakarta.ws.rs.core.UriInfo;
  * @author Markus Rathgeb - Use DTOs
  * @author Markus Rathgeb - Migrated to JAX-RS Whiteboard Specification
  * @author Wouter Born - Migrated to OpenAPI annotations
+ * @author Dan Cunningham - Keep rule configuration and error messages out of the user summary
  */
 @Component
 @JakartarsResource
@@ -211,11 +213,30 @@ public class RuleResource implements RESTResource {
         Stream<EnrichedRuleDTO> rules = ruleRegistry.stream().filter(p) // filter according to Predicates
                 .map(rule -> EnrichedRuleDTOMapper.map(rule, ruleManager, managedRuleProvider)); // map matching rules
         if (summary != null && summary) {
-            rules = dtoMapper.limitToFields(rules,
-                    "uid,templateUID,templateState,name,visibility,description,status,tags,configuration,editable");
+            String fields = "uid,templateUID,templateState,name,visibility,description,status,tags,editable";
+            if (securityContext.isUserInRole(Role.ADMIN)) {
+                // Only administrators get the configuration, since it holds the source of file-based rules and rule
+                // parameter values such as passwords.
+                fields += ",configuration";
+            } else {
+                rules = rules.map(RuleResource::removeStatusDescription);
+            }
+            rules = dtoMapper.limitToFields(rules, fields);
         }
 
         return Response.ok(new Stream2JSONInputStream(rules)).build();
+    }
+
+    /**
+     * Removes the status description, since for a rule that failed to start it is the error message, which can quote
+     * the rule's source or the configuration of its modules.
+     */
+    private static EnrichedRuleDTO removeStatusDescription(EnrichedRuleDTO rule) {
+        RuleStatusInfo status = rule.status;
+        if (status != null && status.getDescription() != null) {
+            rule.status = new RuleStatusInfo(status.getStatus(), status.getStatusDetail(), null, status.getDuration());
+        }
+        return rule;
     }
 
     @POST

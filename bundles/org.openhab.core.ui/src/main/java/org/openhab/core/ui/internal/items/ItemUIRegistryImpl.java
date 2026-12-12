@@ -651,10 +651,14 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
             }
 
             // remove last part of pattern, after unit, if it exists, as this is not valid and creates problems with
-            // updates
+            // updates. For a transformation, only the format part is cut, since a % in the script can look like a
+            // format.
             if (item instanceof NumberItem numberItem && numberItem.getDimension() != null) {
+                Matcher transformation = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern);
+                int formatStart = transformation.find() ? transformation.start(3) : 0;
                 Matcher m = FORMAT_PATTERN.matcher(pattern);
-                int matcherEnd = 0;
+                m.region(formatStart, pattern.length());
+                int matcherEnd = formatStart;
                 if (m.find() && m.group(1) == null) {
                     matcherEnd = m.end();
                 }
@@ -1928,6 +1932,10 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
                 // we require the item to define a dimension, otherwise no unit will be reported to the UIs.
                 if (item instanceof NumberItem numberItem && numberItem.getDimension() != null) {
                     String pattern = getFormatPattern(w);
+                    if (pattern != null) {
+                        // Takes the unit from the format part, since the rest of a transformation can contain a script.
+                        pattern = ItemDisplayStateUtil.withoutTransformation(pattern);
+                    }
                     if (pattern == null || pattern.isBlank()) {
                         // if no Label was assigned to the Widget we fallback to the items unit
                         return numberItem.getUnitSymbol();

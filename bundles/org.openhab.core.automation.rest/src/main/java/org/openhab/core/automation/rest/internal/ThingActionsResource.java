@@ -237,6 +237,12 @@ public class ThingActionsResource implements RESTResource {
             @PathParam("actionUid") @Parameter(description = "action type UID (including scope, separated by '.')") String actionTypeUid,
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
             @Parameter(description = "action inputs as map (parameter name as key / argument as value)") Map<String, Object> actionInputs) {
+        // Only the actions of this Thing may run here, since other action types are meant for rules, which only
+        // administrators can create.
+        if (!isActionOfThing(thingUID, actionTypeUid)) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+
         ActionType actionType = (ActionType) moduleTypeRegistry.get(actionTypeUid);
         if (actionType == null) {
             return Response.status(Response.Status.NOT_FOUND).build();
@@ -270,6 +276,18 @@ public class ThingActionsResource implements RESTResource {
             moduleHandlerFactory.ungetHandler(action, ruleUID, handler);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(e).build();
         }
+    }
+
+    private boolean isActionOfThing(String thingUID, String actionTypeUid) {
+        @Nullable
+        Map<String, List<String>> actionsByScope;
+        try {
+            actionsByScope = thingActionsMap.get(new ThingUID(thingUID));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        return actionsByScope != null
+                && actionsByScope.values().stream().anyMatch(actionUIDs -> actionUIDs.contains(actionTypeUid));
     }
 
     private @Nullable String getScope(ThingActions actions) {

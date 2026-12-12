@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.auth.Role;
 import org.openhab.core.io.rest.RESTConstants;
 import org.openhab.core.io.rest.RESTResource;
 import org.osgi.service.component.annotations.Component;
@@ -39,7 +40,9 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.security.RolesAllowed;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
@@ -62,6 +65,7 @@ import jakarta.ws.rs.core.Response;
 @JakartarsApplicationSelect("(" + JakartarsWhiteboardConstants.JAKARTA_RS_NAME + "=" + RESTConstants.JAX_RS_NAME + ")")
 @JSONRequired
 @Path(LogHandler.PATH_LOG)
+@RolesAllowed({ Role.USER, Role.ADMIN })
 @Produces(MediaType.APPLICATION_JSON)
 @Tag(name = LogHandler.PATH_LOG)
 @NonNullByDefault
@@ -97,8 +101,10 @@ public class LogHandler implements RESTResource {
     }
 
     @GET
+    @RolesAllowed({ Role.ADMIN })
     @Operation(operationId = "getLastLogMessagesForFrontend", summary = "Returns the last logged frontend messages. The amount is limited to the "
-            + LogConstants.LOG_BUFFER_LIMIT + " last entries.")
+            + LogConstants.LOG_BUFFER_LIMIT
+            + " last entries.", security = { @SecurityRequirement(name = "oauth2", scopes = { "admin" }) })
 
     public Response getLastLogs(@DefaultValue(LogConstants.LOG_BUFFER_LIMIT
             + "") @QueryParam("limit") @Parameter(name = "limit", schema = @Schema(implementation = Integer.class, minimum = "1", maximum = ""
