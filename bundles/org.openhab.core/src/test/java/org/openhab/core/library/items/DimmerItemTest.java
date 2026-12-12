@@ -13,12 +13,14 @@
 package org.openhab.core.library.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.math.BigDecimal;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.items.Item;
+import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
@@ -85,5 +87,14 @@ public class DimmerItemTest {
     public void testAcceptedStates() {
         DimmerItem item = new DimmerItem("test");
         StateUtil.testAcceptedStates(item);
+    }
+
+    @Test
+    public void convertsOnlyAcceptedDimmerStates() {
+        DimmerItem item = createDimmerItem(PercentType.ZERO);
+        assertEquals(PercentType.HUNDRED, item.normalizeState(OnOffType.ON));
+        assertEquals(new PercentType(75), item.normalizeState(new HSBType("23,42,75")));
+        assertNull(item.normalizeState(new DecimalType(50)));
+        assertEquals(PercentType.ZERO, item.getState());
     }
 }

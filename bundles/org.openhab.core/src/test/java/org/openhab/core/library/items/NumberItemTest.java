@@ -14,6 +14,7 @@ package org.openhab.core.library.items;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -79,6 +80,16 @@ public class NumberItemTest {
     /*
      * State handling
      */
+    @Test
+    public void convertsHistoricalTemperatureWithoutUpdatingTheItem() {
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
+        item.setState(new QuantityType<>("23 °C"));
+
+        assertThat(item.normalizeState(new QuantityType<>("68 °F")), is(new QuantityType<>("20 °C")));
+        assertNull(item.normalizeState(new QuantityType<>("1 kg")));
+        assertThat(item.getState(), is(new QuantityType<>("23 °C")));
+    }
+
     @Test
     public void testUndefType() {
         NumberItem item = new NumberItem(ITEM_NAME);
@@ -280,9 +291,20 @@ public class NumberItemTest {
     public void testMiredToKelvin() {
         NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
         item.addedMetadata(getUnitMetadata(Units.KELVIN));
+        assertNull(item.normalizeState(new QuantityType<>("0 mired")));
         item.setState(new QuantityType<>("370 mired"));
 
         assertThat(item.getState().format("%.0f K"), is("2703 K"));
+    }
+
+    @SuppressWarnings("null")
+    @Test
+    public void normalizesLargeDecimalWithoutLosingPrecision() {
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
+        item.addedMetadata(getUnitMetadata(Units.KELVIN));
+        DecimalType value = new DecimalType("1e400");
+
+        assertThat(item.normalizeState(value), is(new QuantityType<>(value.toBigDecimal(), Units.KELVIN)));
     }
 
     @SuppressWarnings("null")

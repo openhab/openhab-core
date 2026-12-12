@@ -78,44 +78,57 @@ public class ColorItem extends DimmerItem {
 
     @Override
     public void setState(State state, @Nullable String source) {
-        if (isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
-            State currentState = this.state;
-
-            if (currentState instanceof HSBType hsbType) {
-                DecimalType hue = hsbType.getHue();
-                PercentType saturation = hsbType.getSaturation();
-                // we map ON/OFF values to dark/bright, so that the hue and saturation values are not changed
-                if (state == OnOffType.OFF) {
-                    applyState(new HSBType(hue, saturation, PercentType.ZERO), source);
-                } else if (state == OnOffType.ON) {
-                    applyState(new HSBType(hue, saturation, PercentType.HUNDRED), source);
-                } else if (state instanceof PercentType percentType && !(state instanceof HSBType)) {
-                    applyState(new HSBType(hue, saturation, percentType), source);
-                } else if (state instanceof DecimalType decimalType && !(state instanceof HSBType)) {
-                    applyState(
-                            new HSBType(hue, saturation,
-                                    new PercentType(decimalType.toBigDecimal().multiply(BigDecimal.valueOf(100)))),
-                            source);
-                } else {
-                    applyState(state, source);
-                }
-            } else {
-                // try conversion
-                State convertedState = state.as(HSBType.class);
-                if (convertedState != null) {
-                    applyState(convertedState, source);
-                } else {
-                    applyState(state, source);
-                }
-            }
+        State convertedState = convertColorState(state, this.state instanceof HSBType color ? color : null);
+        if (convertedState != null) {
+            applyState(convertedState, source);
         } else {
             logSetTypeError(state);
         }
     }
 
+    /**
+     * Normalizes a historical color without borrowing hue or saturation from the live state.
+     */
+    @Override
+    public @Nullable State normalizeState(State state) {
+        return convertColorState(state, null);
+    }
+
+    /**
+     * Normalizes a color update using the supplied color as context for brightness-only states.
+     *
+     * @since 5.3
+     */
+    public @Nullable State convertColorState(State state, @Nullable HSBType currentColor) {
+        if (!isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
+            return null;
+        }
+        if (currentColor == null) {
+            State convertedState = state.as(HSBType.class);
+            return convertedState != null ? convertedState : state;
+        }
+        if (state instanceof HSBType) {
+            return state;
+        }
+        PercentType brightness;
+        if (state == OnOffType.OFF) {
+            brightness = PercentType.ZERO;
+        } else if (state == OnOffType.ON) {
+            brightness = PercentType.HUNDRED;
+        } else if (state instanceof PercentType percentType) {
+            brightness = percentType;
+        } else if (state instanceof DecimalType decimalType) {
+            brightness = new PercentType(decimalType.toBigDecimal().multiply(BigDecimal.valueOf(100)));
+        } else {
+            return state;
+        }
+        return new HSBType(currentColor.getHue(), currentColor.getSaturation(), brightness);
+    }
+
     @Override
     public void setTimeSeries(TimeSeries timeSeries) {
-        if (timeSeries.getStates().allMatch(s -> s.state() instanceof HSBType)) {
+        // Keep brightness-only states intact so persistence can use the color at their timestamp.
+        if (timeSeries.getStates().allMatch(s -> s.state() instanceof PercentType || s.state() instanceof OnOffType)) {
             applyTimeSeries(timeSeries);
         } else {
             logSetTypeError(timeSeries);

@@ -23,9 +23,11 @@ import static org.openhab.core.persistence.extensions.TestPersistenceService.*;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
+import java.util.stream.StreamSupport;
 
 import javax.measure.quantity.Temperature;
 
@@ -49,8 +51,11 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.ItemUtil;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.dimension.EnergyPrice;
+import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.types.ArithmeticGroupFunction;
 import org.openhab.core.library.types.DecimalType;
+import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.CurrencyUnits;
 import org.openhab.core.library.unit.SIUnits;
@@ -3647,6 +3652,39 @@ public class PersistenceExtensionsTest {
     }
 
     @Test
+    public void testPersistUntypedEmptyGroupDoesNotInferATypeFromAString() {
+        ZonedDateTime now = ZonedDateTime.now();
+        createTestCachedValuesPersistenceService(now, 0, 0);
+        GroupItem group = new GroupItem("UntypedGroup");
+
+        PersistenceExtensions.persist(group, now, "ON", TestCachedValuesPersistenceService.ID);
+
+        verify(persistenceManagerMock, never()).handleExternalPersistenceDataChange(any(), eq(group));
+    }
+
+    @Test
+    public void testPersistHistoricalDimmerState() {
+        ZonedDateTime now = ZonedDateTime.now();
+        ZonedDateTime timestamp = now.minusMinutes(30);
+        createTestCachedValuesPersistenceService(now, 0, 0);
+        DimmerItem dimmer = new DimmerItem("HistoricalDimmer");
+        dimmer.setState(PercentType.ZERO);
+
+        PersistenceExtensions.persist(dimmer, timestamp, "ON", TestCachedValuesPersistenceService.ID);
+        PersistenceExtensions.persist(dimmer, timestamp, new DecimalType(50), TestCachedValuesPersistenceService.ID);
+        TimeSeries invalidReplacement = new TimeSeries(Policy.REPLACE);
+        invalidReplacement.add(timestamp.toInstant(), new DecimalType(50));
+        PersistenceExtensions.persist(dimmer, invalidReplacement, TestCachedValuesPersistenceService.ID);
+
+        HistoricItem record = PersistenceExtensions.persistedState(dimmer, timestamp,
+                TestCachedValuesPersistenceService.ID);
+        assertNotNull(record);
+        assertThat(record.getState(), is(PercentType.HUNDRED));
+        assertThat(dimmer.getState(), is(PercentType.ZERO));
+        verify(persistenceManagerMock).handleExternalPersistenceDataChange(any(), eq(dimmer));
+    }
+
+    @Test
     public void testPersistStateAtTime() {
         ZonedDateTime now = ZonedDateTime.now();
         int historicHours = 27;
@@ -3671,6 +3709,28 @@ public class PersistenceExtensionsTest {
                 TestCachedValuesPersistenceService.ID);
         assertNotNull(historicItem);
         assertThat(historicItem.getState(), is(STATE));
+    }
+
+    @Test
+    public void testPersistTimeSeriesSkipsOnlyRejectedDimmerStates() {
+        ZonedDateTime now = ZonedDateTime.now();
+        createTestCachedValuesPersistenceService(now, 0, 0);
+        DimmerItem dimmer = new DimmerItem("HistoricalDimmer");
+        dimmer.setState(PercentType.ZERO);
+        TimeSeries series = new TimeSeries(Policy.ADD);
+        series.add(now.minusMinutes(3).toInstant(), OnOffType.ON);
+        series.add(now.minusMinutes(2).toInstant(), new DecimalType(50));
+        series.add(now.minusMinutes(1).toInstant(), new PercentType(75));
+
+        PersistenceExtensions.persist(dimmer, series, TestCachedValuesPersistenceService.ID);
+
+        var records = PersistenceExtensions.getAllStatesBetween(dimmer, now.minusMinutes(4), now,
+                TestCachedValuesPersistenceService.ID);
+        assertNotNull(records);
+        assertThat(StreamSupport.stream(records.spliterator(), false).map(HistoricItem::getState).toList(),
+                is(List.of(PercentType.HUNDRED, new PercentType(75))));
+        assertThat(dimmer.getState(), is(PercentType.ZERO));
+        verify(persistenceManagerMock).handleExternalPersistenceDataChange(any(), eq(dimmer));
     }
 
     @Test

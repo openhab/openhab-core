@@ -48,10 +48,15 @@ import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.library.items.ColorItem;
 import org.openhab.core.library.items.NumberItem;
+import org.openhab.core.library.items.RollershutterItem;
 import org.openhab.core.library.items.StringItem;
 import org.openhab.core.library.types.DecimalType;
+import org.openhab.core.library.types.HSBType;
+import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.StringType;
+import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.persistence.FilterCriteria;
 import org.openhab.core.persistence.HistoricItem;
 import org.openhab.core.persistence.ModifiablePersistenceService;
@@ -524,6 +529,133 @@ public class PersistenceManagerTest {
 
         // verify new restore future is properly created
         inOrder.verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time5));
+    }
+
+    @Test
+    public void normalizesTimeSeriesPublishedByRollershutter() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        RollershutterItem shutter = new RollershutterItem("HistoricalShutter");
+        shutter.addTimeSeriesListener(manager);
+        ZonedDateTime now = ZonedDateTime.now();
+        ZonedDateTime first = now.minusMinutes(3);
+        ZonedDateTime last = now.minusMinutes(1);
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(first.toInstant(), UpDownType.DOWN);
+        series.add(last.toInstant(), new PercentType(75));
+
+        shutter.setTimeSeries(series);
+
+        verify(service, timeout(1000)).store(shutter, first, PercentType.HUNDRED);
+        verify(service, timeout(1000)).store(shutter, last, new PercentType(75));
+    }
+
+    @Test
+    public void bindingTimeSeriesPersistsUndefinedAsNull() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+        StringItem item = new StringItem("HistoricalString");
+        ZonedDateTime timestamp = ZonedDateTime.now().minusMinutes(1);
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(timestamp.toInstant(), UnDefType.UNDEF);
+
+        manager.timeSeriesUpdated(item, series);
+
+        verify(service, timeout(1000)).store(item, timestamp, UnDefType.NULL);
+    }
+
+    @Test
+    public void historicalBrightnessUsesPreviouslyPersistedColor() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+        ColorItem color = new ColorItem("HistoricalColor");
+        color.addTimeSeriesListener(manager);
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.build()).thenReturn(service);
+        ZonedDateTime timestamp = ZonedDateTime.now().minusMinutes(1);
+        service.store(color, timestamp.minusMinutes(1), new HSBType("23,42,75"));
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(timestamp.toInstant(), new PercentType(50));
+
+        color.setTimeSeries(series);
+
+        verify(service, timeout(1000)).store(color, timestamp, new HSBType("23,42,50"));
+    }
+
+    @Test
+    public void historicalBrightnessUsesEarlierColorInSameSeries() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+        ColorItem color = new ColorItem("HistoricalColor");
+        color.addTimeSeriesListener(manager);
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.build()).thenReturn(service);
+        ZonedDateTime timestamp = ZonedDateTime.now().minusMinutes(1);
+        HSBType red = new HSBType("0,100,75");
+        service.store(color, timestamp.minusMinutes(2), new HSBType("240,100,75"));
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(timestamp.minusMinutes(1).toInstant(), red);
+        series.add(timestamp.toInstant(), new PercentType(50));
+
+        color.setTimeSeries(series);
+
+        verify(service, timeout(1000)).store(color, timestamp.minusMinutes(1), red);
+        verify(service, timeout(1000)).store(color, timestamp, new HSBType("0,100,50"));
+    }
+
+    @Test
+    public void historicalBrightnessUsesNewerPersistedColorInAddSeries() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+        ColorItem color = new ColorItem("HistoricalColor");
+        color.addTimeSeriesListener(manager);
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.build()).thenReturn(service);
+        ZonedDateTime timestamp = ZonedDateTime.now().minusMinutes(1);
+        HSBType red = new HSBType("0,100,75");
+        service.store(color, timestamp.minusSeconds(30), new HSBType("240,100,75"));
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(timestamp.minusMinutes(1).toInstant(), red);
+        series.add(timestamp.toInstant(), new PercentType(50));
+
+        color.setTimeSeries(series);
+
+        verify(service, timeout(1000)).store(color, timestamp.minusMinutes(1), red);
+        verify(service, timeout(1000)).store(color, timestamp, new HSBType("240,100,50"));
+    }
+
+    @Test
+    public void historicalBrightnessFallsBackWhenColorQueryFails() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+        ColorItem color = new ColorItem("HistoricalColor");
+        color.addTimeSeriesListener(manager);
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.build()).thenReturn(service);
+        doReturn(null).when(service).query(any(FilterCriteria.class), isNull());
+        ZonedDateTime timestamp = ZonedDateTime.now().minusMinutes(1);
+        TimeSeries series = new TimeSeries(TimeSeries.Policy.ADD);
+        series.add(timestamp.toInstant(), new PercentType(50));
+        HSBType red = new HSBType("0,100,75");
+        series.add(timestamp.plusSeconds(10).toInstant(), red);
+
+        color.setTimeSeries(series);
+
+        verify(service, timeout(1000)).store(color, timestamp, new HSBType("0,0,50"));
+        verify(service, timeout(1000)).store(color, timestamp.plusSeconds(10), red);
     }
 
     @Test

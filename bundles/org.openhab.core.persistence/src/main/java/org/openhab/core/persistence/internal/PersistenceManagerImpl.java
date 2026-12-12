@@ -13,12 +13,14 @@
 package org.openhab.core.persistence.internal;
 
 import static org.openhab.core.persistence.FilterCriteria.Ordering.ASCENDING;
+import static org.openhab.core.persistence.FilterCriteria.Ordering.DESCENDING;
 import static org.openhab.core.persistence.strategy.PersistenceStrategy.Globals.*;
 
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -46,6 +48,11 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.ItemRegistryChangeListener;
 import org.openhab.core.items.StateChangeListener;
 import org.openhab.core.items.TimeSeriesListener;
+import org.openhab.core.library.items.ColorItem;
+import org.openhab.core.library.items.HistoricalStateConverter;
+import org.openhab.core.library.types.HSBType;
+import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.PercentType;
 import org.openhab.core.persistence.FilterCriteria;
 import org.openhab.core.persistence.HistoricItem;
 import org.openhab.core.persistence.ModifiablePersistenceService;
@@ -360,7 +367,6 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
     @Override
     public void timeSeriesUpdated(Item item, TimeSeries timeSeries) {
         if (timeSeries.size() == 0) {
-            // discard empty time series
             return;
         }
         persistenceServiceContainers.values().stream()
@@ -371,13 +377,33 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                         .distinct().filter(itemConfig -> appliesToItem(itemConfig, item)).forEach(itemConfig -> {
                             ModifiablePersistenceService service = (ModifiablePersistenceService) container
                                     .getPersistenceService();
+                            String alias = container.getAlias(item);
+                            var entries = new ArrayList<TimeSeries.Entry>();
+                            TimeSeries.Entry previousColor = null;
+                            for (var entry : timeSeries.getStates().toList()) {
+                                State converted = normalizeTimeSeriesState(service, item, entry, alias, previousColor,
+                                        timeSeries.getPolicy());
+                                if (converted == null) {
+                                    logger.warn("Cannot persist state '{}' for item '{}' at '{}'.", entry.state(),
+                                            item.getName(), entry.timestamp());
+                                } else {
+                                    var normalizedEntry = new TimeSeries.Entry(entry.timestamp(), converted);
+                                    entries.add(normalizedEntry);
+                                    if (converted instanceof HSBType) {
+                                        previousColor = normalizedEntry;
+                                    }
+                                }
+                            }
+                            if (entries.isEmpty()) {
+                                return;
+                            }
                             // remove old values if replace selected
                             if (timeSeries.getPolicy() == TimeSeries.Policy.REPLACE) {
                                 ZonedDateTime begin = timeSeries.getBegin().atZone(ZoneId.systemDefault());
                                 ZonedDateTime end = timeSeries.getEnd().atZone(ZoneId.systemDefault());
                                 FilterCriteria removeFilter = new FilterCriteria().setItemName(item.getName())
                                         .setBeginDate(begin).setEndDate(end);
-                                service.remove(removeFilter, container.getAlias(item));
+                                service.remove(removeFilter, alias);
                                 ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
                                 if (forecastJob != null && forecastJob.getScheduledTime().isAfter(begin)
                                         && forecastJob.getScheduledTime().isBefore(end)) {
@@ -386,11 +412,13 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                 }
                             }
                             // store time series
-                            timeSeries.getStates().forEach(e -> service.store(item,
-                                    e.timestamp().atZone(ZoneId.systemDefault()), e.state(), container.getAlias(item)));
+                            entries.forEach(entry -> {
+                                ZonedDateTime timestamp = entry.timestamp().atZone(ZoneId.systemDefault());
+                                service.store(item, timestamp, entry.state(), alias);
+                            });
                             // update item states in the future
                             Instant now = Instant.now();
-                            timeSeries.getStates().filter(s -> s.timestamp().isAfter(now)).findFirst().ifPresent(s -> {
+                            entries.stream().filter(s -> s.timestamp().isAfter(now)).findFirst().ifPresent(s -> {
                                 ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
                                 if (forecastJob == null || forecastJob.getScheduledTime()
                                         .isAfter(s.timestamp().atZone(ZoneId.systemDefault()))) {
@@ -399,7 +427,7 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                             });
                             // update current item state if last entry in the past in time series is after last update
                             // of item
-                            timeSeries.getStates().filter(s -> s.timestamp().isBefore(now))
+                            entries.stream().filter(s -> s.timestamp().isBefore(now))
                                     .max(Comparator.comparing(TimeSeries.Entry::timestamp)).ifPresent(s -> {
                                         ZonedDateTime lastStateUpdate = item.getLastStateUpdate();
                                         ZonedDateTime timestamp = s.timestamp().atZone(ZoneId.systemDefault());
@@ -408,6 +436,38 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                         }
                                     });
                         }));
+    }
+
+    private @Nullable State normalizeTimeSeriesState(ModifiablePersistenceService service, Item item,
+            TimeSeries.Entry entry, @Nullable String alias, TimeSeries.@Nullable Entry previousColor,
+            TimeSeries.Policy policy) {
+        State state = entry.state();
+        if (item instanceof ColorItem color
+                && (state instanceof OnOffType || (state instanceof PercentType && !(state instanceof HSBType)))) {
+            if ((previousColor == null || policy == TimeSeries.Policy.ADD)
+                    && service instanceof QueryablePersistenceService queryable) {
+                ZonedDateTime timestamp = entry.timestamp().minusNanos(1).atZone(ZoneId.systemDefault());
+                FilterCriteria filter = new FilterCriteria().setItemName(item.getName()).setEndDate(timestamp)
+                        .setOrdering(DESCENDING).setPageSize(1);
+                var history = safeCaller.create(queryable, QueryablePersistenceService.class).build().query(filter,
+                        alias);
+                if (history != null) {
+                    var previous = history.iterator();
+                    if (previous.hasNext()) {
+                        var historical = previous.next();
+                        if (historical.getState() instanceof HSBType historicalColor && (previousColor == null
+                                || historical.getTimestamp().toInstant().isAfter(previousColor.timestamp()))) {
+                            return color.convertColorState(state, historicalColor);
+                        }
+                    }
+                }
+            }
+            if (previousColor != null && previousColor.state() instanceof HSBType seriesColor) {
+                return color.convertColorState(state, seriesColor);
+            }
+        }
+        State converted = HistoricalStateConverter.convert(item, state);
+        return converted == UnDefType.UNDEF ? UnDefType.NULL : converted;
     }
 
     @Override
