@@ -53,7 +53,7 @@ public class CommunityBundleAddonHandler extends MarketplaceBundleInstaller impl
     private final ScheduledExecutorService scheduler = ThreadPoolManager
             .getScheduledPool(ThreadPoolManager.THREAD_POOL_NAME_COMMON);
     private final BundleContext bundleContext;
-    private boolean isReady = false;
+    private volatile boolean isReady = false;
 
     @Activate
     public CommunityBundleAddonHandler(BundleContext bundleContext) {

@@ -63,7 +63,7 @@ public class CommunityKarafAddonHandler implements MarketplaceAddonHandler {
             .getScheduledPool(ThreadPoolManager.THREAD_POOL_NAME_COMMON);
     private final KarService karService;
 
-    private boolean isReady = false;
+    private volatile boolean isReady = false;
 
     @Activate
     public CommunityKarafAddonHandler(@Reference KarService karService) {
