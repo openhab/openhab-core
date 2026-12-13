@@ -563,7 +563,12 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
         if (!isSignupMode()) {
             throw new AuthenticationException("The first user account has already been created");
         }
-        User user = userRegistry.register(username, password, Set.of(Role.ADMIN));
+        User user;
+        try {
+            user = userRegistry.register(username, password, Set.of(Role.ADMIN));
+        } catch (IllegalArgumentException e) {
+            throw new AuthenticationException(e.getMessage());
+        }
         logger.info("First user account created: {}", username);
         return user;
     }

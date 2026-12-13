@@ -236,6 +236,9 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
 
     @Override
     public User register(String username, String password, Set<String> roles) {
+        if (password == null || password.isEmpty()) {
+            throw new IllegalArgumentException("Password must not be empty");
+        }
         String passwordSalt = generateSalt(KEY_LENGTH / 8).get();
         String passwordHash = hash(password, passwordSalt, PASSWORD_ITERATIONS).get();
         ManagedUser user = new ManagedUser(username, passwordSalt, passwordHash);
@@ -326,6 +329,10 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
     public void changePassword(User user, String newPassword) {
         if (!(user instanceof ManagedUser)) {
             throw new IllegalArgumentException("User is not managed: " + user.getName());
+        }
+
+        if (newPassword == null || newPassword.isEmpty()) {
+            throw new IllegalArgumentException("Password must not be empty");
         }
 
         ManagedUser managedUser = (ManagedUser) user;

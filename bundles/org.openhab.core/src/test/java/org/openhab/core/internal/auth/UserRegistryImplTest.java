@@ -369,6 +369,22 @@ public class UserRegistryImplTest {
     }
 
     @Test
+    public void registerWithEmptyPasswordThrows() {
+        assertThrows(IllegalArgumentException.class,
+                () -> registry.register("testuser", "", Set.of(Role.USER)));
+    }
+
+    @Test
+    public void changePasswordToEmptyPasswordThrows() throws Exception {
+        User user = registry.register("testuser", "oldpass", Set.of(Role.USER));
+        registry.added(managedProviderMock, user);
+
+        assertThrows(IllegalArgumentException.class, () -> registry.changePassword(user, ""));
+
+        registry.authenticate(new UsernamePasswordCredentials("testuser", "oldpass"));
+    }
+
+    @Test
     public void changePasswordOnNonManagedUserThrows() {
         org.openhab.core.auth.GenericUser genericUser = new org.openhab.core.auth.GenericUser("testuser",
                 Set.of(Role.USER));
