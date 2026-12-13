@@ -58,12 +58,22 @@ public class ItemEventFactoryTest {
     private static final String ITEM_COMMAND_EVENT_TYPE = ItemCommandEvent.TYPE;
     private static final String ITEM_STATE_EVENT_TYPE = ItemStateEvent.TYPE;
     private static final String ITEM_STATE_PREDICTED_EVENT_TYPE = ItemStatePredictedEvent.TYPE;
+    private static final String ITEM_STATE_UPDATED_EVENT_TYPE = ItemStateUpdatedEvent.TYPE;
+    private static final String GROUP_STATE_UPDATED_EVENT_TYPE = GroupStateUpdatedEvent.TYPE;
+    private static final String ITEM_TIME_SERIES_EVENT_TYPE = ItemTimeSeriesEvent.TYPE;
+    private static final String ITEM_TIME_SERIES_UPDATED_EVENT_TYPE = ItemTimeSeriesUpdatedEvent.TYPE;
     private static final String ITEM_ADDED_EVENT_TYPE = ItemAddedEvent.TYPE;
     private static final String GROUPITEM_CHANGED_EVENT_TYPE = GroupItemStateChangedEvent.TYPE;
 
     private static final String ITEM_COMMAND_EVENT_TOPIC = "openhab/items/" + ITEM_NAME + "/command";
     private static final String ITEM_STATE_EVENT_TOPIC = "openhab/items/" + ITEM_NAME + "/state";
     private static final String ITEM_STATE_PREDICTED_EVENT_TOPIC = "openhab/items/" + ITEM_NAME + "/statepredicted";
+    private static final String ITEM_STATE_UPDATED_EVENT_TOPIC = "openhab/items/" + ITEM_NAME + "/stateupdated";
+    private static final String GROUP_STATE_UPDATED_EVENT_TOPIC = "openhab/items/" + GROUP_NAME + "/" + ITEM_NAME
+            + "/stateupdated";
+    private static final String ITEM_TIME_SERIES_EVENT_TOPIC = "openhab/items/" + ITEM_NAME + "/timeseries";
+    private static final String ITEM_TIME_SERIES_UPDATED_EVENT_TOPIC = "openhab/items/" + ITEM_NAME
+            + "/timeseriesupdated";
     private static final String ITEM_ADDED_EVENT_TOPIC = "openhab/items/" + ITEM_NAME + "/added";
     private static final String GROUPITEM_STATE_CHANGED_EVENT_TOPIC = "openhab/items/" + GROUP_NAME + "/" + ITEM_NAME
             + "/statechanged";
@@ -156,7 +166,7 @@ public class ItemEventFactoryTest {
         assertEquals(ITEM_STATE_CHANGED_EVENT_PAYLOAD, groupItemStateChangedEvent.getPayload());
         assertEquals(GROUP_NAME, groupItemStateChangedEvent.getItemName());
         assertEquals(ITEM_NAME, groupItemStateChangedEvent.getMemberName());
-        assertNull(groupItemStateChangedEvent.getSource());
+        assertEquals(SOURCE, groupItemStateChangedEvent.getSource());
         assertEquals(NEW_ITEM_STATE, groupItemStateChangedEvent.getItemState());
         assertEquals(ITEM_STATE, groupItemStateChangedEvent.getOldItemState());
     }
@@ -178,6 +188,18 @@ public class ItemEventFactoryTest {
     }
 
     @Test
+    public void testCreateEventItemStateUpdatedEventKeepsSource() throws Exception {
+        Event event = factory.createEvent(ITEM_STATE_UPDATED_EVENT_TYPE, ITEM_STATE_UPDATED_EVENT_TOPIC,
+                ITEM_STATE_EVENT_PAYLOAD, SOURCE);
+
+        assertEquals(ItemStateUpdatedEvent.class, event.getClass());
+        ItemStateUpdatedEvent itemStateUpdatedEvent = (ItemStateUpdatedEvent) event;
+        assertEquals(ITEM_NAME, itemStateUpdatedEvent.getItemName());
+        assertEquals(SOURCE, itemStateUpdatedEvent.getSource());
+        assertEquals(ITEM_STATE, itemStateUpdatedEvent.getItemState());
+    }
+
+    @Test
     public void testCreateEventItemStatePredictedEventOnOffType() throws Exception {
         Event event = factory.createEvent(ITEM_STATE_PREDICTED_EVENT_TYPE, ITEM_STATE_PREDICTED_EVENT_TOPIC,
                 ITEM_STATE_PREDICTED_EVENT_PAYLOAD, SOURCE);
@@ -188,8 +210,44 @@ public class ItemEventFactoryTest {
         assertEquals(ITEM_STATE_PREDICTED_EVENT_TOPIC, itemStatePredictedEvent.getTopic());
         assertEquals(ITEM_STATE_PREDICTED_EVENT_PAYLOAD, itemStatePredictedEvent.getPayload());
         assertEquals(ITEM_NAME, itemStatePredictedEvent.getItemName());
+        assertEquals(SOURCE, itemStatePredictedEvent.getSource());
         assertEquals(OnOffType.class, itemStatePredictedEvent.getPredictedState().getClass());
         assertEquals(ITEM_STATE, itemStatePredictedEvent.getPredictedState());
+    }
+
+    @Test
+    public void testCreateEventGroupStateUpdatedEventKeepsSource() throws Exception {
+        Event event = factory.createEvent(GROUP_STATE_UPDATED_EVENT_TYPE, GROUP_STATE_UPDATED_EVENT_TOPIC,
+                ITEM_STATE_EVENT_PAYLOAD, SOURCE);
+
+        assertEquals(GroupStateUpdatedEvent.class, event.getClass());
+        GroupStateUpdatedEvent groupStateUpdatedEvent = (GroupStateUpdatedEvent) event;
+        assertEquals(GROUP_NAME, groupStateUpdatedEvent.getItemName());
+        assertEquals(ITEM_NAME, groupStateUpdatedEvent.getMemberName());
+        assertEquals(SOURCE, groupStateUpdatedEvent.getSource());
+        assertEquals(ITEM_STATE, groupStateUpdatedEvent.getItemState());
+    }
+
+    @Test
+    public void testCreateEventItemTimeSeriesEventKeepsSource() throws Exception {
+        Event event = factory.createEvent(ITEM_TIME_SERIES_EVENT_TYPE, ITEM_TIME_SERIES_EVENT_TOPIC,
+                "{\"timeSeries\":[],\"policy\":\"ADD\"}", SOURCE);
+
+        assertEquals(ItemTimeSeriesEvent.class, event.getClass());
+        ItemTimeSeriesEvent itemTimeSeriesEvent = (ItemTimeSeriesEvent) event;
+        assertEquals(ITEM_NAME, itemTimeSeriesEvent.getItemName());
+        assertEquals(SOURCE, itemTimeSeriesEvent.getSource());
+    }
+
+    @Test
+    public void testCreateEventItemTimeSeriesUpdatedEventKeepsSource() throws Exception {
+        Event event = factory.createEvent(ITEM_TIME_SERIES_UPDATED_EVENT_TYPE, ITEM_TIME_SERIES_UPDATED_EVENT_TOPIC,
+                "{\"timeSeries\":[],\"policy\":\"ADD\"}", SOURCE);
+
+        assertEquals(ItemTimeSeriesUpdatedEvent.class, event.getClass());
+        ItemTimeSeriesUpdatedEvent itemTimeSeriesUpdatedEvent = (ItemTimeSeriesUpdatedEvent) event;
+        assertEquals(ITEM_NAME, itemTimeSeriesUpdatedEvent.getItemName());
+        assertEquals(SOURCE, itemTimeSeriesUpdatedEvent.getSource());
     }
 
     @Test

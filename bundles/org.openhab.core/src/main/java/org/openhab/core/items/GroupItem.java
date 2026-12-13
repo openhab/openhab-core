@@ -390,6 +390,11 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
 
     @Override
     public void stateUpdated(Item item, State state) {
+        stateUpdated(item, state, null);
+    }
+
+    @Override
+    public void stateUpdated(Item item, State state, @Nullable String source) {
         State oldState = this.state;
         State newState = oldState;
         ItemStateConverter itemStateConverter = this.itemStateConverter;
@@ -398,11 +403,11 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
         if (function instanceof GroupFunction groupFunction && baseItem != null && itemStateConverter != null) {
             State calculatedState = groupFunction.calculate(getStateMembers(getMembers()));
             newState = itemStateConverter.convertToAcceptedState(calculatedState, baseItem);
-            setState(newState);
-            sendGroupStateUpdatedEvent(item.getName(), newState, lastStateUpdate);
+            setState(newState, source);
+            sendGroupStateUpdatedEvent(item.getName(), newState, lastStateUpdate, source);
         }
         if (!oldState.equals(newState)) {
-            sendGroupStateChangedEvent(item.getName(), newState, oldState, lastStateUpdate, lastStateChange);
+            sendGroupStateChangedEvent(item.getName(), newState, oldState, lastStateUpdate, lastStateChange, source);
         }
     }
 
@@ -417,7 +422,7 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
         } else {
             this.state = state;
         }
-        notifyListeners(oldState, state);
+        notifyListeners(oldState, state, source);
         if (!oldState.equals(state)) {
             lastStateChange = now;
         }
@@ -440,20 +445,21 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
         }
     }
 
-    private void sendGroupStateUpdatedEvent(String memberName, State state, @Nullable ZonedDateTime lastStateUpdate) {
+    private void sendGroupStateUpdatedEvent(String memberName, State state, @Nullable ZonedDateTime lastStateUpdate,
+            @Nullable String source) {
         EventPublisher eventPublisher1 = this.eventPublisher;
         if (eventPublisher1 != null) {
-            eventPublisher1.post(
-                    ItemEventFactory.createGroupStateUpdatedEvent(getName(), memberName, state, lastStateUpdate, null));
+            eventPublisher1.post(ItemEventFactory.createGroupStateUpdatedEvent(getName(), memberName, state,
+                    lastStateUpdate, source));
         }
     }
 
     private void sendGroupStateChangedEvent(String memberName, State newState, State oldState,
-            @Nullable ZonedDateTime lastStateUpdate, @Nullable ZonedDateTime lastStateChange) {
+            @Nullable ZonedDateTime lastStateUpdate, @Nullable ZonedDateTime lastStateChange, @Nullable String source) {
         EventPublisher eventPublisher1 = this.eventPublisher;
         if (eventPublisher1 != null) {
             eventPublisher1.post(ItemEventFactory.createGroupStateChangedEvent(getName(), memberName, newState,
-                    oldState, lastStateUpdate, lastStateChange));
+                    oldState, lastStateUpdate, lastStateChange, source));
         }
     }
 

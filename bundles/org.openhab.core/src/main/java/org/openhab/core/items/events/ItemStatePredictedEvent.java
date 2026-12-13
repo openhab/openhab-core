@@ -13,6 +13,7 @@
 package org.openhab.core.items.events;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.types.State;
 
 /**
@@ -48,7 +49,22 @@ public class ItemStatePredictedEvent extends ItemEvent {
      */
     public ItemStatePredictedEvent(String topic, String payload, String itemName, State predictedState,
             boolean isConfirmation) {
-        super(topic, payload, itemName, null);
+        this(topic, payload, itemName, predictedState, isConfirmation, null);
+    }
+
+    /**
+     * Constructs a new item state predicted event.
+     *
+     * @param topic the topic
+     * @param payload the payload
+     * @param itemName the item name
+     * @param predictedState the predicted item state
+     * @param isConfirmation the confirmation of previous item state
+     * @param source the source, can be null
+     */
+    public ItemStatePredictedEvent(String topic, String payload, String itemName, State predictedState,
+            boolean isConfirmation, @Nullable String source) {
+        super(topic, payload, itemName, source);
         this.predictedState = predictedState;
         this.isConfirmation = isConfirmation;
     }
