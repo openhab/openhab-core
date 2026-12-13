@@ -28,6 +28,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jetty.websocket.api.Session;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.audio.AudioDialogProvider;
 import org.openhab.core.audio.AudioManager;
@@ -126,6 +127,23 @@ public class PCMWebSocketConnectionTest {
         connection.onWebSocketClose(1000, null);
         assertEquals(List.of("register", "register", "unregister", "unregister", "register", "register", "unregister",
                 "unregister"), events);
+    }
+
+    // repeated, as the order in which the adapter finds the connections varies between runs
+    @RepeatedTest(10)
+    public void repeatedInitializeWithTheIdOfAnotherConnectionReplacesIt() {
+        Session session = mock(Session.class);
+        PCMWebSocketConnection connection = connect(session);
+        Session otherSession = mock(Session.class);
+        PCMWebSocketConnection otherConnection = new PCMWebSocketConnection(adapter, executor);
+        otherConnection.onWebSocketOpen(otherSession);
+        otherConnection.onWebSocketText(INITIALIZE.replace("ui-1", "ui-2"));
+
+        connection.onWebSocketText(INITIALIZE.replace("ui-1", "ui-2"));
+
+        verify(otherSession).close(eq(PCMWebSocketConnection.CLOSE_REPLACED), anyString(), any());
+        verifyNotClosed(session);
+        assertSame(connection, adapter.getSpeakerConnection("ui-2"));
     }
 
     @Test

@@ -72,7 +72,9 @@ public class PCMWebSocketAdapter implements WebSocketAdapter {
     protected void onSpeakerConnected(PCMWebSocketConnection speaker) {
         PCMWebSocketConnection previous;
         synchronized (webSocketConnections) {
-            previous = getSpeakerConnection(speaker.getId());
+            previous = webSocketConnections.stream().filter(
+                    connection -> !connection.equals(speaker) && connection.getId().equalsIgnoreCase(speaker.getId()))
+                    .findAny().orElse(null);
             if (previous != null) {
                 webSocketConnections.remove(previous);
             }
