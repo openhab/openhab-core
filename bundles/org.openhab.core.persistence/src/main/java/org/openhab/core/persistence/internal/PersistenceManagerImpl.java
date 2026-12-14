@@ -633,12 +633,19 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                 QueryablePersistenceService queryService = (QueryablePersistenceService) persistenceService;
                 FilterCriteria filter = new FilterCriteria().setItemName(item.getName())
                         .setBeginDate(ZonedDateTime.now()).setOrdering(ASCENDING);
-                Iterator<HistoricItem> result = safeCaller.create(queryService, QueryablePersistenceService.class)
+                @Nullable
+                Iterable<HistoricItem> historicItems = safeCaller
+                        .create(queryService, QueryablePersistenceService.class)
                         .onTimeout(() -> logger.warn("Querying persistence service '{}' takes more than {}ms.",
                                 queryService.getId(), SafeCaller.DEFAULT_TIMEOUT))
                         .onException(e -> logger.error("Exception occurred while querying persistence service '{}': {}",
                                 queryService.getId(), e.getMessage(), e))
-                        .build().query(filter, alias).iterator();
+                        .build().query(filter, alias);
+                if (historicItems == null) {
+                    // in case of an exception or timeout, the safe caller returns null
+                    return;
+                }
+                Iterator<HistoricItem> result = historicItems.iterator();
                 while (result.hasNext()) {
                     HistoricItem next = result.next();
                     Instant timestamp = next.getInstant();

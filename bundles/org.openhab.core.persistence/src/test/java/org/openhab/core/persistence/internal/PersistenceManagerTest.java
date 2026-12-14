@@ -403,6 +403,40 @@ public class PersistenceManagerTest {
     }
 
     @Test
+    public void failedForecastQueryDoesNotPreventRestoreAndCronJobs() {
+        QueryablePersistenceService safeQueryService = mock(QueryablePersistenceService.class);
+        // the safe caller returns null if the query times out or throws an exception
+        doReturn(null).when(safeQueryService).query(any(), any());
+        when(safeQueryService.persistedItem(any(), any())).thenReturn(TEST_PERSISTED_ITEM);
+        when(safeCallerMock.create(queryablePersistenceServiceMock, QueryablePersistenceService.class))
+                .thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.onTimeout(any())).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.onException(any())).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.build()).thenReturn(safeQueryService);
+        when(cronSchedulerMock.schedule(any(), any())).thenReturn(scheduledFutureMock);
+
+        // TEST_ITEM is the first item in the registry, so its forecast is queried before the other items are restored
+        PersistenceCronStrategy cronStrategy = new PersistenceCronStrategy("everyMinute", "0 * * * * ?");
+        manager.added(new PersistenceServiceConfiguration(TEST_QUERYABLE_PERSISTENCE_SERVICE_ID,
+                List.of(new PersistenceItemConfiguration(List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
+                        List.of(PersistenceStrategy.Globals.FORECAST), List.of()),
+                        new PersistenceItemConfiguration(List.of(new PersistenceAllConfig()),
+                                List.of(PersistenceStrategy.Globals.RESTORE), List.of()),
+                        new PersistenceItemConfiguration(List.of(new PersistenceItemConfig(TEST_ITEM3_NAME)),
+                                List.of(cronStrategy), List.of())),
+                Map.of(), List.of(cronStrategy), List.of()));
+
+        manager.onReadyMarkerAdded(new ReadyMarker("", ""));
+        verify(readyServiceMock, timeout(1000)).markReady(any());
+
+        verify(safeQueryService, atLeastOnce()).query(any(), any());
+        verify(schedulerMock, never()).at(any(SchedulerRunnable.class), any(Instant.class));
+        assertThat(TEST_ITEM2.getState(), is(TEST_STATE));
+        assertThat(TEST_GROUP_ITEM.getState(), is(TEST_STATE));
+        verify(cronSchedulerMock).schedule(any(), eq("0 * * * * ?"));
+    }
+
+    @Test
     public void noRestoreOnStartupWhenItemNotNull() {
         setupPersistence(new PersistenceAllConfig());
 
