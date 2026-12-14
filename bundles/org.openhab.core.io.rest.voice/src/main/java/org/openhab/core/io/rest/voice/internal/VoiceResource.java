@@ -201,8 +201,9 @@ public class VoiceResource implements RESTResource {
             @ApiResponse(responseCode = "400", description = "Invalid conversation id or interpretation exception occurs") })
     public Response interpret(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
-            @QueryParam("conversation") @Parameter(description = "Conversation id, must match "
-                    + ConversationManager.CONVERSATION_ID_REGEX) @Nullable String conversationId,
+            @QueryParam("conversation") @Parameter(description = "Conversation id, if not blank it must match "
+                    + ConversationManager.CONVERSATION_ID_REGEX
+                    + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
             @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text,
@@ -232,8 +233,9 @@ public class VoiceResource implements RESTResource {
             @ApiResponse(responseCode = "400", description = "Invalid conversation id or interpretation exception occurs") })
     public Response interpret(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
-            @QueryParam("conversation") @Parameter(description = "Conversation id, must match "
-                    + ConversationManager.CONVERSATION_ID_REGEX) @Nullable String conversationId,
+            @QueryParam("conversation") @Parameter(description = "Conversation id, if not blank it must match "
+                    + ConversationManager.CONVERSATION_ID_REGEX
+                    + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
             @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text) {
