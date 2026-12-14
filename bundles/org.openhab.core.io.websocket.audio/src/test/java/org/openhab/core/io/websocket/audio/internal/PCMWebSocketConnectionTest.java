@@ -13,6 +13,7 @@
 package org.openhab.core.io.websocket.audio.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -143,6 +144,23 @@ public class PCMWebSocketConnectionTest {
 
         verify(otherSession).close(eq(PCMWebSocketConnection.CLOSE_REPLACED), anyString(), any());
         verifyNotClosed(session);
+        assertSame(connection, adapter.getSpeakerConnection("ui-2"));
+    }
+
+    @Test
+    public void repeatedInitializeKeepsTheOldIdWhileWaitingForTheAdapter() throws InterruptedException {
+        PCMWebSocketConnection connection = connect(mock(Session.class));
+        Thread initialize = new Thread(() -> connection.onWebSocketText(INITIALIZE.replace("ui-1", "ui-2")));
+        synchronized (adapter) {
+            initialize.start();
+            while (initialize.getState() != Thread.State.BLOCKED) {
+                Thread.onSpinWait();
+            }
+            // a connection with the old id that gets the adapter first still finds and replaces this one
+            assertSame(connection, adapter.getSpeakerConnection("ui-1"));
+            assertNull(adapter.getSpeakerConnection("ui-2"));
+        }
+        initialize.join();
         assertSame(connection, adapter.getSpeakerConnection("ui-2"));
     }
 

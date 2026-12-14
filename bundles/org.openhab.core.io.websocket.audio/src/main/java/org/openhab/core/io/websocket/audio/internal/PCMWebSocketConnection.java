@@ -80,7 +80,7 @@ public class PCMWebSocketConnection {
     private @Nullable Runnable dialogTrigger = null;
 
     private final ObjectMapper jsonMapper = JsonMapper.builder().configureForJackson2().build();
-    private String id = "";
+    private volatile String id = "";
     private volatile @Nullable PCMWebSocketAudioSource audioSource = null;
     // identifies the registered components, so an abort of components already unregistered is ignored
     private volatile @Nullable Object registration = null;
@@ -197,8 +197,6 @@ public class PCMWebSocketConnection {
                             if (scheduledDisconnection != null) {
                                 scheduledDisconnection.cancel(true);
                             }
-                            // update connection settings
-                            id = clientOptions.id;
                             // One connection at a time, so a connection with the same id can't register between
                             // replacing the previous one and registering this one
                             synchronized (wsAdapter) {
@@ -208,6 +206,8 @@ public class PCMWebSocketConnection {
                                 }
                                 // a repeated INITIALIZE replaces this connection's own components
                                 unregisterSpeakerComponents();
+                                // the new id only now, so a connection with the old id still finds this one
+                                id = clientOptions.id;
                                 wsAdapter.onSpeakerConnected(this);
                                 registerSpeakerComponents(id, clientOptions);
                             }
