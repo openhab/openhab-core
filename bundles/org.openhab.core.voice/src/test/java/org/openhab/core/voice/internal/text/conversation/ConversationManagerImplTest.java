@@ -95,8 +95,7 @@ public class ConversationManagerImplTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "kitchen.panel", "kitchen panel", "kitchen/panel", "k\u00f6che", "conv-1\n", "1conv",
-            "-conv" })
+    @ValueSource(strings = { "kitchen.panel", "kitchen panel", "kitchen/panel", "k\u00f6che", "conv-1\n" })
     public void getConversationRejectsCreatingConversationWithInvalidId(String id) throws ConversationException {
         when(storageMock.get(id)).thenReturn(null);
 
@@ -110,7 +109,7 @@ public class ConversationManagerImplTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "a", "_", "conv-1", "Conv_2", "_conv", "ui-12-34" })
+    @ValueSource(strings = { "a", "_", "1", "-", "conv-1", "Conv_2", "_conv", "1conv", "-conv", "ui-12-34" })
     public void getConversationCreatesConversationWithValidId(String id) {
         when(storageMock.get(id)).thenReturn(null);
 
