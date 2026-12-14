@@ -491,6 +491,7 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
         private final PersistenceService persistenceService;
         private final Set<ScheduledCompletableFuture<?>> persistJobs = new HashSet<>();
         private final Map<String, ScheduledCompletableFuture<?>> forecastJobs = new ConcurrentHashMap<>();
+        private final Map<String, ScheduledCompletableFuture<?>> forecastRetryJobs = new ConcurrentHashMap<>();
         private final Map<PersistenceStrategy, Collection<PersistenceItemConfiguration>> strategyCache = new ConcurrentHashMap<>();
 
         private PersistenceServiceConfiguration configuration;
@@ -555,6 +556,8 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
             synchronized (forecastJobs) {
                 forecastJobs.values().forEach(job -> job.cancel(true));
                 forecastJobs.clear();
+                forecastRetryJobs.values().forEach(job -> job.cancel(true));
+                forecastRetryJobs.clear();
             }
             logger.debug("Removed scheduled forecast jobs for persistence service '{}'", configuration.getUID());
         }
@@ -600,6 +603,7 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
             if (job != null) {
                 job.cancel(true);
             }
+            cancelForecastRetry(itemName);
         }
 
         private @Nullable PersistedItem getPersistedItem(Item item) {
@@ -618,19 +622,16 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
         }
 
         public void scheduleNextForecastForItem(Item item, Instant time, State state) {
-            replaceForecastJob(item.getName(), scheduler.at(() -> {
-                restoreItemStateFromTimeSeriesEntry(item, time.atZone(ZoneId.systemDefault()), state);
-                scheduleNextPersistedForecastForItem(item);
-            }, time));
-            logger.trace("Scheduled forecasted value for {} at {}", item.getName(), time);
-        }
-
-        private void replaceForecastJob(String itemName, ScheduledCompletableFuture<?> job) {
+            String itemName = item.getName();
             ScheduledFuture<?> oldJob = forecastJobs.remove(itemName);
             if (oldJob != null) {
                 oldJob.cancel(true);
             }
-            forecastJobs.put(itemName, job);
+            forecastJobs.put(itemName, scheduler.at(() -> {
+                restoreItemStateFromTimeSeriesEntry(item, time.atZone(ZoneId.systemDefault()), state);
+                scheduleNextPersistedForecastForItem(item);
+            }, time));
+            logger.trace("Scheduled forecasted value for {} at {}", item.getName(), time);
         }
 
         public void scheduleNextPersistedForecastForItem(Item item) {
@@ -656,6 +657,7 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                     scheduleForecastRetry(item, retryDelay);
                     return;
                 }
+                cancelForecastRetry(item.getName());
                 Iterator<HistoricItem> result = historicItems.iterator();
                 while (result.hasNext()) {
                     HistoricItem next = result.next();
@@ -671,18 +673,37 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
         /**
          * Retries a failed forecast query, as otherwise no further forecast would be scheduled for the item. Failures
          * are often transient, e.g. slow queries due to cold database caches after a restart.
+         * <p>
+         * Retries are kept separate from the forecast jobs, so that they neither replace a pending forecast nor prevent
+         * a forecast from a time series update from being scheduled.
          */
         private void scheduleForecastRetry(Item item, Duration delay) {
-            if (getMatchingConfigurations(FORECAST).noneMatch(configuration -> appliesToItem(configuration, item))) {
+            // a running retry may fail after the item, its configuration or this container has been removed
+            if (itemRegistry.get(item.getName()) != item
+                    || persistenceServiceContainers.get(persistenceService.getId()) != this
+                    || getMatchingConfigurations(FORECAST)
+                            .noneMatch(configuration -> appliesToItem(configuration, item))) {
                 return;
             }
             Duration doubledDelay = delay.multipliedBy(2);
             Duration nextDelay = doubledDelay.compareTo(FORECAST_RETRY_MAX_DELAY) < 0 ? doubledDelay
                     : FORECAST_RETRY_MAX_DELAY;
-            replaceForecastJob(item.getName(), scheduler.at(() -> scheduleNextPersistedForecastForItem(item, nextDelay),
-                    Instant.now().plus(delay)));
+            ScheduledCompletableFuture<?> oldRetryJob = forecastRetryJobs.put(item.getName(), scheduler
+                    .at(() -> scheduleNextPersistedForecastForItem(item, nextDelay), Instant.now().plus(delay)));
+            if (oldRetryJob != null) {
+                // no interruption, as this may be called from the retry job itself
+                oldRetryJob.cancel(false);
+            }
             logger.debug("Retrying forecast query of persistence service '{}' for item '{}' in {}s",
                     persistenceService.getId(), item.getName(), delay.toSeconds());
+        }
+
+        private void cancelForecastRetry(String itemName) {
+            ScheduledCompletableFuture<?> retryJob = forecastRetryJobs.remove(itemName);
+            if (retryJob != null) {
+                // no interruption, as this may be called from the retry job itself
+                retryJob.cancel(false);
+            }
         }
 
         private void restoreItemStateOnStartup(Item item) {

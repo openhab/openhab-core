@@ -173,6 +173,7 @@ public class PersistenceManagerTest {
     private @Mock @NonNullByDefault({}) ModifiablePersistenceService modifiablePersistenceServiceMock;
 
     private @NonNullByDefault({}) PersistenceManagerImpl manager;
+    private final List<ScheduledCompletableFuture<?>> scheduledJobs = new ArrayList<>();
 
     @BeforeEach
     public void setUp() throws ItemNotFoundException {
@@ -192,6 +193,7 @@ public class PersistenceManagerTest {
         when(itemRegistryMock.getItem(TEST_ITEM_NAME)).thenReturn(TEST_ITEM);
         when(itemRegistryMock.getItem(TEST_ITEM2_NAME)).thenReturn(TEST_ITEM2);
         when(itemRegistryMock.getItem(TEST_ITEM3_NAME)).thenReturn(TEST_ITEM3);
+        when(itemRegistryMock.get(TEST_ITEM_NAME)).thenReturn(TEST_ITEM);
         when(itemRegistryMock.getItems()).thenReturn(List.of(TEST_ITEM, TEST_ITEM2, TEST_ITEM3, TEST_GROUP_ITEM));
         when(persistenceServiceMock.getId()).thenReturn(TEST_PERSISTENCE_SERVICE_ID);
         when(queryablePersistenceServiceMock.getId()).thenReturn(TEST_QUERYABLE_PERSISTENCE_SERVICE_ID);
@@ -405,7 +407,7 @@ public class PersistenceManagerTest {
 
     @Test
     public void failedForecastQueryDoesNotPreventRestoreAndCronJobs() {
-        QueryablePersistenceService safeQueryService = setupFailingForecastQuery();
+        QueryablePersistenceService safeQueryService = setupFailingForecastQuery(queryablePersistenceServiceMock);
         when(cronSchedulerMock.schedule(any(), any())).thenReturn(scheduledFutureMock);
 
         // TEST_ITEM is the first item in the registry, so its forecast is queried before the other items are restored
@@ -437,7 +439,7 @@ public class PersistenceManagerTest {
 
     @Test
     public void failedForecastQueryIsRetriedWithBackoffUntilItSucceeds() throws Exception {
-        QueryablePersistenceService safeQueryService = setupFailingForecastQuery();
+        QueryablePersistenceService safeQueryService = setupFailingForecastQuery(queryablePersistenceServiceMock);
         addConfiguration(TEST_QUERYABLE_PERSISTENCE_SERVICE_ID, List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
                 PersistenceStrategy.Globals.FORECAST, null);
         manager.onReadyMarkerAdded(new ReadyMarker("", ""));
@@ -475,6 +477,57 @@ public class PersistenceManagerTest {
         verify(schedulerMock, atLeastOnce()).at(job.capture(), any(Instant.class));
         job.getValue().run();
         verify(schedulerMock).at(any(SchedulerRunnable.class), eq(forecastTime));
+    }
+
+    @Test
+    public void pendingForecastRetryDoesNotPreventForecastFromTimeSeries() {
+        setupFailingForecastQuery(modifiablePersistenceServiceMock);
+        addConfiguration(TEST_MODIFIABLE_PERSISTENCE_SERVICE_ID, List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
+                PersistenceStrategy.Globals.FORECAST, null);
+        manager.handleExternalPersistenceDataChange(modifiablePersistenceServiceMock, TEST_ITEM);
+        verify(schedulerMock).at(any(SchedulerRunnable.class), any(Instant.class));
+
+        // the forecast is due after the pending retry
+        Instant forecastTime = Instant.now().plus(Duration.ofMinutes(5));
+        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries.add(forecastTime, new StringType("forecast"));
+        manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
+
+        verify(schedulerMock).at(any(SchedulerRunnable.class), eq(forecastTime));
+        verify(scheduledJobs.getFirst(), never()).cancel(anyBoolean());
+    }
+
+    @Test
+    public void failedForecastQueryKeepsPendingForecast() {
+        setupFailingForecastQuery(modifiablePersistenceServiceMock);
+        addConfiguration(TEST_MODIFIABLE_PERSISTENCE_SERVICE_ID, List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
+                PersistenceStrategy.Globals.FORECAST, null);
+        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries.add(Instant.now().plus(Duration.ofMinutes(2)), new StringType("forecast"));
+        manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
+
+        manager.handleExternalPersistenceDataChange(modifiablePersistenceServiceMock, TEST_ITEM);
+
+        verify(schedulerMock, times(2)).at(any(SchedulerRunnable.class), any(Instant.class));
+        verify(scheduledJobs.getFirst(), never()).cancel(anyBoolean());
+    }
+
+    @Test
+    public void forecastRetryEndsWhenItemIsRemoved() throws Exception {
+        setupFailingForecastQuery(queryablePersistenceServiceMock);
+        addConfiguration(TEST_QUERYABLE_PERSISTENCE_SERVICE_ID, List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
+                PersistenceStrategy.Globals.FORECAST, null);
+        manager.handleExternalPersistenceDataChange(queryablePersistenceServiceMock, TEST_ITEM);
+        ArgumentCaptor<SchedulerRunnable> retry = ArgumentCaptor.forClass(SchedulerRunnable.class);
+        verify(schedulerMock).at(retry.capture(), any(Instant.class));
+
+        when(itemRegistryMock.get(TEST_ITEM_NAME)).thenReturn(null);
+        manager.removed(TEST_ITEM);
+        verify(scheduledJobs.getFirst()).cancel(false);
+
+        // a retry that was already running when the item was removed does not schedule another one
+        retry.getValue().run();
+        verify(schedulerMock).at(any(SchedulerRunnable.class), any(Instant.class));
     }
 
     @Test
@@ -708,21 +761,26 @@ public class PersistenceManagerTest {
 
     /**
      * Mock the SafeCaller so that queries for forecasts fail (the safe caller returns null if the query times out or
-     * throws an exception) and the scheduler so that it returns a future for each scheduled job
+     * throws an exception) and the scheduler so that it returns a future for each scheduled job, which is added to
+     * {@link #scheduledJobs}
      *
+     * @param service the persistence service the SafeCaller is created for
      * @return the {@link QueryablePersistenceService} returned by the SafeCaller
      */
-    private QueryablePersistenceService setupFailingForecastQuery() {
+    private QueryablePersistenceService setupFailingForecastQuery(QueryablePersistenceService service) {
         QueryablePersistenceService safeQueryService = mock(QueryablePersistenceService.class);
         doReturn(null).when(safeQueryService).query(any(), any());
         when(safeQueryService.persistedItem(any(), any())).thenReturn(TEST_PERSISTED_ITEM);
-        when(safeCallerMock.create(queryablePersistenceServiceMock, QueryablePersistenceService.class))
-                .thenReturn(safeCallerBuilderMock);
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(safeCallerBuilderMock);
         when(safeCallerBuilderMock.onTimeout(any())).thenReturn(safeCallerBuilderMock);
         when(safeCallerBuilderMock.onException(any())).thenReturn(safeCallerBuilderMock);
         when(safeCallerBuilderMock.build()).thenReturn(safeQueryService);
-        when(schedulerMock.at(any(SchedulerRunnable.class), any(Instant.class)))
-                .thenAnswer(i -> mock(ScheduledCompletableFuture.class));
+        when(schedulerMock.at(any(SchedulerRunnable.class), any(Instant.class))).thenAnswer(i -> {
+            ScheduledCompletableFuture<?> job = mock(ScheduledCompletableFuture.class);
+            when(job.getScheduledTime()).thenReturn(((Instant) i.getArgument(1)).atZone(ZoneId.systemDefault()));
+            scheduledJobs.add(job);
+            return job;
+        });
         return safeQueryService;
     }
 
