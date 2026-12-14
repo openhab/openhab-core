@@ -36,6 +36,9 @@ import org.eclipse.jdt.annotation.Nullable;
 public interface ConversationManager {
     /**
      * The regular expression a non-blank ID must match for a conversation to be created or used with it.
+     * <p>
+     * Like an Item name, an ID starts with a letter or underscore, followed by letters, digits and underscores; unlike
+     * an Item name, it may also contain hyphens.
      *
      * <p>
      * Conversations stored under other IDs (e.g. created by earlier versions) can only be looked up without creating
@@ -43,7 +46,7 @@ public interface ConversationManager {
      *
      * @since 5.3.0
      */
-    String CONVERSATION_ID_REGEX = "[a-zA-Z_0-9-]+";
+    String CONVERSATION_ID_REGEX = "[a-zA-Z_][a-zA-Z0-9_-]*";
 
     /**
      * Gets a conversation by its identifier.

@@ -238,7 +238,8 @@ public class VoiceResourceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "conv-1", "Conv_2", "kitchen.panel", "kitchen panel", "k\u00f6che" })
+    @ValueSource(strings = { "conv-1", "Conv_2", "_conv", "kitchen.panel", "kitchen panel", "k\u00f6che", "1conv",
+            "-conv" })
     public void testConversationPathsAcceptExactlyTheValidConversationIds(String conversationId)
             throws NoSuchMethodException {
         boolean valid = Pattern.matches(ConversationManager.CONVERSATION_ID_REGEX, conversationId);
