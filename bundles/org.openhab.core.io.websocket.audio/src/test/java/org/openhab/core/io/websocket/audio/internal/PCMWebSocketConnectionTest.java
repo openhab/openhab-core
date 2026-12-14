@@ -13,8 +13,10 @@
 package org.openhab.core.io.websocket.audio.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -24,6 +26,7 @@ import static org.mockito.Mockito.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jetty.websocket.api.Session;
@@ -151,16 +154,23 @@ public class PCMWebSocketConnectionTest {
     public void repeatedInitializeKeepsTheOldIdWhileWaitingForTheAdapter() throws InterruptedException {
         PCMWebSocketConnection connection = connect(mock(Session.class));
         Thread initialize = new Thread(() -> connection.onWebSocketText(INITIALIZE.replace("ui-1", "ui-2")));
+        // so a thread that never finishes can't keep the JVM alive
+        initialize.setDaemon(true);
         synchronized (adapter) {
             initialize.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (initialize.getState() != Thread.State.BLOCKED) {
+                if (initialize.getState() == Thread.State.TERMINATED || System.nanoTime() > deadline) {
+                    fail("INITIALIZE didn't wait for the adapter");
+                }
                 Thread.onSpinWait();
             }
             // a connection with the old id that gets the adapter first still finds and replaces this one
             assertSame(connection, adapter.getSpeakerConnection("ui-1"));
             assertNull(adapter.getSpeakerConnection("ui-2"));
         }
-        initialize.join();
+        initialize.join(5000);
+        assertFalse(initialize.isAlive());
         assertSame(connection, adapter.getSpeakerConnection("ui-2"));
     }
 
