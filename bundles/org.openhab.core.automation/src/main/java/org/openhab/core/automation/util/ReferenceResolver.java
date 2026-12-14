@@ -88,6 +88,8 @@ public class ReferenceResolver {
                 for (Object obj : list) {
                     if (obj instanceof String string) {
                         resultList.add(resolveProperty(config, context, logger, configKey, string));
+                    } else {
+                        resultList.add(obj);
                     }
                 }
                 config.put(configKey, resultList);

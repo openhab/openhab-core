@@ -217,6 +217,12 @@ public class ReferenceResolverUtilTest {
     }
 
     @Test
+    public void testNonStringListElementsAreKept() {
+        List<BigDecimal> list = List.of(BigDecimal.ONE, BigDecimal.TEN);
+        assertEquals(list, resolveSingleValue(list, CONTEXT, logger));
+    }
+
+    @Test
     public void testModuleInputResolving() {
         // test Composite child ModuleImpl(condition) context
         Module condition = ModuleBuilder.createCondition().withId("id1").withTypeUID("typeUID1")
