@@ -88,6 +88,7 @@ import org.openhab.core.types.UnDefType;
  *
  * @author Jan N. Klug - Initial contribution
  * @author Mark Herwege - Implement aliases
+ * @author Michael Weger - Add tests for failed forecast queries
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -526,6 +527,23 @@ public class PersistenceManagerTest {
         verify(scheduledJobs.getFirst()).cancel(false);
 
         // a retry that was already running when the item was removed does not schedule another one
+        retry.getValue().run();
+        verify(schedulerMock).at(any(SchedulerRunnable.class), any(Instant.class));
+    }
+
+    @Test
+    public void forecastRetryEndsWhenManagerIsDeactivated() throws Exception {
+        setupFailingForecastQuery(queryablePersistenceServiceMock);
+        addConfiguration(TEST_QUERYABLE_PERSISTENCE_SERVICE_ID, List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
+                PersistenceStrategy.Globals.FORECAST, null);
+        manager.handleExternalPersistenceDataChange(queryablePersistenceServiceMock, TEST_ITEM);
+        ArgumentCaptor<SchedulerRunnable> retry = ArgumentCaptor.forClass(SchedulerRunnable.class);
+        verify(schedulerMock).at(retry.capture(), any(Instant.class));
+
+        manager.deactivate();
+        verify(scheduledJobs.getFirst()).cancel(true);
+
+        // a retry that was already running when the manager was deactivated does not schedule another one
         retry.getValue().run();
         verify(schedulerMock).at(any(SchedulerRunnable.class), any(Instant.class));
     }

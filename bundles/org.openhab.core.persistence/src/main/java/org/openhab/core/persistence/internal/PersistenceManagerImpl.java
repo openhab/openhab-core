@@ -96,6 +96,7 @@ import org.slf4j.LoggerFactory;
  * @author Mark Herwege - Added restoring lastState, lastStateChange and lastStateUpdate
  * @author Mark Herwege - Make default strategy to be only a configuration suggestion
  * @author Mark Herwege - Fix and enhance handling of time series and external persistence updates
+ * @author Michael Weger - Retry failed forecast queries
  */
 @Component(immediate = true, service = PersistenceManager.class)
 @NonNullByDefault
@@ -492,6 +493,8 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
         private final Set<ScheduledCompletableFuture<?>> persistJobs = new HashSet<>();
         private final Map<String, ScheduledCompletableFuture<?>> forecastJobs = new ConcurrentHashMap<>();
         private final Map<String, ScheduledCompletableFuture<?>> forecastRetryJobs = new ConcurrentHashMap<>();
+        // incremented under the forecastJobs lock whenever the forecast jobs are cancelled
+        private volatile long forecastGeneration;
         private final Map<PersistenceStrategy, Collection<PersistenceItemConfiguration>> strategyCache = new ConcurrentHashMap<>();
 
         private PersistenceServiceConfiguration configuration;
@@ -558,6 +561,7 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                 forecastJobs.clear();
                 forecastRetryJobs.values().forEach(job -> job.cancel(true));
                 forecastRetryJobs.clear();
+                forecastGeneration++;
             }
             logger.debug("Removed scheduled forecast jobs for persistence service '{}'", configuration.getUID());
         }
@@ -635,10 +639,10 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
         }
 
         public void scheduleNextPersistedForecastForItem(Item item) {
-            scheduleNextPersistedForecastForItem(item, FORECAST_RETRY_INITIAL_DELAY);
+            scheduleNextPersistedForecastForItem(item, FORECAST_RETRY_INITIAL_DELAY, forecastGeneration);
         }
 
-        private void scheduleNextPersistedForecastForItem(Item item, Duration retryDelay) {
+        private void scheduleNextPersistedForecastForItem(Item item, Duration retryDelay, long generation) {
             if (item instanceof GenericItem) {
                 String alias = getAlias(item);
                 QueryablePersistenceService queryService = (QueryablePersistenceService) persistenceService;
@@ -654,7 +658,7 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                         .build().query(filter, alias);
                 if (historicItems == null) {
                     // in case of an exception or timeout, the safe caller returns null
-                    scheduleForecastRetry(item, retryDelay);
+                    scheduleForecastRetry(item, retryDelay, generation);
                     return;
                 }
                 cancelForecastRetry(item.getName());
@@ -677,38 +681,47 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
          * Retries are kept separate from the forecast jobs, so that they neither replace a pending forecast nor prevent
          * a forecast from a time series update from being scheduled.
          */
-        private void scheduleForecastRetry(Item item, Duration delay) {
+        private void scheduleForecastRetry(Item item, Duration delay, long generation) {
             String itemName = item.getName();
-            // a running retry may fail after the item, its configuration or this container has been removed
-            if (!item.equals(itemRegistry.get(itemName))
-                    || !this.equals(persistenceServiceContainers.get(persistenceService.getId()))
-                    || getMatchingConfigurations(FORECAST)
-                            .noneMatch(configuration -> appliesToItem(configuration, item))) {
-                return;
-            }
             Duration doubledDelay = delay.multipliedBy(2);
             Duration nextDelay = doubledDelay.compareTo(FORECAST_RETRY_MAX_DELAY) < 0 ? doubledDelay
                     : FORECAST_RETRY_MAX_DELAY;
-            ScheduledCompletableFuture<?> oldRetryJob = forecastRetryJobs.put(itemName, scheduler.at(() -> {
-                // items are equal by name, so use the current instance in case the item has been updated meanwhile
-                Item currentItem = itemRegistry.get(itemName);
-                if (currentItem != null) {
-                    scheduleNextPersistedForecastForItem(currentItem, nextDelay);
+            synchronized (forecastJobs) {
+                // a query that started before the forecast jobs were cancelled (deactivation, removal or replacement of
+                // the service, or a configuration change) must not register a retry
+                if (generation != forecastGeneration || getMatchingConfigurations(FORECAST)
+                        .noneMatch(configuration -> appliesToItem(configuration, item))) {
+                    return;
                 }
-            }, Instant.now().plus(delay)));
-            if (oldRetryJob != null) {
-                // no interruption, as this may be called from the retry job itself
-                oldRetryJob.cancel(false);
+                ScheduledCompletableFuture<?> oldRetryJob = forecastRetryJobs.put(itemName, scheduler.at(() -> {
+                    // items are equal by name, so use the current instance in case the item has been updated
+                    Item currentItem = itemRegistry.get(itemName);
+                    if (currentItem != null) {
+                        scheduleNextPersistedForecastForItem(currentItem, nextDelay, generation);
+                    }
+                }, Instant.now().plus(delay)));
+                if (oldRetryJob != null) {
+                    // no interruption, as this may be called from the retry job itself
+                    oldRetryJob.cancel(false);
+                }
+            }
+            // checked after registering, as the item registry removes an item before notifying removeItem(), which
+            // then cancels the retry; this avoids calling the registry while holding the lock
+            if (!item.equals(itemRegistry.get(itemName))) {
+                cancelForecastRetry(itemName);
+                return;
             }
             logger.debug("Retrying forecast query of persistence service '{}' for item '{}' in {}s",
                     persistenceService.getId(), itemName, delay.toSeconds());
         }
 
         private void cancelForecastRetry(String itemName) {
-            ScheduledCompletableFuture<?> retryJob = forecastRetryJobs.remove(itemName);
-            if (retryJob != null) {
-                // no interruption, as this may be called from the retry job itself
-                retryJob.cancel(false);
+            synchronized (forecastJobs) {
+                ScheduledCompletableFuture<?> retryJob = forecastRetryJobs.remove(itemName);
+                if (retryJob != null) {
+                    // no interruption, as this may be called from the retry job itself
+                    retryJob.cancel(false);
+                }
             }
         }
 
