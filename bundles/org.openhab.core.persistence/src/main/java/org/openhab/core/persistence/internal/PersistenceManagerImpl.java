@@ -15,6 +15,7 @@ package org.openhab.core.persistence.internal;
 import static org.openhab.core.persistence.FilterCriteria.Ordering.ASCENDING;
 import static org.openhab.core.persistence.strategy.PersistenceStrategy.Globals.*;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -101,6 +102,8 @@ import org.slf4j.LoggerFactory;
 public class PersistenceManagerImpl implements ItemRegistryChangeListener, StateChangeListener, ReadyTracker,
         PersistenceServiceConfigurationRegistryChangeListener, TimeSeriesListener, PersistenceManager {
     private static final String PERSISTENCE_SOURCE = "org.openhab.core.persistence";
+    private static final Duration FORECAST_RETRY_INITIAL_DELAY = Duration.ofSeconds(30);
+    private static final Duration FORECAST_RETRY_MAX_DELAY = Duration.ofMinutes(10);
 
     private final Logger logger = LoggerFactory.getLogger(PersistenceManagerImpl.class);
 
@@ -615,19 +618,26 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
         }
 
         public void scheduleNextForecastForItem(Item item, Instant time, State state) {
-            String itemName = item.getName();
-            ScheduledFuture<?> oldJob = forecastJobs.remove(itemName);
-            if (oldJob != null) {
-                oldJob.cancel(true);
-            }
-            forecastJobs.put(itemName, scheduler.at(() -> {
+            replaceForecastJob(item.getName(), scheduler.at(() -> {
                 restoreItemStateFromTimeSeriesEntry(item, time.atZone(ZoneId.systemDefault()), state);
                 scheduleNextPersistedForecastForItem(item);
             }, time));
             logger.trace("Scheduled forecasted value for {} at {}", item.getName(), time);
         }
 
+        private void replaceForecastJob(String itemName, ScheduledCompletableFuture<?> job) {
+            ScheduledFuture<?> oldJob = forecastJobs.remove(itemName);
+            if (oldJob != null) {
+                oldJob.cancel(true);
+            }
+            forecastJobs.put(itemName, job);
+        }
+
         public void scheduleNextPersistedForecastForItem(Item item) {
+            scheduleNextPersistedForecastForItem(item, FORECAST_RETRY_INITIAL_DELAY);
+        }
+
+        private void scheduleNextPersistedForecastForItem(Item item, Duration retryDelay) {
             if (item instanceof GenericItem) {
                 String alias = getAlias(item);
                 QueryablePersistenceService queryService = (QueryablePersistenceService) persistenceService;
@@ -643,6 +653,7 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                         .build().query(filter, alias);
                 if (historicItems == null) {
                     // in case of an exception or timeout, the safe caller returns null
+                    scheduleForecastRetry(item, retryDelay);
                     return;
                 }
                 Iterator<HistoricItem> result = historicItems.iterator();
@@ -655,6 +666,23 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                     }
                 }
             }
+        }
+
+        /**
+         * Retries a failed forecast query, as otherwise no further forecast would be scheduled for the item. Failures
+         * are often transient, e.g. slow queries due to cold database caches after a restart.
+         */
+        private void scheduleForecastRetry(Item item, Duration delay) {
+            if (getMatchingConfigurations(FORECAST).noneMatch(configuration -> appliesToItem(configuration, item))) {
+                return;
+            }
+            Duration doubledDelay = delay.multipliedBy(2);
+            Duration nextDelay = doubledDelay.compareTo(FORECAST_RETRY_MAX_DELAY) < 0 ? doubledDelay
+                    : FORECAST_RETRY_MAX_DELAY;
+            replaceForecastJob(item.getName(), scheduler.at(() -> scheduleNextPersistedForecastForItem(item, nextDelay),
+                    Instant.now().plus(delay)));
+            logger.debug("Retrying forecast query of persistence service '{}' for item '{}' in {}s",
+                    persistenceService.getId(), item.getName(), delay.toSeconds());
         }
 
         private void restoreItemStateOnStartup(Item item) {

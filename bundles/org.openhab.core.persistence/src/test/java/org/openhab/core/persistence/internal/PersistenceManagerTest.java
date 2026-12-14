@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -404,15 +405,7 @@ public class PersistenceManagerTest {
 
     @Test
     public void failedForecastQueryDoesNotPreventRestoreAndCronJobs() {
-        QueryablePersistenceService safeQueryService = mock(QueryablePersistenceService.class);
-        // the safe caller returns null if the query times out or throws an exception
-        doReturn(null).when(safeQueryService).query(any(), any());
-        when(safeQueryService.persistedItem(any(), any())).thenReturn(TEST_PERSISTED_ITEM);
-        when(safeCallerMock.create(queryablePersistenceServiceMock, QueryablePersistenceService.class))
-                .thenReturn(safeCallerBuilderMock);
-        when(safeCallerBuilderMock.onTimeout(any())).thenReturn(safeCallerBuilderMock);
-        when(safeCallerBuilderMock.onException(any())).thenReturn(safeCallerBuilderMock);
-        when(safeCallerBuilderMock.build()).thenReturn(safeQueryService);
+        QueryablePersistenceService safeQueryService = setupFailingForecastQuery();
         when(cronSchedulerMock.schedule(any(), any())).thenReturn(scheduledFutureMock);
 
         // TEST_ITEM is the first item in the registry, so its forecast is queried before the other items are restored
@@ -426,14 +419,62 @@ public class PersistenceManagerTest {
                                 List.of(cronStrategy), List.of())),
                 Map.of(), List.of(cronStrategy), List.of()));
 
+        Instant start = Instant.now();
         manager.onReadyMarkerAdded(new ReadyMarker("", ""));
         verify(readyServiceMock, timeout(1000)).markReady(any());
+        Instant end = Instant.now();
 
         verify(safeQueryService, atLeastOnce()).query(any(), any());
-        verify(schedulerMock, never()).at(any(SchedulerRunnable.class), any(Instant.class));
         assertThat(TEST_ITEM2.getState(), is(TEST_STATE));
         assertThat(TEST_GROUP_ITEM.getState(), is(TEST_STATE));
         verify(cronSchedulerMock).schedule(any(), eq("0 * * * * ?"));
+
+        // the failed forecast query is retried instead of ending the forecast job chain
+        ArgumentCaptor<Instant> retryTime = ArgumentCaptor.forClass(Instant.class);
+        verify(schedulerMock, atLeastOnce()).at(any(SchedulerRunnable.class), retryTime.capture());
+        assertScheduledAfter(retryTime.getValue(), start, end, Duration.ofSeconds(30));
+    }
+
+    @Test
+    public void failedForecastQueryIsRetriedWithBackoffUntilItSucceeds() throws Exception {
+        QueryablePersistenceService safeQueryService = setupFailingForecastQuery();
+        addConfiguration(TEST_QUERYABLE_PERSISTENCE_SERVICE_ID, List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
+                PersistenceStrategy.Globals.FORECAST, null);
+        manager.onReadyMarkerAdded(new ReadyMarker("", ""));
+        verify(readyServiceMock, timeout(1000)).markReady(any());
+
+        ArgumentCaptor<SchedulerRunnable> job = ArgumentCaptor.forClass(SchedulerRunnable.class);
+        ArgumentCaptor<Instant> time = ArgumentCaptor.forClass(Instant.class);
+        for (long delaySeconds : List.of(60L, 120L, 240L, 480L, 600L, 600L)) {
+            verify(schedulerMock, atLeastOnce()).at(job.capture(), any(Instant.class));
+            Instant start = Instant.now();
+            job.getValue().run();
+            Instant end = Instant.now();
+            verify(schedulerMock, atLeastOnce()).at(any(SchedulerRunnable.class), time.capture());
+            assertScheduledAfter(time.getValue(), start, end, Duration.ofSeconds(delaySeconds));
+        }
+
+        // once the query succeeds again, the next forecast is scheduled
+        Instant forecastTime = Instant.now().plus(Duration.ofHours(1));
+        doReturn(List.of(new HistoricItem() {
+            @Override
+            public ZonedDateTime getTimestamp() {
+                return forecastTime.atZone(ZoneId.systemDefault());
+            }
+
+            @Override
+            public State getState() {
+                return TEST_STATE;
+            }
+
+            @Override
+            public String getName() {
+                return TEST_ITEM_NAME;
+            }
+        })).when(safeQueryService).query(any(), any());
+        verify(schedulerMock, atLeastOnce()).at(job.capture(), any(Instant.class));
+        job.getValue().run();
+        verify(schedulerMock).at(any(SchedulerRunnable.class), eq(forecastTime));
     }
 
     @Test
@@ -663,6 +704,31 @@ public class PersistenceManagerTest {
         verify(persistenceServiceMock, times(1)).store(TEST_ITEM3, null);
 
         verifyNoMoreInteractions(persistenceServiceMock);
+    }
+
+    /**
+     * Mock the SafeCaller so that queries for forecasts fail (the safe caller returns null if the query times out or
+     * throws an exception) and the scheduler so that it returns a future for each scheduled job
+     *
+     * @return the {@link QueryablePersistenceService} returned by the SafeCaller
+     */
+    private QueryablePersistenceService setupFailingForecastQuery() {
+        QueryablePersistenceService safeQueryService = mock(QueryablePersistenceService.class);
+        doReturn(null).when(safeQueryService).query(any(), any());
+        when(safeQueryService.persistedItem(any(), any())).thenReturn(TEST_PERSISTED_ITEM);
+        when(safeCallerMock.create(queryablePersistenceServiceMock, QueryablePersistenceService.class))
+                .thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.onTimeout(any())).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.onException(any())).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.build()).thenReturn(safeQueryService);
+        when(schedulerMock.at(any(SchedulerRunnable.class), any(Instant.class)))
+                .thenAnswer(i -> mock(ScheduledCompletableFuture.class));
+        return safeQueryService;
+    }
+
+    private static void assertScheduledAfter(Instant scheduledTime, Instant start, Instant end, Duration delay) {
+        assertFalse(scheduledTime.isBefore(start.plus(delay)), "scheduled too early: " + scheduledTime);
+        assertFalse(scheduledTime.isAfter(end.plus(delay)), "scheduled too late: " + scheduledTime);
     }
 
     /**
