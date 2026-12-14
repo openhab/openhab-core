@@ -678,9 +678,10 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
          * a forecast from a time series update from being scheduled.
          */
         private void scheduleForecastRetry(Item item, Duration delay) {
+            String itemName = item.getName();
             // a running retry may fail after the item, its configuration or this container has been removed
-            if (itemRegistry.get(item.getName()) != item
-                    || persistenceServiceContainers.get(persistenceService.getId()) != this
+            if (!item.equals(itemRegistry.get(itemName))
+                    || !this.equals(persistenceServiceContainers.get(persistenceService.getId()))
                     || getMatchingConfigurations(FORECAST)
                             .noneMatch(configuration -> appliesToItem(configuration, item))) {
                 return;
@@ -688,14 +689,19 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
             Duration doubledDelay = delay.multipliedBy(2);
             Duration nextDelay = doubledDelay.compareTo(FORECAST_RETRY_MAX_DELAY) < 0 ? doubledDelay
                     : FORECAST_RETRY_MAX_DELAY;
-            ScheduledCompletableFuture<?> oldRetryJob = forecastRetryJobs.put(item.getName(), scheduler
-                    .at(() -> scheduleNextPersistedForecastForItem(item, nextDelay), Instant.now().plus(delay)));
+            ScheduledCompletableFuture<?> oldRetryJob = forecastRetryJobs.put(itemName, scheduler.at(() -> {
+                // items are equal by name, so use the current instance in case the item has been updated meanwhile
+                Item currentItem = itemRegistry.get(itemName);
+                if (currentItem != null) {
+                    scheduleNextPersistedForecastForItem(currentItem, nextDelay);
+                }
+            }, Instant.now().plus(delay)));
             if (oldRetryJob != null) {
                 // no interruption, as this may be called from the retry job itself
                 oldRetryJob.cancel(false);
             }
             logger.debug("Retrying forecast query of persistence service '{}' for item '{}' in {}s",
-                    persistenceService.getId(), item.getName(), delay.toSeconds());
+                    persistenceService.getId(), itemName, delay.toSeconds());
         }
 
         private void cancelForecastRetry(String itemName) {
