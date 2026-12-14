@@ -228,6 +228,8 @@ public class ReferenceResolver {
             } else {
                 if (isPlausibleKey(referencedKey)) {
                     logger.warn("Cannot find reference for {{{}}} , it will remain the same.", referencedKey);
+                } else {
+                    logger.debug("Cannot find reference for {{{}}} , it will remain the same.", referencedKey);
                 }
                 sb.append(reference, start, end + 2);
             }
@@ -265,7 +267,7 @@ public class ReferenceResolver {
         }
         for (int i = 0; i < trimmedKey.length(); i++) {
             final char c = trimmedKey.charAt(i);
-            if (Character.isWhitespace(c) || "<>\"'{}".indexOf(c) != -1) {
+            if (Character.isWhitespace(c) || "<>\"'{}:".indexOf(c) != -1) {
                 return false;
             }
         }

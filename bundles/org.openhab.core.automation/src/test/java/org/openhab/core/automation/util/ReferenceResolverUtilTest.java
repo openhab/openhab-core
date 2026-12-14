@@ -128,7 +128,7 @@ public class ReferenceResolverUtilTest {
     public void testTextWithBogusOpeningBracesRemainsUnchanged() {
         Logger mockLogger = mock(Logger.class);
         assertEquals(BLOCKLY_XML, resolveSingleValue(BLOCKLY_XML, CONTEXT, mockLogger));
-        verifyNoInteractions(mockLogger);
+        verify(mockLogger, never()).warn(anyString(), anyString());
     }
 
     @Test
@@ -137,7 +137,7 @@ public class ReferenceResolverUtilTest {
         String source = BLOCKLY_XML.replace(">0<", ">{{" + CONTEXT_PROPERTY1 + "}}<");
         String expected = BLOCKLY_XML.replace(">0<", ">" + CONTEXT.get(CONTEXT_PROPERTY1) + "<");
         assertEquals(expected, resolveSingleValue(source, CONTEXT, mockLogger));
-        verifyNoInteractions(mockLogger);
+        verify(mockLogger, never()).warn(anyString(), anyString());
     }
 
     @Test
@@ -180,7 +180,7 @@ public class ReferenceResolverUtilTest {
         Logger mockLogger = mock(Logger.class);
         assertEquals("{{\"><x}}", resolveSingleValue("{{\"><x}}", CONTEXT, mockLogger));
         assertEquals("{{}}", resolveSingleValue("{{}}", CONTEXT, mockLogger));
-        verifyNoInteractions(mockLogger);
+        verify(mockLogger, never()).warn(anyString(), anyString());
     }
 
     @Test
@@ -196,9 +196,10 @@ public class ReferenceResolverUtilTest {
     @Test
     public void testMissingKeyThatIsNoPlausibleNameDoesNotWarn() {
         Logger mockLogger = mock(Logger.class);
-        String value = "x {{a b}} {{'q'}} {{<y>}}";
+        String value = "x {{a b}} {{'q'}} {{<y>}} {{field:X}}";
         assertEquals(value, resolveSingleValue(value, CONTEXT, mockLogger));
-        verifyNoInteractions(mockLogger);
+        verify(mockLogger, times(4)).debug(anyString(), anyString());
+        verify(mockLogger, never()).warn(anyString(), anyString());
     }
 
     @Test
