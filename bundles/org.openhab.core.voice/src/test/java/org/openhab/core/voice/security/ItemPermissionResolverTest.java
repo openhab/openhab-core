@@ -12,10 +12,8 @@
  */
 package org.openhab.core.voice.security;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
-
-import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
@@ -31,15 +29,17 @@ import org.openhab.core.library.items.SwitchItem;
 public class ItemPermissionResolverTest {
 
     @Test
-    public void getAccessibleItemsKeepsAccessibleItemsInOrder() {
-        Item first = new SwitchItem("First");
-        Item hidden = new SwitchItem("Hidden");
+    public void isAccessibleIsFalseOnlyForNoAccess() {
+        Item readWrite = new SwitchItem("ReadWrite");
+        Item noAccess = new SwitchItem("NoAccess");
         Item readOnly = new SwitchItem("ReadOnly");
         ItemPermissionResolver resolver = mock(ItemPermissionResolver.class, CALLS_REAL_METHODS);
-        doReturn(ItemPermission.READ_WRITE).when(resolver).getPermission(first);
-        doReturn(ItemPermission.NO_ACCESS).when(resolver).getPermission(hidden);
+        doReturn(ItemPermission.READ_WRITE).when(resolver).getPermission(readWrite);
+        doReturn(ItemPermission.NO_ACCESS).when(resolver).getPermission(noAccess);
         doReturn(ItemPermission.READ_ONLY).when(resolver).getPermission(readOnly);
 
-        assertEquals(List.of(readOnly, first), resolver.getAccessibleItems(List.of(readOnly, hidden, first)));
+        assertTrue(resolver.isAccessible(readWrite));
+        assertFalse(resolver.isAccessible(noAccess));
+        assertTrue(resolver.isAccessible(readOnly));
     }
 }
