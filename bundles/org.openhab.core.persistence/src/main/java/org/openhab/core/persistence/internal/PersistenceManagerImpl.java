@@ -488,12 +488,29 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                 });
     }
 
+    /**
+     * A pending retry of a failed forecast query. Retries are compared by instance, so that an outdated retry can
+     * neither replace nor end a newer one for the same item.
+     */
+    private static final class ForecastRetry {
+        private @Nullable ScheduledCompletableFuture<?> job;
+
+        private void cancel() {
+            ScheduledCompletableFuture<?> job = this.job;
+            if (job != null) {
+                // no interruption, as this may be called from the retry job itself
+                job.cancel(false);
+            }
+        }
+    }
+
     private class PersistenceServiceContainer {
         private final PersistenceService persistenceService;
         private final Set<ScheduledCompletableFuture<?>> persistJobs = new HashSet<>();
         private final Map<String, ScheduledCompletableFuture<?>> forecastJobs = new ConcurrentHashMap<>();
-        private final Map<String, ScheduledCompletableFuture<?>> forecastRetryJobs = new ConcurrentHashMap<>();
-        // incremented under the forecastJobs lock whenever the forecast jobs are cancelled
+        private final Map<String, ForecastRetry> forecastRetries = new ConcurrentHashMap<>();
+        // incremented under the forecastJobs lock whenever the forecast jobs are cancelled, so that queries that
+        // started before can neither register a retry nor schedule a forecast
         private volatile long forecastGeneration;
         private final Map<PersistenceStrategy, Collection<PersistenceItemConfiguration>> strategyCache = new ConcurrentHashMap<>();
 
@@ -559,8 +576,8 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
             synchronized (forecastJobs) {
                 forecastJobs.values().forEach(job -> job.cancel(true));
                 forecastJobs.clear();
-                forecastRetryJobs.values().forEach(job -> job.cancel(true));
-                forecastRetryJobs.clear();
+                forecastRetries.values().forEach(ForecastRetry::cancel);
+                forecastRetries.clear();
                 forecastGeneration++;
             }
             logger.debug("Removed scheduled forecast jobs for persistence service '{}'", configuration.getUID());
@@ -607,7 +624,12 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
             if (job != null) {
                 job.cancel(true);
             }
-            cancelForecastRetry(itemName);
+            synchronized (forecastJobs) {
+                ForecastRetry retry = forecastRetries.remove(itemName);
+                if (retry != null) {
+                    retry.cancel();
+                }
+            }
         }
 
         private @Nullable PersistedItem getPersistedItem(Item item) {
@@ -639,39 +661,72 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
         }
 
         public void scheduleNextPersistedForecastForItem(Item item) {
-            scheduleNextPersistedForecastForItem(item, FORECAST_RETRY_INITIAL_DELAY, forecastGeneration);
+            scheduleNextPersistedForecastForItem(item, forecastGeneration, null, FORECAST_RETRY_INITIAL_DELAY);
         }
 
-        private void scheduleNextPersistedForecastForItem(Item item, Duration retryDelay, long generation) {
+        /**
+         * Queries the next forecast of the item and schedules it, or retries the query if it fails.
+         *
+         * @param generation the {@link #forecastGeneration} when the first query of this item was started
+         * @param retry the retry that runs this query, or {@code null} if it is not a retry
+         * @param retryDelay the delay of the next retry if this query fails
+         */
+        private void scheduleNextPersistedForecastForItem(Item item, long generation, @Nullable ForecastRetry retry,
+                Duration retryDelay) {
             if (item instanceof GenericItem) {
-                String alias = getAlias(item);
-                QueryablePersistenceService queryService = (QueryablePersistenceService) persistenceService;
-                FilterCriteria filter = new FilterCriteria().setItemName(item.getName())
-                        .setBeginDate(ZonedDateTime.now()).setOrdering(ASCENDING);
-                @Nullable
-                Iterable<HistoricItem> historicItems = safeCaller
-                        .create(queryService, QueryablePersistenceService.class)
-                        .onTimeout(() -> logger.warn("Querying persistence service '{}' takes more than {}ms.",
-                                queryService.getId(), SafeCaller.DEFAULT_TIMEOUT))
-                        .onException(e -> logger.error("Exception occurred while querying persistence service '{}': {}",
-                                queryService.getId(), e.getMessage(), e))
-                        .build().query(filter, alias);
+                Iterable<HistoricItem> historicItems = queryForecast(item);
                 if (historicItems == null) {
                     // in case of an exception or timeout, the safe caller returns null
-                    scheduleForecastRetry(item, retryDelay, generation);
+                    scheduleForecastRetry(item, generation, retry, retryDelay);
                     return;
                 }
-                cancelForecastRetry(item.getName());
+                @Nullable
+                HistoricItem nextForecast = null;
                 Iterator<HistoricItem> result = historicItems.iterator();
                 while (result.hasNext()) {
                     HistoricItem next = result.next();
-                    Instant timestamp = next.getInstant();
-                    if (timestamp.isAfter(Instant.now())) {
-                        scheduleNextForecastForItem(item, timestamp, next.getState());
+                    if (next.getInstant().isAfter(Instant.now())) {
+                        nextForecast = next;
                         break;
                     }
                 }
+                synchronized (forecastJobs) {
+                    // the forecast jobs or this retry have been cancelled while querying
+                    if (generation != forecastGeneration
+                            || (retry != null && !forecastRetries.remove(item.getName(), retry))) {
+                        return;
+                    }
+                    if (nextForecast != null && !hasEarlierPendingForecast(item.getName(), nextForecast.getInstant())) {
+                        scheduleNextForecastForItem(item, nextForecast.getInstant(), nextForecast.getState());
+                    }
+                }
             }
+        }
+
+        /**
+         * Checks for a forecast that is still due before the given time, e.g. from a time series update that is not
+         * yet included in the query result. A forecast job that is running has its scheduled time in the past and is
+         * replaced, so that the forecast chain continues.
+         */
+        private boolean hasEarlierPendingForecast(String itemName, Instant time) {
+            ScheduledCompletableFuture<?> pending = forecastJobs.get(itemName);
+            if (pending == null) {
+                return false;
+            }
+            Instant scheduledTime = pending.getScheduledTime().toInstant();
+            return scheduledTime.isAfter(Instant.now()) && scheduledTime.isBefore(time);
+        }
+
+        private @Nullable Iterable<HistoricItem> queryForecast(Item item) {
+            QueryablePersistenceService queryService = (QueryablePersistenceService) persistenceService;
+            FilterCriteria filter = new FilterCriteria().setItemName(item.getName()).setBeginDate(ZonedDateTime.now())
+                    .setOrdering(ASCENDING);
+            return safeCaller.create(queryService, QueryablePersistenceService.class)
+                    .onTimeout(() -> logger.warn("Querying persistence service '{}' takes more than {}ms.",
+                            queryService.getId(), SafeCaller.DEFAULT_TIMEOUT))
+                    .onException(e -> logger.error("Exception occurred while querying persistence service '{}': {}",
+                            queryService.getId(), e.getMessage(), e))
+                    .build().query(filter, getAlias(item));
         }
 
         /**
@@ -679,50 +734,55 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
          * are often transient, e.g. slow queries due to cold database caches after a restart.
          * <p>
          * Retries are kept separate from the forecast jobs, so that they neither replace a pending forecast nor prevent
-         * a forecast from a time series update from being scheduled.
+         * a forecast from a time series update from being scheduled. There is at most one retry per item: a failed
+         * query that is not a retry only starts one if none is pending, and a failed retry is only followed by another
+         * one as long as it has not been cancelled. A pending retry is not ended by a successful query from another
+         * source, it then only repeats that query once.
+         * <p>
+         * Retries are registered and scheduled while holding the forecastJobs lock, so that cancelling the forecast
+         * jobs cannot miss a retry that is being registered.
+         *
+         * @param generation the {@link #forecastGeneration} when the first query of this item was started
+         * @param previous the retry that failed, or {@code null} if the failed query was not a retry
+         * @param delay the delay of this retry
          */
-        private void scheduleForecastRetry(Item item, Duration delay, long generation) {
+        private void scheduleForecastRetry(Item item, long generation, @Nullable ForecastRetry previous,
+                Duration delay) {
             String itemName = item.getName();
+            if (getMatchingConfigurations(FORECAST).noneMatch(configuration -> appliesToItem(configuration, item))) {
+                if (previous != null) {
+                    forecastRetries.remove(itemName, previous);
+                }
+                return;
+            }
             Duration doubledDelay = delay.multipliedBy(2);
             Duration nextDelay = doubledDelay.compareTo(FORECAST_RETRY_MAX_DELAY) < 0 ? doubledDelay
                     : FORECAST_RETRY_MAX_DELAY;
+            ForecastRetry retry = new ForecastRetry();
             synchronized (forecastJobs) {
-                // a query that started before the forecast jobs were cancelled (deactivation, removal or replacement of
-                // the service, or a configuration change) must not register a retry
-                if (generation != forecastGeneration || getMatchingConfigurations(FORECAST)
-                        .noneMatch(configuration -> appliesToItem(configuration, item))) {
+                if (generation != forecastGeneration) {
                     return;
                 }
-                ScheduledCompletableFuture<?> oldRetryJob = forecastRetryJobs.put(itemName, scheduler.at(() -> {
-                    // items are equal by name, so use the current instance in case the item has been updated
-                    Item currentItem = itemRegistry.get(itemName);
-                    if (currentItem != null) {
-                        scheduleNextPersistedForecastForItem(currentItem, nextDelay, generation);
-                    }
-                }, Instant.now().plus(delay)));
-                if (oldRetryJob != null) {
-                    // no interruption, as this may be called from the retry job itself
-                    oldRetryJob.cancel(false);
+                boolean registered = previous == null ? forecastRetries.putIfAbsent(itemName, retry) == null
+                        : forecastRetries.replace(itemName, previous, retry);
+                if (!registered) {
+                    return;
                 }
-            }
-            // checked after registering, as the item registry removes an item before notifying removeItem(), which
-            // then cancels the retry; this avoids calling the registry while holding the lock
-            if (!item.equals(itemRegistry.get(itemName))) {
-                cancelForecastRetry(itemName);
-                return;
+                retry.job = scheduler.at(() -> retryForecastQuery(itemName, generation, retry, nextDelay),
+                        Instant.now().plus(delay));
             }
             logger.debug("Retrying forecast query of persistence service '{}' for item '{}' in {}s",
                     persistenceService.getId(), itemName, delay.toSeconds());
         }
 
-        private void cancelForecastRetry(String itemName) {
-            synchronized (forecastJobs) {
-                ScheduledCompletableFuture<?> retryJob = forecastRetryJobs.remove(itemName);
-                if (retryJob != null) {
-                    // no interruption, as this may be called from the retry job itself
-                    retryJob.cancel(false);
-                }
+        private void retryForecastQuery(String itemName, long generation, ForecastRetry retry, Duration nextDelay) {
+            // look up the item, as it may have been updated or removed since the retry has been scheduled
+            Item item = itemRegistry.get(itemName);
+            if (item == null) {
+                forecastRetries.remove(itemName, retry);
+                return;
             }
+            scheduleNextPersistedForecastForItem(item, generation, retry, nextDelay);
         }
 
         private void restoreItemStateOnStartup(Item item) {
