@@ -12,12 +12,14 @@
  */
 package org.openhab.core.persistence;
 
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.Item;
 import org.openhab.core.types.State;
+import org.openhab.core.types.TimeSeries;
 
 /**
  * This class provides an interface to the a {@link PersistenceService} to allow data to be stored
@@ -26,6 +28,7 @@ import org.openhab.core.types.State;
  *
  * @author Chris Jackson - Initial contribution
  * @author Mark Herwege - Implement aliases
+ * @author Bernd Weymann - Add bulk store for time series
  */
 @NonNullByDefault
 public interface ModifiablePersistenceService extends QueryablePersistenceService {
@@ -66,6 +69,60 @@ public interface ModifiablePersistenceService extends QueryablePersistenceServic
      * @param state the state to be recorded
      */
     void store(Item item, ZonedDateTime date, State state, @Nullable String alias);
+
+    /**
+     * Stores all entries of a {@link TimeSeries} for an item in one call.
+     * <p>
+     * The {@link TimeSeries#getPolicy() policy} of the time series defines how the entries are added:
+     * <ul>
+     * <li>{@link TimeSeries.Policy#ADD}: the entries are added to the already persisted data.</li>
+     * <li>{@link TimeSeries.Policy#REPLACE}: all persisted data of the item between {@link TimeSeries#getBegin()} and
+     * {@link TimeSeries#getEnd()} is removed first, the entries are added afterwards.</li>
+     * </ul>
+     * <p>
+     * The default implementation reproduces the behavior the persistence manager applied before this method existed:
+     * the range is removed by calling {@link #remove(FilterCriteria, String)} once if the policy is
+     * {@link TimeSeries.Policy#REPLACE}, and every entry is stored by calling
+     * {@link #store(Item, ZonedDateTime, State, String)} afterwards. The timestamps are converted from
+     * {@link java.time.Instant} to {@link ZonedDateTime} using the system default time zone.
+     * <p>
+     * An empty time series must be ignored, it contains no timestamps and therefore does not define a range that could
+     * be replaced.
+     * <p>
+     * Implementations that are able to store multiple entries more efficiently are encouraged to override this method.
+     * An overriding implementation is responsible for applying the policy itself, in particular it must remove the
+     * range for {@link TimeSeries.Policy#REPLACE}, otherwise stale entries remain persisted. Removing the range and
+     * storing the entries is not required to be atomic; a failure while storing can leave the time series partially
+     * persisted.
+     * <p>
+     * Implementors should keep in mind that all registered {@link PersistenceService}s are called synchronously. Hence
+     * long running operations should be processed asynchronously. E.g. <code>store</code> adds things to a queue which
+     * is processed by some asynchronous workers (Quartz Job, Thread, etc.).
+     * <p>
+     * An implementation that processes the entries asynchronously must copy them before returning, as the caller keeps
+     * ownership of the passed {@link TimeSeries} instance and may modify it.
+     * <p>
+     * For {@link TimeSeries.Policy#REPLACE}, an implementation that processes the entries asynchronously must still
+     * remove the range before this method returns, because callers may read the persisted data right after the call;
+     * only storing the entries may be deferred.
+     *
+     * @param item the item the time series belongs to
+     * @param timeSeries the {@link TimeSeries} to store
+     * @param alias the alias under which the item should be persisted, may be null
+     */
+    default void store(Item item, TimeSeries timeSeries, @Nullable String alias) {
+        if (timeSeries.size() == 0) {
+            return;
+        }
+        ZoneId timeZone = ZoneId.systemDefault();
+        if (timeSeries.getPolicy() == TimeSeries.Policy.REPLACE) {
+            FilterCriteria filter = new FilterCriteria().setItemName(item.getName())
+                    .setBeginDate(timeSeries.getBegin().atZone(timeZone))
+                    .setEndDate(timeSeries.getEnd().atZone(timeZone));
+            remove(filter, alias);
+        }
+        timeSeries.getStates().forEach(entry -> store(item, entry.timestamp().atZone(timeZone), entry.state(), alias));
+    }
 
     /**
      * Removes data associated with an item from a persistence service.
