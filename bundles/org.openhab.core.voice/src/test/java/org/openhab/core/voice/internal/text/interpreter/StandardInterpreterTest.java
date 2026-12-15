@@ -694,6 +694,35 @@ public class StandardInterpreterTest {
     }
 
     @Test
+    public void groupMembershipAddedWithoutRegistryEventIsRespected() throws InterpretationException {
+        var group = new GroupItem("privateItems");
+        var lightItem = new SwitchItem("light");
+        lightItem.setLabel("Light");
+
+        lenient().when(itemRegistryMock.getAll()).thenReturn(List.of(group, lightItem));
+        lenient().when(itemRegistryMock.get("privateItems")).thenReturn(group);
+
+        MetadataKey key = new MetadataKey(VOICE_SYSTEM_NAMESPACE, group.getName());
+        HashMap<String, Object> configuration = new HashMap<>();
+        configuration.put(PERMISSION_PROPERTY, ItemPermission.NO_ACCESS.name());
+        lenient().when(metadataRegistryMock.get(key)).thenReturn(new Metadata(key, "", configuration));
+
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, "turn on light"));
+        verify(eventPublisherMock, times(1)).post(ItemEventFactory.createCommandEvent("light", OnOffType.ON, any()));
+
+        reset(eventPublisherMock);
+        // adds the group name to the Item without the ItemRegistry notifying its listeners
+        group.addMember(lightItem);
+
+        InterpretationException exception = org.junit.jupiter.api.Assertions.assertThrows(InterpretationException.class,
+                () -> {
+                    standardInterpreter.interpret(Locale.ENGLISH, "turn on light");
+                });
+        assertEquals(noObjectsMessage(Locale.ENGLISH), exception.getMessage());
+        verify(eventPublisherMock, never()).post(any());
+    }
+
+    @Test
     public void inheritAccessFromParentGroup() {
         var group = new GroupItem("allLights");
         var lightItem = new SwitchItem("light");
@@ -760,6 +789,35 @@ public class StandardInterpreterTest {
                 () -> standardInterpreter.interpret(Locale.ENGLISH, "turn on light"));
         assertEquals(readOnlyMessage(Locale.ENGLISH), exception.getMessage());
         verify(eventPublisherMock, never()).post(any());
+    }
+
+    @Test
+    public void rejectCommandToGroupWhenMemberIsNotWritable() throws InterpretationException {
+        var group = new GroupItem("house", new SwitchItem("base"));
+        group.setLabel("House");
+        var lightItem = new SwitchItem("light");
+        lightItem.setLabel("Light");
+        var alarmItem = new SwitchItem("alarm");
+        alarmItem.setLabel("Alarm");
+        group.addMember(lightItem);
+        group.addMember(alarmItem);
+        lenient().when(itemRegistryMock.getAll()).thenReturn(List.of(group, lightItem, alarmItem));
+        lenient().when(itemRegistryMock.get("house")).thenReturn(group);
+
+        MetadataKey key = new MetadataKey(VOICE_SYSTEM_NAMESPACE, alarmItem.getName());
+        HashMap<String, Object> configuration = new HashMap<>();
+        configuration.put(PERMISSION_PROPERTY, ItemPermission.NO_ACCESS.name());
+        lenient().when(metadataRegistryMock.get(key)).thenReturn(new Metadata(key, "", configuration));
+
+        // Should throw exception because the command to the group would be forwarded to the denied member
+        UnrecoverableInterpretationException exception = assertThrows(UnrecoverableInterpretationException.class,
+                () -> standardInterpreter.interpret(Locale.ENGLISH, "turn on house"));
+        assertEquals(readOnlyMessage(Locale.ENGLISH), exception.getMessage());
+        verify(eventPublisherMock, never()).post(any());
+
+        // The writable member can still be commanded directly
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, "turn on light"));
+        verify(eventPublisherMock, times(1)).post(ItemEventFactory.createCommandEvent("light", OnOffType.ON, any()));
     }
 
     @Test

@@ -12,6 +12,9 @@
  */
 package org.openhab.core.voice.security;
 
+import java.util.Collection;
+import java.util.List;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.Item;
@@ -30,6 +33,9 @@ import org.openhab.core.items.Item;
  * The closest parent layer has priority over further away layers.</li>
  * <li>System Default: If no explicit configuration is found on the Item or any of its ancestors, the system-wide
  * default is used.</li>
+ * <li>Group members: As a command sent to a group is forwarded to all of its members, a group that would be
+ * {@link ItemPermission#READ_WRITE} according to the rules above is only {@link ItemPermission#READ_ONLY} if any of its
+ * (nested) members is not {@link ItemPermission#READ_WRITE}.</li>
  * </ul>
  *
  * @author Florian Hotze - Initial contribution
@@ -42,6 +48,10 @@ public interface ItemPermissionResolver {
 
     /**
      * Adds a listener that is notified whenever item access may have changed.
+     * <p>
+     * Listeners are notified on item registry, {@code voiceSystem} metadata and configuration changes, but not on group
+     * membership changes made through {@link org.openhab.core.items.GroupItem#addMember(Item)}, which raise no event.
+     * Callers that keep results must therefore check the permission again before using an item.
      * 
      * @param listener the listener to add
      */
@@ -55,7 +65,7 @@ public interface ItemPermissionResolver {
     void removeItemAccessChangeListener(Runnable listener);
 
     /**
-     * Returns the {@link ItemPermission} for an item.
+     * Returns the {@link ItemPermission} for an item, resolved from the current item and metadata state.
      *
      * @param item the item to check
      * @return the item permission
@@ -70,6 +80,21 @@ public interface ItemPermissionResolver {
      */
     default boolean isAccessible(Item item) {
         return getPermission(item) != ItemPermission.NO_ACCESS;
+    }
+
+    /**
+     * Returns the given items that are accessible for {@link org.openhab.core.voice.text.HumanLanguageInterpreter}s,
+     * see {@link #isAccessible(Item)}.
+     * <p>
+     * Use this instead of calling {@link #isAccessible(Item)} for each item when checking many items, e.g. all items of
+     * the registry: implementations may resolve them faster together.
+     *
+     * @param items the items to check
+     * @return the accessible items, in the order of the given items
+     * @since 5.3.0
+     */
+    default List<Item> getAccessibleItems(Collection<Item> items) {
+        return items.stream().filter(this::isAccessible).toList();
     }
 
     /**

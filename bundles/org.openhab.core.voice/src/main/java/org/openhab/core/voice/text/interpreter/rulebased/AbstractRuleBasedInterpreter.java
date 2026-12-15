@@ -991,6 +991,8 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
         Map<Item, ItemInterpretationMetadata> itemsMap = getItemTokens(language.getLocale());
         Set<Entry<Item, ItemInterpretationMetadata>> compatibleItemEntries = itemsMap.entrySet().stream() //
                 .filter(itemEntry -> context.itemFilter().filterItem(itemEntry.getKey(), metadataRegistry)) //
+                // the item tokens are cached, but the permission can change without the cache being invalidated
+                .filter(itemEntry -> isAccessible(itemEntry.getKey())) //
                 .collect(Collectors.toSet());
         if (compatibleItemEntries.isEmpty()) {
             throw new InterpretationException(language.getString(NO_OBJECTS));
@@ -1120,6 +1122,11 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
                 logger.trace("Matched: {}", allMatched);
                 logger.trace("Exact match: {}", exactMatch);
                 logger.trace("Exact match on target: {}", exactMatchOnTarget);
+                if (allMatched && !isAccessible(item)) {
+                    // the item tokens are cached, but the permission can change without the cache being invalidated
+                    logger.trace("Item {} discarded, not accessible", item.getName());
+                    break;
+                }
                 if (allMatched) {
                     List<Class<? extends Command>> commandTypes = commandSupplier != null
                             ? commandSupplier.getCommandClasses(null)

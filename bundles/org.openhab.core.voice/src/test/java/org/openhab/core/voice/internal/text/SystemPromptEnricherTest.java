@@ -120,7 +120,7 @@ public class SystemPromptEnricherTest {
         SwitchItem item = new SwitchItem("TestSwitch");
         item.setLabel("Test Switch Label");
         when(itemRegistry.getItems()).thenReturn(List.of(item));
-        when(itemPermissionResolver.isAccessible(item)).thenReturn(true);
+        when(itemPermissionResolver.getAccessibleItems(List.of(item))).thenReturn(List.of(item));
 
         String result = enricher.enrich(null, List.of(), Locale.ENGLISH).systemPrompt();
 
@@ -135,7 +135,7 @@ public class SystemPromptEnricherTest {
         SwitchItem item = new SwitchItem("TestSwitch");
         item.setLabel("Test Switch Label");
         when(itemRegistry.getItems()).thenReturn(List.of(item));
-        when(itemPermissionResolver.isAccessible(item)).thenReturn(true);
+        when(itemPermissionResolver.getAccessibleItems(List.of(item))).thenReturn(List.of(item));
 
         String result = enricher.enrich("   ", List.of(), Locale.ENGLISH).systemPrompt();
 
@@ -150,7 +150,7 @@ public class SystemPromptEnricherTest {
         SwitchItem item = new SwitchItem("TestSwitch");
         item.setLabel("Test Switch Label");
         when(itemRegistry.getItems()).thenReturn(List.of(item));
-        when(itemPermissionResolver.isAccessible(item)).thenReturn(true);
+        when(itemPermissionResolver.getAccessibleItems(List.of(item))).thenReturn(List.of(item));
 
         String result = enricher.enrich("You are an assistant.", List.of(), Locale.ENGLISH).systemPrompt();
 
@@ -164,8 +164,8 @@ public class SystemPromptEnricherTest {
         SwitchItem accessibleItem = new SwitchItem("AccessibleSwitch");
         SwitchItem inaccessibleItem = new SwitchItem("SecretSwitch");
         when(itemRegistry.getItems()).thenReturn(List.of(accessibleItem, inaccessibleItem));
-        when(itemPermissionResolver.isAccessible(accessibleItem)).thenReturn(true);
-        when(itemPermissionResolver.isAccessible(inaccessibleItem)).thenReturn(false);
+        when(itemPermissionResolver.getAccessibleItems(List.of(accessibleItem, inaccessibleItem)))
+                .thenReturn(List.of(accessibleItem));
 
         String result = enricher.enrich("Base prompt", List.of(), Locale.ENGLISH).systemPrompt();
 
@@ -178,7 +178,7 @@ public class SystemPromptEnricherTest {
     public void enrichSystemPromptWithAllItemsInaccessibleReturnsBasePrompt() {
         SwitchItem inaccessibleItem = new SwitchItem("SecretSwitch");
         when(itemRegistry.getItems()).thenReturn(List.of(inaccessibleItem));
-        when(itemPermissionResolver.isAccessible(inaccessibleItem)).thenReturn(false);
+        when(itemPermissionResolver.getAccessibleItems(List.of(inaccessibleItem))).thenReturn(List.of());
 
         String result = enricher.enrich("Base prompt", List.of(), Locale.ENGLISH).systemPrompt();
 
@@ -193,7 +193,7 @@ public class SystemPromptEnricherTest {
         light.addTag("Mock_Point_Control_Light");
         SwitchItem helper = new SwitchItem("Helper_Switch");
         when(itemRegistry.getItems()).thenReturn(List.of(kitchen, light, helper));
-        when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
+        when(itemPermissionResolver.getAccessibleItems(any())).thenAnswer(i -> List.copyOf(i.getArgument(0)));
         hasLocation(light, kitchen);
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
 
@@ -209,7 +209,7 @@ public class SystemPromptEnricherTest {
     @Test
     public void enrichLimitedToSemanticModelWithoutSemanticItemsStillAddsHint() {
         when(itemRegistry.getItems()).thenReturn(List.of(new SwitchItem("Helper_Switch")));
-        when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
+        when(itemPermissionResolver.getAccessibleItems(any())).thenAnswer(i -> List.copyOf(i.getArgument(0)));
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
 
         String result = enricher.enrich("Base prompt", List.of(tool(FindItemsLLMTool.ID)), Locale.ENGLISH)
@@ -226,7 +226,7 @@ public class SystemPromptEnricherTest {
         light.addTag("Mock_Point_Control_Light");
         SwitchItem helper = new SwitchItem("Helper_Switch");
         when(itemRegistry.getItems()).thenReturn(List.of(light, helper));
-        when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
+        when(itemPermissionResolver.getAccessibleItems(any())).thenAnswer(i -> List.copyOf(i.getArgument(0)));
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
         LLMTool other = tool("other");
 

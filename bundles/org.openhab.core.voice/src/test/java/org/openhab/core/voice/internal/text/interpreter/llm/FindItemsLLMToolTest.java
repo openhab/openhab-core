@@ -63,6 +63,7 @@ public class FindItemsLLMToolTest {
         when(itemRegistry.get(any())).thenAnswer(invocation -> items.stream()
                 .filter(item -> item.getName().equals(invocation.getArgument(0))).findFirst().orElse(null));
         when(itemPermissionResolver.getPermission(any())).thenReturn(ItemPermission.READ_WRITE);
+        when(itemPermissionResolver.isAccessible(any())).thenCallRealMethod();
         when(timeZoneProvider.getTimeZone()).thenReturn(ZoneId.systemDefault());
 
         tool = new FindItemsLLMTool(itemRegistry, itemPermissionResolver, metadataRegistry, timeZoneProvider);

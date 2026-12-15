@@ -128,7 +128,7 @@ public class FindItemsLLMTool implements LLMTool {
 
         List<Match> matches = new ArrayList<>();
         for (Item item : itemRegistry.getItems()) {
-            if (itemPermissionResolver.getPermission(item) == ItemPermission.NO_ACCESS) {
+            if (!itemPermissionResolver.isAccessible(item)) {
                 continue;
             }
             Match match = match(item, terms);
@@ -205,7 +205,7 @@ public class FindItemsLLMTool implements LLMTool {
                         continue;
                     }
                     Item parent = itemRegistry.get(parentName);
-                    if (parent == null || itemPermissionResolver.getPermission(parent) == ItemPermission.NO_ACCESS) {
+                    if (parent == null || !itemPermissionResolver.isAccessible(parent)) {
                         continue;
                     }
                     String label = parent.getLabel();
