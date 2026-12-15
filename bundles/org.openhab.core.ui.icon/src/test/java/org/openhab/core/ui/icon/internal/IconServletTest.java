@@ -19,12 +19,18 @@ import static org.openhab.core.ui.icon.internal.IconServlet.*;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openhab.core.ui.icon.IconProvider;
@@ -117,6 +123,67 @@ public class IconServletTest {
         servlet.doGet(requestMock, responseMock);
 
         assertEquals("provider 2 icon: x test 34 svg", responseOutputStream.getOutput());
+        verify(responseMock, never()).sendError(anyInt());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Format.class)
+    public void testIconIsNotServedAsActiveDocument(Format format) throws ServletException, IOException {
+        String icon = "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+
+        when(requestMock.getRequestURI()).thenReturn("/icon/x." + format.name().toLowerCase(Locale.ROOT));
+
+        when(responseMock.getOutputStream()).thenReturn(responseOutputStream);
+
+        when(provider1Mock.hasIcon("x", "classic", format)).thenReturn(0);
+        when(provider1Mock.getIcon("x", "classic", null, format))
+                .thenReturn(new ByteArrayInputStream(icon.getBytes(StandardCharsets.UTF_8)));
+
+        servlet.addIconProvider(provider1Mock);
+        servlet.doGet(requestMock, responseMock);
+
+        assertEquals(icon, responseOutputStream.getOutput());
+        InOrder inOrder = inOrder(responseMock);
+        inOrder.verify(responseMock).setHeader("Content-Security-Policy",
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox");
+        inOrder.verify(responseMock).getOutputStream();
+        inOrder = inOrder(responseMock);
+        inOrder.verify(responseMock).setHeader("X-Content-Type-Options", "nosniff");
+        inOrder.verify(responseMock).getOutputStream();
+        verify(responseMock, never()).sendError(anyInt());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "..", "../../../../home", "classic/../../conf", "/etc", "classic\\..\\..\\conf" })
+    public void testIconSetIdLeadingOutOfIconSetsIsRejected(String iconSetId) throws ServletException, IOException {
+        when(requestMock.getRequestURI()).thenReturn("/icon/x.png");
+        lenient().when(requestMock.getParameter(anyString())).thenReturn(null);
+        when(requestMock.getParameter(PARAM_ICONSET)).thenReturn(iconSetId);
+
+        servlet.addIconProvider(provider1Mock);
+        servlet.doGet(requestMock, responseMock);
+
+        assertEquals("", responseOutputStream.getOutput());
+        verify(responseMock).sendError(400);
+        verifyNoInteractions(provider1Mock);
+    }
+
+    @Test
+    public void testIconSetIdWithSubFolderIsAccepted() throws ServletException, IOException {
+        when(requestMock.getRequestURI()).thenReturn("/icon/x.png");
+        lenient().when(requestMock.getParameter(anyString())).thenReturn(null);
+        when(requestMock.getParameter(PARAM_ICONSET)).thenReturn("classic/lamps");
+
+        when(responseMock.getOutputStream()).thenReturn(responseOutputStream);
+
+        when(provider1Mock.hasIcon("x", "classic/lamps", Format.PNG)).thenReturn(0);
+        when(provider1Mock.getIcon("x", "classic/lamps", null, Format.PNG))
+                .thenReturn(new ByteArrayInputStream("lamp".getBytes(StandardCharsets.UTF_8)));
+
+        servlet.addIconProvider(provider1Mock);
+        servlet.doGet(requestMock, responseMock);
+
+        assertEquals("lamp", responseOutputStream.getOutput());
         verify(responseMock, never()).sendError(anyInt());
     }
 

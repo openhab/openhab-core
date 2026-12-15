@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Serial;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -65,6 +66,10 @@ public class IconServlet extends HttpServlet {
     static final String PARAM_ANY_FORMAT = "anyFormat";
     static final String PARAM_STATE = "state";
 
+    // An SVG icon can contain scripts, which must not run on the openHAB origin when the icon URL is opened as a page.
+    static final String CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+            + "font-src data:; sandbox";
+
     protected String defaultIconSetId = "classic";
 
     private final List<IconProvider> iconProvider = new ArrayList<>();
@@ -103,6 +108,11 @@ public class IconServlet extends HttpServlet {
 
         String state = req.getParameter(PARAM_STATE);
         String iconSetId = getIconSetId(req);
+        if (!isAllowedIconSetId(iconSetId)) {
+            logger.debug("Icon set id '{}' is refused", iconSetId);
+            resp.sendError(400);
+            return;
+        }
 
         Format format = getFormat(req);
         Format otherFormat = null;
@@ -144,6 +154,8 @@ public class IconServlet extends HttpServlet {
 
             resp.setContentType(Format.SVG.equals(format) ? "image/svg+xml" : "image/png");
             resp.setHeader("Cache-Control", "max-age=31536000");
+            resp.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+            resp.setHeader("X-Content-Type-Options", "nosniff");
             is.transferTo(resp.getOutputStream());
             resp.flushBuffer();
         } catch (IOException e) {
@@ -204,6 +216,15 @@ public class IconServlet extends HttpServlet {
         } else {
             return iconSetId;
         }
+    }
+
+    /**
+     * Icon providers may use the icon set id as a path, so an id that starts with "/", contains a backslash or has a
+     * ".." part is refused. Sub-folders of an icon set, such as "classic/lamps", are allowed.
+     */
+    private boolean isAllowedIconSetId(String iconSetId) {
+        return !iconSetId.startsWith("/") && !iconSetId.contains("\\")
+                && Arrays.stream(iconSetId.split("/")).noneMatch(".."::equals);
     }
 
     private @Nullable IconProvider getIconProvider(String category, String iconSetId, Format format) {
