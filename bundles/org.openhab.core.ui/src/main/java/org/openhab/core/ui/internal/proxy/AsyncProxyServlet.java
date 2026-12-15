@@ -20,6 +20,8 @@ import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 
+import jakarta.servlet.AsyncEvent;
+import jakarta.servlet.AsyncListener;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -67,6 +69,30 @@ public class AsyncProxyServlet extends org.eclipse.jetty.ee10.proxy.AsyncProxySe
             proxyResponse.setHeader("Pragma", "no-cache");
             proxyResponse.setHeader("Expires", "0");
         }
+
+        // Jetty's proxy registers no AsyncListener, so a client-side failure (e.g. the browser cancelling the HTTP/2
+        // stream of an MJPEG video) is not acted upon: the upstream request keeps streaming until the next write
+        // fails, and Jetty then logs "onError not handled due to invalid requestState". Aborting the upstream request
+        // here terminates both sides immediately.
+        clientRequest.getAsyncContext().addListener(new AsyncListener() {
+            @Override
+            public void onError(AsyncEvent event) {
+                proxyRequest.abort(event.getThrowable());
+            }
+
+            @Override
+            public void onComplete(AsyncEvent event) {
+            }
+
+            @Override
+            public void onTimeout(AsyncEvent event) {
+            }
+
+            @Override
+            public void onStartAsync(AsyncEvent event) {
+            }
+        });
+
         super.sendProxyRequest(clientRequest, proxyResponse, proxyRequest);
     }
 
