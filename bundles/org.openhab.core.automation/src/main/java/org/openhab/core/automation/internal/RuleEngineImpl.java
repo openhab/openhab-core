@@ -1706,6 +1706,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
     private void executeRulesWithStartLevel() {
         getScheduledExecutor().submit(() -> {
             List<Future<Map<String, @Nullable Object>>> futures = ruleRegistry.stream() //
+                    .filter(r -> Boolean.TRUE.equals(isEnabled(r.getUID()))) //
                     .filter(this::mustTrigger) //
                     .map(r -> runAsync(r.getUID(), true,
                             Map.of(SystemTriggerHandler.OUT_STARTLEVEL, StartLevelService.STARTLEVEL_RULES, "event",
