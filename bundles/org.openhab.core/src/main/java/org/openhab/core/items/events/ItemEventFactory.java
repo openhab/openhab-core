@@ -18,7 +18,9 @@ import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -48,6 +50,10 @@ public class ItemEventFactory extends AbstractEventFactory {
     private static final String TYPE_POSTFIX = "Type";
 
     private static final String CORE_LIBRARY_PACKAGE = "org.openhab.core.library.types.";
+
+    // Cache of the resolved valueOf(String) methods per type name, to avoid the Class.forName and getMethod lookups on
+    // every parsed event. The set of type names is small and fixed.
+    private static final Map<String, Method> VALUE_OF_METHODS = new ConcurrentHashMap<>();
 
     private static final String ITEM_COMMAND_EVENT_TOPIC = "openhab/items/{itemName}/command";
 
@@ -231,9 +237,14 @@ public class ItemEventFactory extends AbstractEventFactory {
         }
 
         try {
-            Class<?> stateClass = Class.forName(CORE_LIBRARY_PACKAGE + simpleClassName);
-            Method valueOfMethod = stateClass.getMethod("valueOf", String.class);
-            return valueOfMethod.invoke(stateClass, valueToParse);
+            Method valueOfMethod = VALUE_OF_METHODS.get(simpleClassName);
+            if (valueOfMethod == null) {
+                Class<?> stateClass = Class.forName(CORE_LIBRARY_PACKAGE + simpleClassName);
+                valueOfMethod = stateClass.getMethod("valueOf", String.class);
+                VALUE_OF_METHODS.put(simpleClassName, valueOfMethod);
+            }
+            // valueOf is static, so the receiver is ignored. The declaring class is a non-null placeholder.
+            return valueOfMethod.invoke(valueOfMethod.getDeclaringClass(), valueToParse);
         } catch (ClassNotFoundException e) {
             throw new IllegalArgumentException("Error getting class for simple name: '" + simpleClassName
                     + "' using package name '" + CORE_LIBRARY_PACKAGE + "'.", e);
