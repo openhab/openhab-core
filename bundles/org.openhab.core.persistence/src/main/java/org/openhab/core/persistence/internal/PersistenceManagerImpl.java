@@ -696,25 +696,11 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                             || (retry != null && !forecastRetries.remove(item.getName(), retry))) {
                         return;
                     }
-                    if (nextForecast != null && !hasEarlierPendingForecast(item.getName(), nextForecast.getInstant())) {
+                    if (nextForecast != null) {
                         scheduleNextForecastForItem(item, nextForecast.getInstant(), nextForecast.getState());
                     }
                 }
             }
-        }
-
-        /**
-         * Checks for a forecast that is still due before the given time, e.g. from a time series update that is not
-         * yet included in the query result. A forecast job that is running has its scheduled time in the past and is
-         * replaced, so that the forecast chain continues.
-         */
-        private boolean hasEarlierPendingForecast(String itemName, Instant time) {
-            ScheduledCompletableFuture<?> pending = forecastJobs.get(itemName);
-            if (pending == null) {
-                return false;
-            }
-            Instant scheduledTime = pending.getScheduledTime().toInstant();
-            return scheduledTime.isAfter(Instant.now()) && scheduledTime.isBefore(time);
         }
 
         private @Nullable Iterable<HistoricItem> queryForecast(Item item) {

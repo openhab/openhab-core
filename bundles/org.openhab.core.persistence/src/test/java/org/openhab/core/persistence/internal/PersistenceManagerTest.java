@@ -499,29 +499,6 @@ public class PersistenceManagerTest {
     }
 
     @Test
-    public void succeedingForecastRetryKeepsEarlierPendingForecast() throws Exception {
-        QueryablePersistenceService safeQueryService = setupFailingForecastQuery(modifiablePersistenceServiceMock);
-        addConfiguration(TEST_MODIFIABLE_PERSISTENCE_SERVICE_ID, List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
-                PersistenceStrategy.Globals.FORECAST, null);
-        manager.handleExternalPersistenceDataChange(modifiablePersistenceServiceMock, TEST_ITEM);
-        ArgumentCaptor<SchedulerRunnable> retry = ArgumentCaptor.forClass(SchedulerRunnable.class);
-        verify(schedulerMock).at(retry.capture(), any(Instant.class));
-
-        // a forecast from a time series update is pending, but not yet included in the query result
-        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
-        timeSeries.add(Instant.now().plus(Duration.ofMinutes(2)), new StringType("forecast"));
-        manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
-        verify(schedulerMock, times(2)).at(any(SchedulerRunnable.class), any(Instant.class));
-
-        Instant queriedTime = Instant.now().plus(Duration.ofHours(1));
-        doReturn(List.of(historicItem(queriedTime))).when(safeQueryService).query(any(), any());
-        retry.getValue().run();
-
-        verify(schedulerMock, never()).at(any(SchedulerRunnable.class), eq(queriedTime));
-        verify(scheduledJobs.get(1), never()).cancel(anyBoolean());
-    }
-
-    @Test
     public void forecastRetryEndsWhenItemIsRemoved() throws Exception {
         setupFailingForecastQuery(queryablePersistenceServiceMock);
         addConfiguration(TEST_QUERYABLE_PERSISTENCE_SERVICE_ID, List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
