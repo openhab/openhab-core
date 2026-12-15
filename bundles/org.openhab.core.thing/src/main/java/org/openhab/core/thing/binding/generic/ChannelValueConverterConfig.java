@@ -131,7 +131,9 @@ public class ChannelValueConverterConfig {
 
     private void addToMaps(@Nullable String value, State state) {
         if (value != null) {
-            commandStringMap.put((Command) state, value);
+            if (state instanceof Command command) {
+                commandStringMap.put(command, value);
+            }
             stringStateMap.put(value, state);
         }
     }
