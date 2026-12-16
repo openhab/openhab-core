@@ -13,6 +13,7 @@
 package org.openhab.core.library.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
+import org.openhab.core.library.types.StringType;
 
 /**
  *
@@ -28,6 +30,20 @@ import org.openhab.core.library.types.PercentType;
  */
 @NonNullByDefault
 public class ColorItemTest {
+
+    @Test
+    public void convertsHistoricalColorWithoutBorrowingCurrentHueOrSaturation() {
+        ColorItem item = new ColorItem("test");
+        HSBType current = new HSBType("23,42,75");
+        item.setState(current);
+
+        assertEquals(new HSBType("0,0,100"), item.convertColorState(PercentType.HUNDRED, null));
+        assertNull(item.convertColorState(new StringType("invalid"), null));
+        assertEquals(current, item.getState());
+
+        item.setState(PercentType.HUNDRED);
+        assertEquals(new HSBType("23,42,100"), item.getState());
+    }
 
     @Test
     public void testSetStateWithHSBType() {

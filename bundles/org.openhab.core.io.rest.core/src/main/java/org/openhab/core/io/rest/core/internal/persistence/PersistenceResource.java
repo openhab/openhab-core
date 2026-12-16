@@ -40,6 +40,7 @@ import org.openhab.core.io.rest.core.config.ConfigurationService;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.library.items.HistoricalStateConverter;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.types.DateTimeType;
 import org.openhab.core.library.types.OnOffType;
@@ -932,7 +933,7 @@ public class PersistenceResource implements RESTResource {
         State state = TypeParser.parseState(item.getAcceptedDataTypes(), value);
         if (state == null) {
             // State could not be parsed
-            logger.warn("Can't persist Item {} with invalid state '{}'.", itemName, value);
+            logger.warn("Can't persist Item {} with invalid state '{}' at '{}'.", itemName, value, time);
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "State could not be parsed: " + value);
         }
 
@@ -945,10 +946,16 @@ public class PersistenceResource implements RESTResource {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "Time badly formatted.");
         }
 
+        State converted = HistoricalStateConverter.convert(item, state);
+        if (converted == null) {
+            logger.warn("Can't persist Item {} with invalid state '{}' at '{}'.", itemName, state, dateTime);
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "State is incompatible with item: " + value);
+        }
+
         ModifiablePersistenceService mService = (ModifiablePersistenceService) service;
         PersistenceServiceConfiguration config = persistenceServiceConfigurationRegistry.get(effectiveServiceId);
         String alias = config != null ? config.getAliases().get(itemName) : null;
-        mService.store(item, dateTime, state, alias);
+        mService.store(item, dateTime, converted, alias);
 
         persistenceManager.handleExternalPersistenceDataChange(mService, item);
 

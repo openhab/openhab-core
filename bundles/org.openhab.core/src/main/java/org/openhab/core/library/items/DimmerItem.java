@@ -101,17 +101,21 @@ public class DimmerItem extends SwitchItem {
 
     @Override
     public void setState(State state, @Nullable String source) {
-        if (isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
-            // try conversion
-            State convertedState = state.as(PercentType.class);
-            if (convertedState != null) {
-                applyState(convertedState, source);
-            } else {
-                applyState(state, source);
-            }
+        State convertedState = normalizeState(state);
+        if (convertedState != null) {
+            applyState(convertedState, source);
         } else {
             logSetTypeError(state);
         }
+    }
+
+    @Override
+    public @Nullable State normalizeState(State state) {
+        if (!isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
+            return null;
+        }
+        State convertedState = state.as(PercentType.class);
+        return convertedState != null ? convertedState : state;
     }
 
     @Override

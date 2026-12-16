@@ -13,9 +13,11 @@
 package org.openhab.core.library.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.UpDownType;
@@ -72,5 +74,15 @@ public class RollershutterItemTest {
     public void testAcceptedStates() {
         RollershutterItem item = new RollershutterItem("testItem");
         StateUtil.testAcceptedStates(item);
+    }
+
+    @Test
+    public void convertsOnlyAcceptedRollershutterStates() {
+        RollershutterItem item = new RollershutterItem("Test");
+        item.setState(PercentType.ZERO);
+        assertEquals(PercentType.HUNDRED, item.normalizeState(UpDownType.DOWN));
+        assertEquals(PercentType.ZERO, item.normalizeState(UpDownType.UP));
+        assertNull(item.normalizeState(new DecimalType(50)));
+        assertEquals(PercentType.ZERO, item.getState());
     }
 }

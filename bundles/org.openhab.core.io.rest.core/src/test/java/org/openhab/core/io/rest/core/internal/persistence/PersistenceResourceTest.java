@@ -32,6 +32,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import javax.measure.quantity.Temperature;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,16 +44,20 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openhab.core.i18n.TimeZoneProvider;
+import org.openhab.core.i18n.UnitProvider;
 import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.io.rest.core.config.ConfigurationService;
 import org.openhab.core.io.rest.core.internal.persistence.PersistenceResource.PersistenceItemInfoDTO;
+import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.SIUnits;
 import org.openhab.core.persistence.HistoricItem;
@@ -351,6 +357,47 @@ public class PersistenceResourceTest {
                 "0");
 
         verify(persistenceManagerMock).handleExternalPersistenceDataChange(eq(pServiceMock), eq(item));
+    }
+
+    @Test
+    public void testPutConvertsDimmerStateBeforeStoringIt() throws ItemNotFoundException {
+        DimmerItem item = new DimmerItem(ITEM_NAME);
+        item.setState(PercentType.ZERO);
+        when(itemRegistryMock.getItem(ITEM_NAME)).thenReturn(item);
+
+        Response result = pResource.httpPutPersistenceItemData(mock(HttpHeaders.class), PERSISTENCE_SERVICE_ID,
+                ITEM_NAME, "2024-02-01T00:00:00.000Z", "ON");
+
+        assertEquals(200, result.getStatus());
+        verify(pServiceMock).store(eq(item), any(), eq(PercentType.HUNDRED), isNull());
+        assertEquals(PercentType.ZERO, item.getState());
+    }
+
+    @Test
+    public void testPutDoesNotInferATypeForAnUntypedEmptyGroup() throws ItemNotFoundException {
+        GroupItem group = new GroupItem(ITEM_NAME);
+        when(itemRegistryMock.getItem(ITEM_NAME)).thenReturn(group);
+
+        Response result = pResource.httpPutPersistenceItemData(mock(HttpHeaders.class), PERSISTENCE_SERVICE_ID,
+                ITEM_NAME, "2024-02-01T00:00:00.000Z", "ON");
+
+        assertEquals(400, result.getStatus());
+        verify(pServiceMock, never()).store(any(), any(), any(), nullable(String.class));
+    }
+
+    @Test
+    public void testPutRejectsAnIncompatibleTemperatureUnit() throws ItemNotFoundException {
+        UnitProvider units = mock(UnitProvider.class);
+        when(units.getUnit(Temperature.class)).thenReturn(SIUnits.CELSIUS);
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, units);
+        when(itemRegistryMock.getItem(ITEM_NAME)).thenReturn(item);
+
+        Response result = pResource.httpPutPersistenceItemData(mock(HttpHeaders.class), PERSISTENCE_SERVICE_ID,
+                ITEM_NAME, "2024-02-01T00:00:00.000Z", "1 kg");
+
+        assertEquals(400, result.getStatus());
+        verify(pServiceMock, never()).store(any(), any(), any(), nullable(String.class));
+        verifyNoInteractions(persistenceManagerMock);
     }
 
     @Test

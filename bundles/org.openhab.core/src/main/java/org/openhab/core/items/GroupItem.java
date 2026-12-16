@@ -407,6 +407,15 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
     }
 
     @Override
+    public @Nullable State normalizeState(State state) {
+        Item item = baseItem;
+        if (item instanceof GenericItem genericItem) {
+            return genericItem.normalizeState(state);
+        }
+        return item == null || isAcceptedState(item.getAcceptedDataTypes(), state) ? state : null;
+    }
+
+    @Override
     public void setState(State state, @Nullable String source) {
         ZonedDateTime now = ZonedDateTime.now();
         State oldState = this.state;
