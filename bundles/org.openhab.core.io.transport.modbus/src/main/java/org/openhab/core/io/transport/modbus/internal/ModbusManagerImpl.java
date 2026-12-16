@@ -482,7 +482,8 @@ public class ModbusManagerImpl implements ModbusManager {
             return Optional.empty();
         }
         if (connection.isEmpty()) {
-            logger.warn("Could not connect to endpoint {} -- aborting request {} [operation ID {}]", endpoint, request,
+            // the cause is logged where the connection failed, once per outage; the caller gets the failure callback
+            logger.debug("Could not connect to endpoint {} -- aborting request {} [operation ID {}]", endpoint, request,
                     operationId);
             timer.callback.timeRunnable(
                     () -> invokeCallbackWithError(request, failureCallback, new ModbusConnectionException(endpoint)));
@@ -954,6 +955,7 @@ public class ModbusManagerImpl implements ModbusManager {
             ModbusSlaveConnectionFactoryImpl localConnectionFactory = connectionFactory;
             if (localConnectionFactory != null) {
                 localConnectionFactory.disconnectOnReturn(endpoint, System.currentTimeMillis());
+                localConnectionFactory.forgetConnectFailures(endpoint);
                 try {
                     // Close all idle connections as well (they will be reconnected if necessary on borrow)
                     if (connectionPool != null) {

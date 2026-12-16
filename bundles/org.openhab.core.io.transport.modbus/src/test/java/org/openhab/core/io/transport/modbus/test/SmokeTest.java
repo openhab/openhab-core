@@ -17,7 +17,11 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.*;
 
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.io.transport.modbus.BitArray;
@@ -41,11 +46,18 @@ import org.openhab.core.io.transport.modbus.endpoint.ModbusTCPSlaveEndpoint;
 import org.openhab.core.io.transport.modbus.exception.ModbusConnectionException;
 import org.openhab.core.io.transport.modbus.exception.ModbusSlaveErrorResponseException;
 import org.openhab.core.io.transport.modbus.exception.ModbusSlaveIOException;
+import org.openhab.core.io.transport.modbus.internal.ModbusManagerImpl;
+import org.openhab.core.io.transport.modbus.internal.pooling.ModbusSlaveConnectionFactoryImpl;
 import org.slf4j.LoggerFactory;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import net.wimpi.modbus.msg.ModbusRequest;
 import net.wimpi.modbus.msg.WriteCoilRequest;
 import net.wimpi.modbus.msg.WriteMultipleCoilsRequest;
+import net.wimpi.modbus.net.ModbusTCPListener;
 import net.wimpi.modbus.procimg.SimpleDigitalIn;
 import net.wimpi.modbus.procimg.SimpleDigitalOut;
 import net.wimpi.modbus.procimg.SimpleRegister;
@@ -53,6 +65,7 @@ import net.wimpi.modbus.util.BitVector;
 
 /**
  * @author Sami Salonen - Initial contribution
+ * @author Christian Schreiner - Tests for logging connection failures once per outage
  */
 @NonNullByDefault
 public class SmokeTest extends IntegrationTestSupport {
@@ -186,6 +199,158 @@ public class SmokeTest extends IntegrationTestSupport {
             assertThat(okCount.get(), is(equalTo(0)));
             assertThat(errorCount.get(), is(equalTo(1)));
             assertInstanceOf(ModbusConnectionException.class, lastError.get(), lastError.toString());
+        }
+    }
+
+    /**
+     * Requests to an endpoint that refuses connections log one warning per outage, while every request still gets
+     * the failure callback.
+     *
+     * @throws Exception
+     */
+    @Test
+    public void testConnectionFailureIsLoggedOncePerOutage() throws Exception {
+        ModbusSlaveEndpoint endpoint = new ModbusTCPSlaveEndpoint("127.0.0.1", unusedPort(), false);
+        try (InterceptedLogs logs = new InterceptedLogs();
+                ModbusCommunicationInterface comms = modbusManager.newModbusCommunicationInterface(endpoint,
+                        refusedConnectionConfiguration())) {
+            for (int i = 0; i < 3; i++) {
+                assertInstanceOf(ModbusConnectionException.class, readFailure(comms));
+            }
+
+            List<ILoggingEvent> warnings = logs.events(endpoint, Level.WARN);
+            assertEquals(1, warnings.size(), warnings.toString());
+            assertEquals(ModbusSlaveConnectionFactoryImpl.class.getName(), warnings.get(0).getLoggerName());
+        }
+    }
+
+    /**
+     * After the last communication interface of an endpoint has been closed, a new failure is logged as a warning
+     * again.
+     *
+     * @throws Exception
+     */
+    @Test
+    public void testConnectionFailureIsLoggedAgainAfterLastCommunicationInterfaceClosed() throws Exception {
+        ModbusSlaveEndpoint endpoint = new ModbusTCPSlaveEndpoint("127.0.0.1", unusedPort(), false);
+        try (InterceptedLogs logs = new InterceptedLogs()) {
+            for (int i = 0; i < 2; i++) {
+                try (ModbusCommunicationInterface comms = modbusManager.newModbusCommunicationInterface(endpoint,
+                        refusedConnectionConfiguration())) {
+                    assertInstanceOf(ModbusConnectionException.class, readFailure(comms));
+                    assertInstanceOf(ModbusConnectionException.class, readFailure(comms));
+                }
+            }
+
+            List<ILoggingEvent> warnings = logs.events(endpoint, Level.WARN);
+            assertEquals(2, warnings.size(), warnings.toString());
+        }
+    }
+
+    /**
+     * The first successful connection after failures is logged once, with the number of failed attempts.
+     *
+     * @throws Exception
+     */
+    @Test
+    public void testRestoredConnectionIsLoggedOnce() throws Exception {
+        generateData();
+        int port = unusedPort();
+        ModbusSlaveEndpoint endpoint = new ModbusTCPSlaveEndpoint("127.0.0.1", port, false);
+        try (InterceptedLogs logs = new InterceptedLogs();
+                ModbusCommunicationInterface comms = modbusManager.newModbusCommunicationInterface(endpoint,
+                        refusedConnectionConfiguration())) {
+            assertInstanceOf(ModbusConnectionException.class, readFailure(comms));
+            assertInstanceOf(ModbusConnectionException.class, readFailure(comms));
+
+            ModbusTCPListener listener = new ModbusTCPListener(1, localAddress(), new TCPSlaveConnectionFactoryImpl());
+            listener.setPort(port);
+            listener.start();
+            try {
+                assertTrue(waitFor(() -> listener.getLocalPort() > 0));
+                assertNull(readFailure(comms));
+                assertNull(readFailure(comms));
+            } finally {
+                listener.stop();
+            }
+
+            List<ILoggingEvent> infos = logs.events(endpoint, Level.INFO);
+            assertEquals(1, infos.size(), infos.toString());
+            assertThat(infos.get(0).getFormattedMessage(), endsWith("(failed connection attempts: 2)"));
+            assertEquals(1, logs.events(endpoint, Level.WARN).size());
+        }
+    }
+
+    private static int unusedPort() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0, 1, localAddress())) {
+            return socket.getLocalPort();
+        }
+    }
+
+    private static EndpointPoolConfiguration refusedConnectionConfiguration() {
+        EndpointPoolConfiguration configuration = new EndpointPoolConfiguration();
+        configuration.setConnectMaxTries(1);
+        configuration.setConnectTimeoutMillis(1000);
+        return configuration;
+    }
+
+    /**
+     * Reads one holding register.
+     *
+     * @return the cause of the failure, or null if the read succeeded
+     */
+    private @Nullable Exception readFailure(ModbusCommunicationInterface comms) throws InterruptedException {
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<@Nullable Exception> failure = new AtomicReference<>();
+        comms.submitOneTimePoll(
+                new ModbusReadRequestBlueprint(SLAVE_UNIT_ID, ModbusReadFunctionCode.READ_MULTIPLE_REGISTERS, 0, 1, 1),
+                result -> done.countDown(), error -> {
+                    failure.set(error.getCause());
+                    done.countDown();
+                });
+        assertTrue(done.await(60, TimeUnit.SECONDS));
+        return failure.get();
+    }
+
+    /**
+     * Captures the log events of the connection factory and the manager from INFO level (the test configuration logs
+     * from WARN level only). Other tests may log for other endpoints at the same time, so the events are filtered by
+     * endpoint.
+     */
+    private static class InterceptedLogs implements AutoCloseable {
+        private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        private final List<Logger> loggers = List.of(
+                (Logger) LoggerFactory.getLogger(ModbusSlaveConnectionFactoryImpl.class),
+                (Logger) LoggerFactory.getLogger(ModbusManagerImpl.class));
+
+        private final List<@Nullable Level> previousLevels = new ArrayList<>();
+
+        InterceptedLogs() {
+            appender.start();
+            for (Logger logger : loggers) {
+                previousLevels.add(logger.getLevel());
+                logger.setLevel(Level.INFO);
+                logger.addAppender(appender);
+            }
+        }
+
+        List<ILoggingEvent> events(ModbusSlaveEndpoint endpoint, Level level) {
+            List<ILoggingEvent> events;
+            synchronized (appender) { // the appender adds events while holding its monitor
+                events = new ArrayList<>(appender.list);
+            }
+            return events.stream()
+                    .filter(e -> level.equals(e.getLevel()) && e.getFormattedMessage().contains(endpoint.toString()))
+                    .toList();
+        }
+
+        @Override
+        public void close() {
+            for (int i = 0; i < loggers.size(); i++) {
+                loggers.get(i).detachAppender(appender);
+                loggers.get(i).setLevel(previousLevels.get(i));
+            }
+            appender.stop();
         }
     }
 
