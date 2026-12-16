@@ -35,6 +35,17 @@ import org.eclipse.jdt.annotation.Nullable;
 @NonNullByDefault
 public interface ConversationManager {
     /**
+     * The regular expression a non-blank ID must match for a conversation to be created or used with it.
+     *
+     * <p>
+     * Conversations stored under other IDs (e.g. created by earlier versions) can only be looked up without creating
+     * them (e.g. to list or remove them).
+     *
+     * @since 5.3.0
+     */
+    String CONVERSATION_ID_REGEX = "[a-zA-Z_0-9-]+";
+
+    /**
      * Gets a conversation by its identifier.
      *
      * <p>
@@ -42,6 +53,7 @@ public interface ConversationManager {
      *
      * @param id the unique identifier of the conversation
      * @return the conversation
+     * @throws IllegalArgumentException if the non-blank <code>id</code> does not match {@link #CONVERSATION_ID_REGEX}
      */
     default Conversation getConversation(String id) {
         return Objects.requireNonNull(getConversation(id, true));
@@ -53,6 +65,8 @@ public interface ConversationManager {
      * @param id the unique identifier of the conversation
      * @param createIfMissing whether to create a conversation with the provided <code>id</code> if none exists
      * @return the conversation
+     * @throws IllegalArgumentException if <code>createIfMissing</code> is <code>true</code> and the non-blank
+     *             <code>id</code> does not match {@link #CONVERSATION_ID_REGEX}
      */
     @Nullable
     Conversation getConversation(String id, boolean createIfMissing);

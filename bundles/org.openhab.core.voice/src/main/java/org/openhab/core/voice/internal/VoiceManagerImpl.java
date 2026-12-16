@@ -41,6 +41,7 @@ import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSException;
@@ -234,8 +235,14 @@ public class VoiceManagerImpl implements VoiceManager {
             if (nullSafeArgs.locationItem() != null && !nullSafeArgs.locationItem().isBlank()) {
                 locationItem = nullSafeArgs.locationItem();
             }
-            return interpretationService.interpret(text, interpreters,
-                    conversationManager.getConversation(nullSafeArgs.conversationId()),
+            Conversation conversation;
+            try {
+                conversation = conversationManager.getConversation(nullSafeArgs.conversationId());
+            } catch (IllegalArgumentException e) {
+                throw new InterpretationException(Objects.requireNonNullElse(e.getMessage(), "Invalid conversation id"),
+                        e);
+            }
+            return interpretationService.interpret(text, interpreters, conversation,
                     llmToolRegistry.getByIds(nullSafeArgs.toolIdList()), locale, locationItem,
                     voiceServiceResolver.getConfiguration().getSystemPrompt());
         }

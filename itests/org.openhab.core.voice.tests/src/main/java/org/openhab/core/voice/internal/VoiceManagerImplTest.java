@@ -249,6 +249,20 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     }
 
     @Test
+    public void interpretWithInvalidConversationIdThrowsInterpretationException() {
+        hliStub = new HumanLanguageInterpreterStub();
+        registerService(hliStub);
+
+        assertThrows(InterpretationException.class, () -> voiceManager.interpret("hello",
+                new InterpretationArguments(hliStub.getId(), "kitchen.panel", "", "", null)));
+
+        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        assertNotNull(conversationManager, "ConversationManager service should be available");
+        assertNull(conversationManager.getConversation("kitchen.panel", false));
+        assertThat(hliStub.getQuestion(), is(""));
+    }
+
+    @Test
     public void testMultiTurnConversation() throws InterpretationException {
         hliStub = new HumanLanguageInterpreterStub();
         registerService(hliStub);
