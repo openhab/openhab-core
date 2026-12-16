@@ -496,7 +496,10 @@ public class RuleRegistryImpl extends AbstractRegistry<Rule, String, RuleProvide
             String uid = rule.getUID();
             try {
                 validateConfiguration(configDescriptions, configurationProperties);
-                resolveModuleConfigReferences(rule.getModules(), configurationProperties);
+                if (!configDescriptions.isEmpty() || !configurationProperties.isEmpty()) {
+                    // a rule without configuration parameters has nothing its module configurations could refer to
+                    resolveModuleConfigReferences(rule.getModules(), configurationProperties);
+                }
                 ConfigurationNormalizer.normalizeModuleConfigurations(rule.getModules(), moduleTypeRegistry);
             } catch (IllegalArgumentException e) {
                 throw new IllegalArgumentException(

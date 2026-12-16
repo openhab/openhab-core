@@ -88,6 +88,8 @@ public class ReferenceResolver {
                 for (Object obj : list) {
                     if (obj instanceof String string) {
                         resultList.add(resolveProperty(config, context, logger, configKey, string));
+                    } else {
+                        resultList.add(obj);
                     }
                 }
                 config.put(configKey, resultList);
@@ -197,6 +199,11 @@ public class ReferenceResolver {
      * References for which values are not found in the context - remain as they are in the configuration property. (It
      * will not stop resolving the remaining references(if there are) in the configuration property value)
      *
+     * Each '}}' is paired with the nearest preceding '{{', so text that merely contains '{{' or '}}' (e.g. random
+     * Blockly block IDs in a script's source) can never swallow a following reference. An unmatched '{{' or '}}' is
+     * plain text. Only the context decides what is substituted; a warning for a missing reference is only logged if
+     * the key looks like a parameter name (see {@link #isPlausibleKey(String)}).
+     *
      * @param reference a pattern expression for resolving
      * @param context contains the values that will be used for reference resolving
      * @return the resolved reference.
@@ -204,26 +211,29 @@ public class ReferenceResolver {
     private static String resolvePattern(String reference, Map<String, ?> context, Logger logger) {
         final StringBuilder sb = new StringBuilder();
         int previous = 0;
-        for (int start, end; (start = reference.indexOf("{{", previous)) != -1; previous = end + 2) {
-            sb.append(reference.substring(previous, start));
-            end = reference.indexOf("}}", start + 2);
-            if (end == -1) {
-                previous = start;
-                String msg = "Couldn't parse referenced key: " + reference.substring(start)
-                        + ": expected reference syntax-> {{referencedKey}}";
-                logger.warn(msg);
-                throw new IllegalArgumentException(msg);
+        int end;
+        while ((end = reference.indexOf("}}", previous)) != -1) {
+            final int start = reference.lastIndexOf("{{", end - 2);
+            if (start < previous) {
+                // '}}' without a preceding '{{' in the unprocessed part: plain text
+                sb.append(reference, previous, end + 2);
+                previous = end + 2;
+                continue;
             }
+            sb.append(reference, previous, start);
             final String referencedKey = reference.substring(start + 2, end);
             final Object referencedValue = context.get(referencedKey);
-
             if (referencedValue != null) {
                 sb.append(referencedValue);
             } else {
-                String msg = "Cannot find reference for {{" + referencedKey + "}} , it will remain the same.";
-                logger.warn(msg);
-                sb.append("{{" + referencedKey + "}}");
+                if (isPlausibleKey(referencedKey)) {
+                    logger.warn("Cannot find reference for {{{}}} , it will remain the same.", referencedKey);
+                } else {
+                    logger.debug("Cannot find reference for {{{}}} , it will remain the same.", referencedKey);
+                }
+                sb.append(reference, start, end + 2);
             }
+            previous = end + 2;
         }
         sb.append(reference.substring(previous));
         return sb.toString();
@@ -243,13 +253,39 @@ public class ReferenceResolver {
     }
 
     /**
-     * Determines whether given Text is '...{{reference}}...'.
+     * Determines whether a missing reference key looks like a parameter name, i.e. whether it is worth a warning. Text
+     * between an unrelated '{{' and '}}' (e.g. Blockly XML between two random block IDs) typically contains
+     * whitespace, quotes, angle brackets or braces and is silently left as it is.
+     *
+     * @param key the text between '{{' and '}}'
+     * @return true if a missing value for this key should be logged
+     */
+    private static boolean isPlausibleKey(String key) {
+        final String trimmedKey = key.trim();
+        if (trimmedKey.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < trimmedKey.length(); i++) {
+            final char c = trimmedKey.charAt(i);
+            if (Character.isWhitespace(c) || "<>\"'{}:".indexOf(c) != -1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Determines whether given Text possibly contains '...{{reference}}...', i.e. there is a '}}' after a '{{'.
      *
      * @param value the value for evaluation
-     * @return True if this value is a '...{{reference}}...', false otherwise.
+     * @return True if this value may contain a '...{{reference}}...', false otherwise.
      */
     private static boolean containsPattern(String value) {
-        return value != null && value.trim().contains("{{") && value.trim().indexOf("{{") < value.trim().indexOf("}}");
+        if (value == null) {
+            return false;
+        }
+        final int start = value.indexOf("{{");
+        return start != -1 && value.indexOf("}}", start + 2) != -1;
     }
 
     /**

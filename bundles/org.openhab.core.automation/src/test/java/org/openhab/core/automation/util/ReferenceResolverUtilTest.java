@@ -13,6 +13,8 @@
 package org.openhab.core.automation.util;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -109,6 +111,116 @@ public class ReferenceResolverUtilTest {
                 .withConfiguration(new Configuration(MODULE_CONFIGURATION)).build();
         ReferenceResolver.updateConfiguration(action.getConfiguration(), CONTEXT, logger);
         assertEquals(new Configuration(EXPECTED_MODULE_CONFIGURATION), action.getConfiguration());
+    }
+
+    // Blockly XML with random block IDs that contain '{{' and '}}', as found in a rule's blockSource
+    private static final String BLOCKLY_XML = "<xml><block type=\"variables_set\" id=\"Qw{{\"><field name=\"VAR\" "
+            + "id=\"p]}}7(k\">counter</field><value name=\"VALUE\"><block type=\"math_number\" id=\"{{Z!x:9\">"
+            + "<field name=\"NUM\">0</field></block></value></block></xml>";
+
+    private Object resolveSingleValue(Object value, Map<String, ?> context, Logger logger) {
+        Configuration config = new Configuration(Map.of("key", value));
+        ReferenceResolver.updateConfiguration(config, context, logger);
+        return config.get("key");
+    }
+
+    @Test
+    public void testTextWithBogusOpeningBracesRemainsUnchanged() {
+        Logger mockLogger = mock(Logger.class);
+        assertEquals(BLOCKLY_XML, resolveSingleValue(BLOCKLY_XML, CONTEXT, mockLogger));
+        verify(mockLogger, never()).warn(anyString(), anyString());
+    }
+
+    @Test
+    public void testReferenceAfterBogusOpeningBracesIsResolved() {
+        Logger mockLogger = mock(Logger.class);
+        String source = BLOCKLY_XML.replace(">0<", ">{{" + CONTEXT_PROPERTY1 + "}}<");
+        String expected = BLOCKLY_XML.replace(">0<", ">" + CONTEXT.get(CONTEXT_PROPERTY1) + "<");
+        assertEquals(expected, resolveSingleValue(source, CONTEXT, mockLogger));
+        verify(mockLogger, never()).warn(anyString(), anyString());
+    }
+
+    @Test
+    public void testReferenceAfterBogusClosingBracesIsResolved() {
+        Logger mockLogger = mock(Logger.class);
+        assertEquals("a}}b " + CONTEXT.get(CONTEXT_PROPERTY2),
+                resolveSingleValue("a}}b {{" + CONTEXT_PROPERTY2 + "}}", CONTEXT, mockLogger));
+        verifyNoInteractions(mockLogger);
+    }
+
+    @Test
+    public void testUnmatchedOpeningBracesAfterReferenceIsPlainText() {
+        Logger mockLogger = mock(Logger.class);
+        String value = "Hello {{" + CONTEXT_PROPERTY1 + "}}, id=\"{{x7\" and more {{ text";
+        String expected = "Hello " + CONTEXT.get(CONTEXT_PROPERTY1) + ", id=\"{{x7\" and more {{ text";
+        assertEquals(expected, assertDoesNotThrow(() -> resolveSingleValue(value, CONTEXT, mockLogger)));
+        verifyNoInteractions(mockLogger);
+    }
+
+    @Test
+    public void testMissingWellFormedReferenceRemainsAndWarns() {
+        Logger mockLogger = mock(Logger.class);
+        String value = "Hello {{missingParam}} {{" + CONTEXT_PROPERTY1 + "}}";
+        assertEquals("Hello {{missingParam}} " + CONTEXT.get(CONTEXT_PROPERTY1),
+                resolveSingleValue(value, CONTEXT, mockLogger));
+        verify(mockLogger).warn(anyString(), eq("missingParam"));
+        verifyNoMoreInteractions(mockLogger);
+    }
+
+    @Test
+    public void testSingleReferenceReturnsTypedValue() {
+        Logger mockLogger = mock(Logger.class);
+        assertEquals(CONTEXT.get(CONTEXT_PROPERTY4),
+                resolveSingleValue("  {{" + CONTEXT_PROPERTY4 + "}} ", CONTEXT, mockLogger));
+        verifyNoInteractions(mockLogger);
+    }
+
+    @Test
+    public void testSingleReferenceWithInvalidKeyIsNotResolved() {
+        Logger mockLogger = mock(Logger.class);
+        assertEquals("{{\"><x}}", resolveSingleValue("{{\"><x}}", CONTEXT, mockLogger));
+        assertEquals("{{}}", resolveSingleValue("{{}}", CONTEXT, mockLogger));
+        verify(mockLogger, never()).warn(anyString(), anyString());
+    }
+
+    @Test
+    public void testReferenceIsPairedWithNearestOpeningBraces() {
+        Logger mockLogger = mock(Logger.class);
+        assertEquals("{{a " + CONTEXT.get(CONTEXT_PROPERTY1),
+                resolveSingleValue("{{a {{" + CONTEXT_PROPERTY1 + "}}", CONTEXT, mockLogger));
+        assertEquals("{" + CONTEXT.get(CONTEXT_PROPERTY1) + "}",
+                resolveSingleValue("{{{" + CONTEXT_PROPERTY1 + "}}}", CONTEXT, mockLogger));
+        verifyNoInteractions(mockLogger);
+    }
+
+    @Test
+    public void testMissingKeyThatIsNoPlausibleNameDoesNotWarn() {
+        Logger mockLogger = mock(Logger.class);
+        String value = "x {{a b}} {{'q'}} {{<y>}} {{field:X}}";
+        assertEquals(value, resolveSingleValue(value, CONTEXT, mockLogger));
+        verify(mockLogger, times(4)).debug(anyString(), anyString());
+        verify(mockLogger, never()).warn(anyString(), anyString());
+    }
+
+    @Test
+    public void testContextKeyThatIsNoValidNameIsStillResolved() {
+        Map<String, Object> context = Map.of("my param", "v", "p<1>", "w");
+        assertEquals("v", resolveSingleValue("{{my param}}", context, logger));
+        assertEquals("x v w", resolveSingleValue("x {{my param}} {{p<1>}}", context, logger));
+    }
+
+    @Test
+    public void testListValuesAreResolved() {
+        List<String> list = List.of("{{" + CONTEXT_PROPERTY1 + "}}", BLOCKLY_XML);
+        Object property = CONTEXT.get(CONTEXT_PROPERTY1);
+        assertNotNull(property);
+        assertEquals(List.of(property, BLOCKLY_XML), resolveSingleValue(list, CONTEXT, logger));
+    }
+
+    @Test
+    public void testNonStringListElementsAreKept() {
+        List<BigDecimal> list = List.of(BigDecimal.ONE, BigDecimal.TEN);
+        assertEquals(list, resolveSingleValue(list, CONTEXT, logger));
     }
 
     @Test
