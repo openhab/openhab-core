@@ -18,6 +18,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
@@ -30,6 +37,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLHandshakeException;
@@ -258,5 +266,55 @@ public class WebClientFactoryImplTest {
         configMap.put("maxThreadsCustom", maxThreadsCustom);
         configMap.put("keepAliveTimeoutCustom", keepAliveTimeoutCustom);
         return configMap;
+    }
+
+    @Test
+    public void testResponseHeadersAreLimited() throws Exception {
+        assertThat(webClientFactory.getCommonHttpClient().getMaxResponseHeadersSize() > 0, is(true));
+        assertThat(webClientFactory.getCommonWebSocketClient().getHttpClient().getMaxResponseHeadersSize() > 0,
+                is(true));
+        assertThat(webClientFactory.createHttpClient("limits").getMaxResponseHeadersSize() > 0, is(true));
+        assertThat(webClientFactory.createWebSocketClient("limits").getHttpClient().getMaxResponseHeadersSize() > 0,
+                is(true));
+    }
+
+    @Test
+    public void testEndlessResponseHeadersFailTheRequest() throws Exception {
+        int headerBytes = 16 * 1024 * 1024;
+        AtomicLong written = new AtomicLong();
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread server = new Thread(() -> {
+                try (Socket socket = serverSocket.accept()) {
+                    InputStream in = socket.getInputStream();
+                    int matched = 0;
+                    while (matched < 4) {
+                        int b = in.read();
+                        if (b < 0) {
+                            return;
+                        }
+                        matched = b == "\r\n\r\n".charAt(matched) ? matched + 1 : (b == '\r' ? 1 : 0);
+                    }
+                    OutputStream out = socket.getOutputStream();
+                    out.write("HTTP/1.1 200 OK\r\nX-Long: ".getBytes(StandardCharsets.US_ASCII));
+                    byte[] value = "a".repeat(1000).getBytes(StandardCharsets.US_ASCII);
+                    while (written.get() < headerBytes) {
+                        out.write(value);
+                        written.addAndGet(value.length);
+                    }
+                    in.read();
+                } catch (IOException e) {
+                    // the client closed the connection
+                }
+            }, "endless-headers");
+            server.setDaemon(true);
+            server.start();
+
+            HttpClient client = webClientFactory.getCommonHttpClient();
+            assertThrows(ExecutionException.class,
+                    () -> client.newRequest("http://127.0.0.1:" + serverSocket.getLocalPort() + "/")
+                            .timeout(30, TimeUnit.SECONDS).send());
+            server.join(10000);
+            assertThat(String.valueOf(written.get()), written.get() < headerBytes, is(true));
+        }
     }
 }

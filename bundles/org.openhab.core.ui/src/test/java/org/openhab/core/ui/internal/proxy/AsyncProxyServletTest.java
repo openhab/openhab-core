@@ -14,6 +14,7 @@ package org.openhab.core.ui.internal.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.*;
 
 import java.io.IOException;
@@ -105,6 +106,8 @@ public class AsyncProxyServletTest {
         ProxyServletService service = mock(ProxyServletService.class);
         when(service.uriFromRequest(any())).thenReturn(URI.create("http://127.0.0.1:" + backendPort + "/stream"));
         when(service.proxyingVideoWidget(any())).thenReturn(true);
+        when(service.isRelayedStatus(anyInt())).thenReturn(true);
+        when(service.isRelayedResponseHeader(any())).thenReturn(true);
 
         Server proxy = new Server();
         HttpConfiguration config = new HttpConfiguration();

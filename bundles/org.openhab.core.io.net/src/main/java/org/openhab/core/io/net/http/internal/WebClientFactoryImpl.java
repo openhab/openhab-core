@@ -65,6 +65,12 @@ public class WebClientFactoryImpl implements HttpClientFactory, WebSocketFactory
     private static final String CONFIG_MAX_THREADS_CUSTOM = "maxThreadsCustom";
     private static final String CONFIG_KEEP_ALIVE_CUSTOM = "keepAliveTimeoutCustom";
 
+    /**
+     * Upper limit in bytes for the response headers, which Jetty does not limit by default for HTTP/1.1: a server
+     * could fill the heap with header lines. The value is the default of the JDK's own HTTP client.
+     */
+    private static final int MAX_RESPONSE_HEADERS_SIZE = 384 * 1024;
+
     private static final int MIN_CONSUMER_NAME_LENGTH = 4;
     private static final int MAX_CONSUMER_NAME_LENGTH = 20;
     private static final Pattern CONSUMER_NAME_PATTERN = Pattern.compile("[a-zA-Z0-9_\\-]*");
@@ -270,6 +276,7 @@ public class WebClientFactoryImpl implements HttpClientFactory, WebSocketFactory
             HttpClient httpClient = new HttpClient();
             httpClient.setIdleTimeout(HttpClientFactory.DEFAULT_IDLE_TIMEOUT.toMillis());
             httpClient.setSslContextFactory(sslContextFactory != null ? sslContextFactory : createSslContextFactory());
+            httpClient.setMaxResponseHeadersSize(MAX_RESPONSE_HEADERS_SIZE);
 
             // If proxy is set as property (standard Java property), provide the proxy information to Jetty HTTP
             // Client
@@ -336,6 +343,7 @@ public class WebClientFactoryImpl implements HttpClientFactory, WebSocketFactory
 
             HttpClient httpClient = new HttpClient();
             httpClient.setSslContextFactory(sslContextFactory != null ? sslContextFactory : createSslContextFactory());
+            httpClient.setMaxResponseHeadersSize(MAX_RESPONSE_HEADERS_SIZE);
             if (threadPool != null) {
                 httpClient.setExecutor(threadPool);
             } else {

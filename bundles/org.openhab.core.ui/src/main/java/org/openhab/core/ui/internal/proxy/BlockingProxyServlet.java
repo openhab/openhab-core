@@ -23,6 +23,7 @@ import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.InputStreamResponseListener;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.client.Response;
+import org.eclipse.jetty.http.HttpCookieStore;
 import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.slf4j.Logger;
@@ -51,9 +52,14 @@ public class BlockingProxyServlet extends HttpServlet {
 
     private static HttpClient httpClient = initHttpClient();
 
-    private static HttpClient initHttpClient() {
+    static HttpClient initHttpClient() {
         HttpClient client = new HttpClient();
         client.setSslContextFactory(new SslContextFactory.Client());
+        client.setDestinationIdleTimeout(ProxyServletService.DESTINATION_IDLE_TIMEOUT);
+        client.setMaxResponseHeadersSize(ProxyServletService.MAX_RESPONSE_HEADERS_SIZE);
+        // the proxied server must not choose another target, nor set cookies that are sent along for other clients
+        client.setFollowRedirects(false);
+        client.setHttpCookieStore(new HttpCookieStore.Empty());
         return client;
     }
 
@@ -96,10 +102,20 @@ public class BlockingProxyServlet extends HttpServlet {
                 // wait for the response headers to arrive or the timeout to expire
                 Response httpResponse = listener.get(TIMEOUT, TimeUnit.MILLISECONDS);
 
-                // copy all response headers
-                for (HttpField header : httpResponse.getHeaders()) {
-                    response.setHeader(header.getName(), header.getValue());
+                if (!service.isRelayedStatus(httpResponse.getStatus())) {
+                    logger.debug("Proxied server {} answered {}, passing on 502 instead", uri.getHost(),
+                            httpResponse.getStatus());
+                    httpResponse.abort(new IOException("Status " + httpResponse.getStatus() + " is not passed on"));
+                    response.sendError(HttpServletResponse.SC_BAD_GATEWAY);
+                    return;
                 }
+                // copy the response headers that describe the content
+                for (HttpField header : httpResponse.getHeaders()) {
+                    if (service.isRelayedResponseHeader(header.getName())) {
+                        response.setHeader(header.getName(), header.getValue());
+                    }
+                }
+                service.addContentProtectionHeaders(response);
             } catch (TimeoutException e) {
                 logger.warn("Proxy servlet failed to stream content due to a timeout");
                 response.sendError(HttpServletResponse.SC_GATEWAY_TIMEOUT);

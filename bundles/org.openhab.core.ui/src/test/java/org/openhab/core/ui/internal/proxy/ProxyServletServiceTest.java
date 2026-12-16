@@ -398,4 +398,45 @@ public class ProxyServletServiceTest {
         assertNotNull(uri);
         assertEquals(VALID_VIDEO_URL, uri.toString());
     }
+
+    @Test
+    public void testRelayedResponseHeaders() {
+        for (String name : new String[] { "Content-Type", "content-length", "CACHE-CONTROL", "ETag",
+                "Content-Range" }) {
+            assertTrue(service.isRelayedResponseHeader(name), name);
+        }
+        for (String name : new String[] { "Set-Cookie", "Location", "WWW-Authenticate", "Server",
+                "Content-Security-Policy", "Access-Control-Allow-Origin", "Refresh" }) {
+            assertFalse(service.isRelayedResponseHeader(name), name);
+        }
+    }
+
+    @Test
+    public void testRelayedStatus() {
+        for (int status : new int[] { 200, 204, 206, 304, 400, 403, 404, 500, 503 }) {
+            assertTrue(service.isRelayedStatus(status), String.valueOf(status));
+        }
+        for (int status : new int[] { 300, 301, 302, 303, 307, 308, 399, 401, 407 }) {
+            assertFalse(service.isRelayedStatus(status), String.valueOf(status));
+        }
+    }
+
+    @Test
+    public void testItemStateUrlIgnoredForInvalidPort() {
+        ProxyServletService svc = serviceWithAllowedHosts("openHAB.org");
+        for (String port : new String[] { "0", "65536", "70000", "2147483647" }) {
+            URI uri = imageUriWithItemState(svc, "http://openhab.org:" + port + "/x.jpg");
+            assertNotNull(uri);
+            assertEquals(VALID_IMAGE_URL, uri.toString(), port);
+        }
+        URI uri = imageUriWithItemState(svc, "http://openhab.org:65535/x.jpg");
+        assertNotNull(uri);
+        assertEquals("http://openhab.org:65535/x.jpg", uri.toString());
+    }
+
+    @Test
+    public void testHttpClientsDropIdleDestinations() {
+        assertTrue(new AsyncProxyServlet(service).newHttpClient().getDestinationIdleTimeout() > 0);
+        assertTrue(BlockingProxyServlet.initHttpClient().getDestinationIdleTimeout() > 0);
+    }
 }

@@ -98,6 +98,27 @@ public class ProxyServletService extends HttpServlet {
     public static final String ATTR_URI = ProxyServletService.class.getName() + ".URI";
     public static final String ATTR_SERVLET_EXCEPTION = ProxyServletService.class.getName() + ".ProxyServletException";
 
+    /**
+     * Time in ms after which the HTTP clients of the proxy drop a destination (scheme, host and port) that is no longer
+     * in use. For item states, the port is chosen by whoever sets the state.
+     */
+    static final long DESTINATION_IDLE_TIMEOUT = 10000;
+
+    /**
+     * Upper limit in bytes for the response headers of the proxied server, which Jetty does not limit by default: the
+     * server could fill the heap with header lines. An image or a video needs only a few headers.
+     */
+    static final int MAX_RESPONSE_HEADERS_SIZE = 64 * 1024;
+
+    /**
+     * The response headers of the proxied server that are passed on to the client: the ones that describe the content.
+     * Cookies, redirects, requests for credentials and any other header must not reach the client in the name of
+     * openHAB.
+     */
+    private static final Set<String> RELAYED_RESPONSE_HEADERS = Set.of("accept-ranges", "cache-control",
+            "content-encoding", "content-length", "content-range", "content-type", "etag", "expires", "last-modified",
+            "pragma", "vary");
+
     private final Logger logger = LoggerFactory.getLogger(ProxyServletService.class);
 
     private @Nullable Servlet impl;
@@ -145,6 +166,9 @@ public class ProxyServletService extends HttpServlet {
             return false;
         }
         if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        if (uri.getPort() == 0 || uri.getPort() > 65535) {
             return false;
         }
         host = host.toLowerCase(Locale.ROOT);
@@ -366,6 +390,40 @@ public class ProxyServletService extends HttpServlet {
                 request.headers(f -> f.add(HttpHeader.AUTHORIZATION, basicAuthentication));
             }
         }
+    }
+
+    /**
+     * Determine if a response header of the proxied server is passed on to the client.
+     *
+     * @param headerName the name of the response header
+     * @return true if the header describes the content, false if it is dropped
+     */
+    boolean isRelayedResponseHeader(String headerName) {
+        return RELAYED_RESPONSE_HEADERS.contains(headerName.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Determine if the status of the proxied server is passed on to the client. Redirects and requests for credentials
+     * are not, as the client would follow them or ask for a password in the name of openHAB.
+     *
+     * @param status the status of the proxied server's response
+     * @return true if the status is passed on, false if the client gets 502 (Bad Gateway) instead
+     */
+    boolean isRelayedStatus(int status) {
+        boolean redirect = status >= 300 && status < 400 && status != HttpServletResponse.SC_NOT_MODIFIED;
+        return !redirect && status != HttpServletResponse.SC_UNAUTHORIZED
+                && status != HttpServletResponse.SC_PROXY_AUTHENTICATION_REQUIRED;
+    }
+
+    /**
+     * Keep the browser from treating the proxied content as a page of openHAB, as it is the proxied server and not
+     * openHAB that decides what the content is.
+     *
+     * @param response the response to the client
+     */
+    void addContentProtectionHeaders(HttpServletResponse response) {
+        response.setHeader("Content-Security-Policy", "sandbox");
+        response.setHeader("X-Content-Type-Options", "nosniff");
     }
 
     /**
