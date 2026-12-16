@@ -18,6 +18,7 @@ import static org.hamcrest.number.IsCloseTo.closeTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -325,6 +326,18 @@ public class ArithmeticGroupFunctionTest {
         State state = function.calculate(items);
 
         assertEquals(new DecimalType("234.95"), state);
+    }
+
+    @Test
+    public void testSumFunctionWithValuesAtMaxLength() {
+        String nines = "9".repeat(DecimalType.MAX_LENGTH);
+        Set<Item> items = new HashSet<>();
+        items.add(new TestItem("TestItem1", new DecimalType(nines)));
+        items.add(new TestItem("TestItem2", new DecimalType(nines)));
+
+        State state = new ArithmeticGroupFunction.Sum().calculate(items);
+
+        assertEquals(new BigDecimal(nines).multiply(BigDecimal.TWO), ((DecimalType) state).toBigDecimal());
     }
 
     @Test

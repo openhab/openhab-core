@@ -61,6 +61,8 @@ import org.slf4j.LoggerFactory;
 public class ActionInputsHelper {
     private static final Pattern QUANTITY_TYPE_PATTERN = Pattern
             .compile("([a-z0-9]+\\.)*QuantityType<([a-z0-9]+\\.)*(?<dimension>[A-Z][a-zA-Z0-9]*)>");
+    // the maximum length of a number that DecimalType and QuantityType accept
+    private static final int MAX_NUMBER_LENGTH = 10_000;
 
     private final Logger logger = LoggerFactory.getLogger(ActionInputsHelper.class);
 
@@ -265,13 +267,17 @@ public class ActionInputsHelper {
                 // String value is accepted to instantiate few target types
                 if (matcher.matches()) {
                     // The string can contain either a simple decimal value without unit or a decimal value with
-                    // unit
-                    try {
-                        BigDecimal bigDecimal = new BigDecimal(valueString);
-                        return new QuantityType<>(bigDecimal, getDefaultUnit(matcher.group("dimension")));
-                    } catch (NumberFormatException e) {
-                        return new QuantityType<>(valueString);
+                    // unit.
+                    // Parsing a very long string as BigDecimal is slow, so leave rejecting it to QuantityType.
+                    if (valueString.length() <= MAX_NUMBER_LENGTH) {
+                        try {
+                            BigDecimal bigDecimal = new BigDecimal(valueString);
+                            return new QuantityType<>(bigDecimal, getDefaultUnit(matcher.group("dimension")));
+                        } catch (NumberFormatException e) {
+                            // not a plain number, so parse it with its unit
+                        }
                     }
+                    return new QuantityType<>(valueString);
                 } else {
                     return switch (input.getType()) {
                         case "boolean", "java.lang.Boolean" -> Boolean.valueOf(valueString.toLowerCase());

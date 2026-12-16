@@ -75,6 +75,7 @@ public class PercentTypeTest {
         assertThrows(NumberFormatException.class, () -> new PercentType("1 2"));
         assertThrows(NumberFormatException.class, () -> new PercentType("1..56"));
         assertThrows(NumberFormatException.class, () -> new PercentType("1abc"));
+        assertThrows(NumberFormatException.class, () -> new PercentType("1E-20000000"));
 
         assertThrows(NumberFormatException.class, () -> new PercentType("", Locale.ENGLISH));
         assertThrows(NumberFormatException.class, () -> new PercentType(".", Locale.ENGLISH));

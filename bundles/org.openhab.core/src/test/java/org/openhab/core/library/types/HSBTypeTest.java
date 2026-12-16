@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  *
@@ -124,6 +126,38 @@ public class HSBTypeTest {
         PercentType[] xy = hsb.toXY();
         assertEquals(14.65, xy[0].doubleValue(), 0.01);
         assertEquals(11.56, xy[1].doubleValue(), 0.01);
+    }
+
+    @Test
+    public void testConstructorWithTooLongNumber() {
+        assertThrows(NumberFormatException.class, () -> new HSBType("1E-20000000,0,0"));
+        assertThrows(NumberFormatException.class, () -> new HSBType("0,1E-20000000,0"));
+        assertThrows(NumberFormatException.class, () -> HSBType.valueOf("0,0,1E-20000000"));
+        assertThrows(NumberFormatException.class,
+                () -> new HSBType("0." + "1".repeat(DecimalType.MAX_LENGTH) + ",0,0"));
+        assertEquals(new HSBType("0,0,0.000001"), new HSBType("0,0,1E-6"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "1E-4000", "1E-9998", "0.000000001" })
+    public void testFullStringOfAcceptedValueParsesAgain(String constituent) {
+        HSBType hsb = new HSBType(constituent + "," + constituent + "," + constituent);
+        String fullString = hsb.toFullString();
+
+        assertEquals(hsb, HSBType.valueOf(fullString));
+    }
+
+    @Test
+    public void testConstituentsUpToMaxLengthAreAccepted() {
+        // each constituent at the limit, 3 * 10,000 characters plus separators
+        String constituent = "0." + "1".repeat(DecimalType.MAX_LENGTH - 2);
+        String value = constituent + "," + constituent + "," + constituent;
+        assertEquals(value, new HSBType(value).toFullString());
+
+        assertThrows(NumberFormatException.class, () -> new HSBType(value + "1"));
+        assertThrows(NumberFormatException.class, () -> new HSBType(constituent + "1," + constituent + ",0"));
+        assertThrows(NumberFormatException.class, () -> new HSBType("0,0," + "0".repeat(DecimalType.MAX_LENGTH + 1)));
+        assertThrows(NumberFormatException.class, () -> new HSBType("1E-9999,0,0"));
     }
 
     @Test

@@ -136,7 +136,7 @@ public interface QuantityTypeArithmeticGroupFunction extends GroupFunction {
                 BigDecimal median = Statistics
                         .median(toQuantityTypesOfUnit(items, systemUnit).stream().map(q -> q.toBigDecimal()).toList());
                 if (median != null) {
-                    return new QuantityType<>(median, systemUnit);
+                    return QuantityType.derived(median, systemUnit);
                 }
             }
             return UnDefType.UNDEF;

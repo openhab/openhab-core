@@ -82,6 +82,14 @@ public class PointType implements ComplexType, Command, State {
                 new DecimalType(altitude.toString()));
     }
 
+    /**
+     * Creates a new {@link PointType} from a string of the form <code>latitude,longitude[,altitude]</code>.
+     *
+     * @param value the comma-separated latitude, longitude and optional altitude
+     * @throws IllegalArgumentException when the value is empty or does not consist of two or three elements
+     * @throws NumberFormatException when an element could not be parsed to a number, or when an element or the number
+     *             written without exponent would be longer than 10,000 characters
+     */
     public PointType(String value) {
         if (!value.isEmpty()) {
             List<String> elements = Arrays.stream(value.split(",")).map(String::trim).toList();
@@ -102,15 +110,15 @@ public class PointType implements ComplexType, Command, State {
     }
 
     public DecimalType getLatitude() {
-        return new DecimalType(latitude);
+        return DecimalType.derived(latitude);
     }
 
     public DecimalType getLongitude() {
-        return new DecimalType(longitude);
+        return DecimalType.derived(longitude);
     }
 
     public DecimalType getAltitude() {
-        return new DecimalType(altitude);
+        return DecimalType.derived(altitude);
     }
 
     public void setAltitude(DecimalType altitude) {
@@ -182,6 +190,15 @@ public class PointType implements ComplexType, Command, State {
         return String.format(formatPattern, getConstituents().values().toArray());
     }
 
+    /**
+     * Creates a new {@link PointType} from a string, see {@link #PointType(String)}.
+     *
+     * @param value the comma-separated latitude, longitude and optional altitude
+     * @return the new {@link PointType}
+     * @throws IllegalArgumentException when the value is empty or does not consist of two or three elements
+     * @throws NumberFormatException when an element could not be parsed to a number, or when an element or the number
+     *             written without exponent would be longer than 10,000 characters
+     */
     public static PointType valueOf(String value) {
         return new PointType(value);
     }

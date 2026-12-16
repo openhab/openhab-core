@@ -49,6 +49,8 @@ public class ItemEventFactory extends AbstractEventFactory {
 
     private static final String CORE_LIBRARY_PACKAGE = "org.openhab.core.library.types.";
 
+    private static final int MAX_VALUE_LENGTH_IN_MESSAGE = 100;
+
     private static final String ITEM_COMMAND_EVENT_TOPIC = "openhab/items/{itemName}/command";
 
     private static final String ITEM_STATE_EVENT_TOPIC = "openhab/items/{itemName}/state";
@@ -215,7 +217,7 @@ public class ItemEventFactory extends AbstractEventFactory {
         if (parsedObject == null || !desiredClass.isAssignableFrom(parsedObject.getClass())) {
             String parsedObjectClassName = parsedObject != null ? parsedObject.getClass().getName() : "<undefined>";
             throw new IllegalArgumentException("Error parsing simpleClasssName '" + simpleClassName + "' with value '"
-                    + valueToParse + "'. Desired type was '" + desiredClass.getName() + "' but got '"
+                    + abbreviate(valueToParse) + "'. Desired type was '" + desiredClass.getName() + "' but got '"
                     + parsedObjectClassName + "'.");
         }
 
@@ -243,8 +245,19 @@ public class ItemEventFactory extends AbstractEventFactory {
                     e);
         } catch (IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {
             throw new IllegalStateException("Error invoking #valueOf(String) on class '" + CORE_LIBRARY_PACKAGE
-                    + simpleClassName + "' with value '" + valueToParse + "'.", e);
+                    + simpleClassName + "' with value '" + abbreviate(valueToParse) + "'.", e);
         }
+    }
+
+    /**
+     * Shortens a value for an exception message, as the value of a state may be very long, e.g. a number derived from
+     * other numbers, and such messages are logged.
+     */
+    private static String abbreviate(String value) {
+        if (value.length() <= MAX_VALUE_LENGTH_IN_MESSAGE) {
+            return value;
+        }
+        return value.substring(0, MAX_VALUE_LENGTH_IN_MESSAGE) + "… (" + value.length() + " characters)";
     }
 
     private Event createAddedEvent(String topic, String payload) {

@@ -13,12 +13,14 @@
 package org.openhab.core.items.events;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
@@ -26,7 +28,10 @@ import org.openhab.core.events.Event;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.dto.ItemDTOMapper;
 import org.openhab.core.library.CoreItemFactory;
+import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.SwitchItem;
+import org.openhab.core.library.types.ArithmeticGroupFunction;
+import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.OpenClosedType;
 import org.openhab.core.library.types.QuantityType;
@@ -298,5 +303,27 @@ public class ItemEventFactoryTest {
         assertEquals(OpenClosedType.OPEN, event.getItemState());
         assertThrows(IllegalArgumentException.class,
                 () -> factory.createEvent(ItemCommandEvent.TYPE, ITEM_COMMAND_EVENT_TOPIC, payload, SOURCE));
+    }
+
+    @Test
+    public void exceptionMessagesShortenALongStateValue() throws Exception {
+        // a sum of two numbers that are accepted as states, but whose sum is too long to be parsed again
+        NumberItem large = new NumberItem("large");
+        large.setState(new DecimalType("1E9999"));
+        NumberItem small = new NumberItem("small");
+        small.setState(new DecimalType("1E-9998"));
+        State sum = new ArithmeticGroupFunction.Sum().calculate(Set.of(large, small));
+        assertEquals(19_999, sum.toFullString().length());
+        String payload = ItemEventFactory.createStateEvent(ITEM_NAME, sum, SOURCE).getPayload();
+
+        Exception exception = assertThrows(IllegalStateException.class,
+                () -> factory.createEvent(ItemStateEvent.TYPE, ITEM_STATE_EVENT_TOPIC, payload, SOURCE));
+
+        for (Throwable t = exception; t != null; t = t.getCause()) {
+            String message = t.getMessage();
+            assertTrue(message == null || message.length() < 300, "Message is too long: " + t);
+        }
+        assertThat(exception.getMessage(), containsString("1000000000"));
+        assertThat(exception.getMessage(), containsString("(19999 characters)"));
     }
 }

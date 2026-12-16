@@ -69,6 +69,94 @@ public class DecimalTypeTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = { "1E20000000", "-1E20000000", "1E-20000000", "-1E-20000000", "0E-20000000", "1E10000",
+            "1E-9999", "1E2147483647", "1E-2147483647" })
+    public void testHugeExponentIsRejected(String value) {
+        assertThrows(NumberFormatException.class, () -> new DecimalType(value));
+        assertThrows(NumberFormatException.class, () -> DecimalType.valueOf(value));
+        assertThrows(NumberFormatException.class, () -> new DecimalType(value, Locale.GERMANY));
+    }
+
+    @Test
+    public void testTooLongNumberIsRejected() {
+        assertThrows(NumberFormatException.class, () -> new DecimalType("1".repeat(DecimalType.MAX_LENGTH + 1)));
+        assertThrows(NumberFormatException.class, () -> new DecimalType("-" + "1".repeat(DecimalType.MAX_LENGTH)));
+        assertThrows(NumberFormatException.class, () -> new DecimalType("0." + "1".repeat(DecimalType.MAX_LENGTH - 1)));
+        assertThrows(NumberFormatException.class, () -> new DecimalType(new BigDecimal("1E20000000")));
+        assertThrows(NumberFormatException.class, () -> new DecimalType(new BigDecimal("1E-20000000")));
+        assertThrows(NumberFormatException.class, () -> new DecimalType(BigInteger.TEN.pow(DecimalType.MAX_LENGTH)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "1E9999", "-1E9998", "1E-9998", "-1E-9997", "1.5E3", "1E-10", "1.7976931348623157E308",
+            "4.9E-324" })
+    public void testNumberUpToMaxLengthIsAccepted(String value) {
+        DecimalType decimal = DecimalType.valueOf(value);
+        assertEquals(0, new BigDecimal(value).compareTo(decimal.toBigDecimal()));
+        String fullString = decimal.toFullString();
+        assertTrue(fullString.length() <= DecimalType.MAX_LENGTH);
+        assertEquals(decimal, DecimalType.valueOf(fullString));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "0E20000", "-0E20000", "0E2000000000", "0E2147483647" })
+    public void testZeroWithHugePositiveExponentIsAccepted(String value) {
+        // written without exponent, a zero with a positive exponent is just "0"
+        DecimalType decimal = new DecimalType(value);
+        assertEquals("0", decimal.toFullString());
+        assertEquals(0, decimal.toBigDecimal().scale());
+        assertEquals(DecimalType.ZERO, decimal);
+        assertEquals("0", new DecimalType(new BigDecimal(value)).toFullString());
+        assertEquals("0", new QuantityType<>(value).toFullString());
+        assertEquals("0", new QuantityType<>(new BigDecimal(value), Units.WATT).toBigDecimal().toPlainString());
+
+        PercentType percent = new PercentType(value);
+        assertEquals(DecimalType.ZERO, percent.as(DecimalType.class));
+        assertEquals(DecimalType.ZERO, new HSBType(value + "," + value + "," + value).as(DecimalType.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "0E-9999", "0E-20000", "-0E-20000" })
+    public void testZeroWithHugeNegativeExponentIsRejected(String value) {
+        // written without exponent, such a zero is "0." followed by as many zeros as the exponent
+        assertThrows(NumberFormatException.class, () -> new DecimalType(value));
+        assertThrows(NumberFormatException.class, () -> new DecimalType(new BigDecimal(value)));
+        assertThrows(NumberFormatException.class, () -> new QuantityType<>(value));
+    }
+
+    @Test
+    public void testConversionsOfValueAtMaxLength() {
+        // 0.111…1 with 9,998 decimals: 10,000 characters, but 10,001 when multiplied by 100
+        BigDecimal value = new BigDecimal("0." + "1".repeat(DecimalType.MAX_LENGTH - 2));
+        DecimalType decimal = new DecimalType(value);
+        BigDecimal percent = value.multiply(BigDecimal.valueOf(100));
+
+        PercentType asPercent = decimal.as(PercentType.class);
+        assertNotNull(asPercent);
+        assertEquals(percent, asPercent.toBigDecimal());
+
+        HSBType asHsb = decimal.as(HSBType.class);
+        assertNotNull(asHsb);
+        assertEquals(percent, asHsb.getBrightness().toBigDecimal());
+        assertEquals(percent, asHsb.as(PercentType.class).toBigDecimal());
+    }
+
+    @Test
+    public void testNumberUpToMaxLengthIsAcceptedFromNumber() {
+        String digits = "1".repeat(DecimalType.MAX_LENGTH);
+        assertEquals(digits, new DecimalType(digits).toFullString());
+        assertEquals(digits, new DecimalType(new BigInteger(digits)).toFullString());
+        assertEquals("0." + "1".repeat(DecimalType.MAX_LENGTH - 2),
+                new DecimalType("0." + "1".repeat(DecimalType.MAX_LENGTH - 2)).toFullString());
+
+        // the exact values of doubles, as new BigDecimal(double) creates them
+        assertEquals(Double.MAX_VALUE, new DecimalType(new BigDecimal(Double.MAX_VALUE)).doubleValue());
+        assertEquals(Double.MIN_VALUE, new DecimalType(new BigDecimal(Double.MIN_VALUE)).doubleValue());
+        assertEquals(-Double.MIN_VALUE, new DecimalType(new BigDecimal(-Double.MIN_VALUE)).doubleValue());
+        assertEquals(Double.MAX_VALUE, new DecimalType(Double.MAX_VALUE).doubleValue());
+    }
+
+    @ParameterizedTest
     @MethodSource("locales")
     @SuppressWarnings("PMD.SetDefaultLocale")
     public void testKnownInvalidConstructors(Locale locale) {

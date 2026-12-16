@@ -167,12 +167,14 @@ public class EventHandler implements AutoCloseable {
                             EVENTSUBSCRIBER_EVENTHANDLING_MAX_MS, TimeUnit.MILLISECONDS);
                     try {
                         eventSubscriber.receive(event);
-                    } catch (final Exception ex) {
+                    } catch (final Exception | Error ex) {
                         logger.warn("Dispatching/filtering event for subscriber '{}' failed: {}",
                                 EventSubscriber.class.getName(), ex.getMessage(), ex);
+                    } finally {
+                        // also when logging failed, e.g. with an OutOfMemoryError
+                        logTimeout.cancel(false);
                     }
-                    logTimeout.cancel(false);
-                }, executorRecord.executor).thenRun(executorRecord.count::decrementAndGet);
+                }, executorRecord.executor).whenComplete((result, failure) -> executorRecord.count.decrementAndGet());
             } else {
                 logger.trace("Skip event subscriber ({}) because of its filter.", eventSubscriber.getClass());
             }

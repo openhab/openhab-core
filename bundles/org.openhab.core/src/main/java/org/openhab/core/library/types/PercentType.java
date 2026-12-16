@@ -59,7 +59,8 @@ public class PercentType extends DecimalType {
      * The English locale is used to determine (decimal/grouping) separator characters.
      *
      * @param value the non null value representing a percentage
-     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}
+     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}, or when the value or
+     *             the number written without exponent would be longer than 10,000 characters
      * @throws IllegalArgumentException when the value is not between 0 and 100
      */
     public PercentType(String value) {
@@ -71,7 +72,8 @@ public class PercentType extends DecimalType {
      *
      * @param value the non null value representing a percentage
      * @param locale the locale used to determine (decimal/grouping) separator characters
-     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}
+     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}, or when the value or
+     *             the number written without exponent would be longer than 10,000 characters
      * @throws IllegalArgumentException when the value is not between 0 and 100
      */
     public PercentType(String value, Locale locale) {
@@ -83,11 +85,27 @@ public class PercentType extends DecimalType {
      * Creates a new {@link PercentType} with the given value.
      *
      * @param value the value representing a percentage.
+     * @throws NumberFormatException when the number written without exponent would be longer than 10,000 characters
      * @throws IllegalArgumentException when the value is not between 0 and 100
      */
     public PercentType(BigDecimal value) {
         super(value);
         validateValue(this.value);
+    }
+
+    /**
+     * Creates a {@link PercentType} from a value derived inside this package, e.g. by a conversion. Unlike the public
+     * constructors, it does not apply {@link DecimalType#MAX_LENGTH}, which only bounds external input.
+     *
+     * @param value the derived value
+     * @return a new {@link PercentType}
+     * @throws IllegalArgumentException when the value is not between 0 and 100
+     */
+    static PercentType derived(BigDecimal value) {
+        PercentType percent = new PercentType();
+        percent.validateValue(value);
+        percent.value = value;
+        return percent;
     }
 
     private void validateValue(BigDecimal value) {
@@ -101,7 +119,8 @@ public class PercentType extends DecimalType {
      *
      * @param value the non null value representing a percentage
      * @return new {@link PercentType}
-     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}
+     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}, or when the value or
+     *             the number written without exponent would be longer than 10,000 characters
      * @throws IllegalArgumentException when the value is not between 0 and 100
      */
     public static PercentType valueOf(String value) {
@@ -113,7 +132,7 @@ public class PercentType extends DecimalType {
         if (target == OnOffType.class) {
             return target.cast(OnOffType.from(!equals(ZERO)));
         } else if (target == DecimalType.class) {
-            return target.cast(new DecimalType(toBigDecimal().divide(BIG_DECIMAL_HUNDRED, 8, RoundingMode.UP)));
+            return target.cast(DecimalType.derived(toBigDecimal().divide(BIG_DECIMAL_HUNDRED, 8, RoundingMode.UP)));
         } else if (target == UpDownType.class) {
             if (equals(ZERO)) {
                 return target.cast(UpDownType.UP);
@@ -133,7 +152,7 @@ public class PercentType extends DecimalType {
         } else if (target == HSBType.class) {
             return target.cast(new HSBType(DecimalType.ZERO, PercentType.ZERO, this));
         } else if (target == QuantityType.class) {
-            return target.cast(new QuantityType<>(toBigDecimal(), Units.PERCENT));
+            return target.cast(QuantityType.derived(toBigDecimal(), Units.PERCENT));
         } else {
             return defaultConversion(target);
         }

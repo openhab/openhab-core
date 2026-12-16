@@ -311,7 +311,7 @@ public interface ArithmeticGroupFunction extends GroupFunction {
                 }
             }
             if (count > 0) {
-                return new DecimalType(sum.divide(BigDecimal.valueOf(count), MathContext.DECIMAL128));
+                return DecimalType.derived(sum.divide(BigDecimal.valueOf(count), MathContext.DECIMAL128));
             } else {
                 return UnDefType.UNDEF;
             }
@@ -348,7 +348,7 @@ public interface ArithmeticGroupFunction extends GroupFunction {
                         .filter(Objects::nonNull).map(DecimalType::toBigDecimal).toList();
                 BigDecimal median = Statistics.median(states);
                 if (median != null) {
-                    return new DecimalType(median);
+                    return DecimalType.derived(median);
                 }
             }
             return UnDefType.UNDEF;
@@ -389,7 +389,7 @@ public interface ArithmeticGroupFunction extends GroupFunction {
                     }
                 }
             }
-            return new DecimalType(sum);
+            return DecimalType.derived(sum);
         }
 
         @Override
@@ -429,7 +429,7 @@ public interface ArithmeticGroupFunction extends GroupFunction {
                     }
                 }
                 if (min != null) {
-                    return new DecimalType(min);
+                    return DecimalType.derived(min);
                 }
             }
             return UnDefType.UNDEF;
@@ -472,7 +472,7 @@ public interface ArithmeticGroupFunction extends GroupFunction {
                     }
                 }
                 if (max != null) {
-                    return new DecimalType(max);
+                    return DecimalType.derived(max);
                 }
             }
             return UnDefType.UNDEF;

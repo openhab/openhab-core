@@ -26,6 +26,14 @@ import org.junit.jupiter.api.Test;
 public class PointTypeTest {
 
     @Test
+    public void testConstructorWithTooLongNumber() {
+        assertThrows(NumberFormatException.class, () -> new PointType("1E-20000,0"));
+        assertThrows(NumberFormatException.class, () -> new PointType("0,1E-20000"));
+        assertThrows(NumberFormatException.class, () -> PointType.valueOf("0,0,1E20000"));
+        assertThrows(NumberFormatException.class, () -> new PointType("0,0,1E-20000000"));
+    }
+
+    @Test
     public void testConstructorEmpty() {
         assertThrows(IllegalArgumentException.class, () -> new PointType(""));
     }

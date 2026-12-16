@@ -85,17 +85,28 @@ public class HSBType extends PercentType implements ComplexType, State, Command 
      * where the hue value in the range from {@code 0 <= h < 360} and the saturation and brightness are percent values.
      *
      * @param value a stringified HSBType value in the format "hue,saturation,brightness"
+     * @throws IllegalArgumentException when the value is not a valid HSBType, or when one of its constituents or its
+     *             number written without exponent would be longer than 10,000 characters
      */
     public HSBType(String value) {
+        // each constituent may be as long as a number, so that toFullString() of every accepted value parses again
+        if (value.length() > 3 * MAX_LENGTH + 2) {
+            throw new NumberFormatException("Value is longer than " + (3 * MAX_LENGTH + 2) + " characters");
+        }
         List<String> constituents = Arrays.stream(value.split(",")).map(String::trim).toList();
         if (constituents.size() == 3) {
-            this.hue = new BigDecimal(constituents.getFirst());
-            this.saturation = new BigDecimal(constituents.get(1));
-            this.value = new BigDecimal(constituents.get(2));
+            this.hue = parseConstituent(constituents.getFirst());
+            this.saturation = parseConstituent(constituents.get(1));
+            this.value = parseConstituent(constituents.get(2));
             validateValue(this.hue, this.saturation, this.value);
         } else {
             throw new IllegalArgumentException(value + " is not a valid HSBType syntax");
         }
+    }
+
+    private static BigDecimal parseConstituent(String constituent) {
+        validateLength(constituent);
+        return validateLength(new BigDecimal(constituent));
     }
 
     private void validateValue(BigDecimal hue, BigDecimal saturation, BigDecimal value) {
@@ -155,15 +166,15 @@ public class HSBType extends PercentType implements ComplexType, State, Command 
     }
 
     public DecimalType getHue() {
-        return new DecimalType(hue);
+        return DecimalType.derived(hue);
     }
 
     public PercentType getSaturation() {
-        return new PercentType(saturation);
+        return PercentType.derived(saturation);
     }
 
     public PercentType getBrightness() {
-        return new PercentType(value);
+        return PercentType.derived(value);
     }
 
     /** @deprecated Use {@link ColorUtil#hsbToRgb(HSBType)} instead */
@@ -277,10 +288,10 @@ public class HSBType extends PercentType implements ComplexType, State, Command 
             // if brightness is not completely off, we consider the state to be on
             return target.cast(OnOffType.from(!PercentType.ZERO.equals(getBrightness())));
         } else if (target == DecimalType.class) {
-            return target.cast(
-                    new DecimalType(getBrightness().toBigDecimal().divide(BIG_DECIMAL_HUNDRED, 8, RoundingMode.UP)));
+            return target.cast(DecimalType
+                    .derived(getBrightness().toBigDecimal().divide(BIG_DECIMAL_HUNDRED, 8, RoundingMode.UP)));
         } else if (target == PercentType.class) {
-            return target.cast(new PercentType(getBrightness().toBigDecimal()));
+            return target.cast(PercentType.derived(getBrightness().toBigDecimal()));
         } else {
             return defaultConversion(target);
         }

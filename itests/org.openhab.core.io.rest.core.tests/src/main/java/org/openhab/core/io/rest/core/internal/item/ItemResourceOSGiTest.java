@@ -60,6 +60,7 @@ import org.openhab.core.items.dto.MetadataDTO;
 import org.openhab.core.items.events.ItemCommandEvent;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.items.DimmerItem;
+import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.StringItem;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.library.types.OnOffType;
@@ -170,6 +171,28 @@ public class ItemResourceOSGiTest extends JavaOSGiTest {
             try (Response response = itemResource.getPlainItemState(ITEM_NAME1)) {
                 assertEquals(Status.OK.getStatusCode(), response.getStatus());
                 assertEquals("ON", response.getEntity());
+            }
+        }, 15_000, 50);
+    }
+
+    @Test
+    public void shouldRejectNumberWithHugeExponent() {
+        managedItemProvider.add(new NumberItem("Number"));
+        SecurityContext securityContext = mock(SecurityContext.class);
+
+        for (String value : List.of("1E20000", "1E-20000", "1E20000000", "1E-300000000")) {
+            assertEquals(Status.BAD_REQUEST.getStatusCode(),
+                    itemResource.putItemStatePlain(null, null, "Number", value, null, securityContext).getStatus());
+            assertEquals(Status.BAD_REQUEST.getStatusCode(),
+                    itemResource.postItemCommandPlain(null, "Number", value, null, securityContext).getStatus());
+        }
+
+        assertEquals(Status.ACCEPTED.getStatusCode(),
+                itemResource.putItemStatePlain(null, null, "Number", "1.5E3", null, securityContext).getStatus());
+        waitForAssert(() -> {
+            try (Response response = itemResource.getPlainItemState("Number")) {
+                assertEquals(Status.OK.getStatusCode(), response.getStatus());
+                assertEquals("1500", response.getEntity());
             }
         }, 15_000, 50);
     }

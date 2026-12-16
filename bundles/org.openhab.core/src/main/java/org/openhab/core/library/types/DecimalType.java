@@ -32,6 +32,7 @@ import org.openhab.core.types.State;
  * integers, longs and floating point numbers alike.
  *
  * @author Kai Kreuzer - Initial contribution
+ * @author Florian Hotze - Bound the length of numbers
  */
 @NonNullByDefault
 public class DecimalType extends Number implements PrimitiveType, State, Command, Comparable<DecimalType> {
@@ -39,6 +40,14 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
     @Serial
     private static final long serialVersionUID = 4226845847123464690L;
     protected static final BigDecimal BIG_DECIMAL_HUNDRED = BigDecimal.valueOf(100);
+
+    /**
+     * Maximum length of a number written without exponent, as {@link #toFullString()} does, and of a string to parse.
+     * It is far above the exact expansion of any double (at most 1,076 characters) and of any IEEE 754 decimal128 value
+     * (at most 6,179 characters), but keeps a few characters in scientific notation such as {@code 1E20000000} from
+     * expanding to millions of digits, which then take minutes to hours to parse again.
+     */
+    static final int MAX_LENGTH = 10_000;
 
     public static final DecimalType ZERO = new DecimalType(0);
 
@@ -52,6 +61,8 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
      * Creates a new {@link DecimalType} with the given value.
      *
      * @param value a number
+     * @throws NumberFormatException when the number is neither a {@link DecimalType} nor a {@link QuantityType} and
+     *             written without exponent would be longer than 10,000 characters
      */
     public DecimalType(Number value) {
         if (value instanceof QuantityType type) {
@@ -59,11 +70,11 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
         } else if (value instanceof DecimalType type) {
             this.value = type.toBigDecimal();
         } else if (value instanceof BigDecimal decimal) {
-            this.value = decimal;
+            this.value = validateLength(decimal);
         } else if (value instanceof BigInteger integer) {
-            this.value = new BigDecimal(integer);
+            this.value = validateLength(new BigDecimal(integer));
         } else {
-            this.value = new BigDecimal(value.toString());
+            this.value = validateLength(new BigDecimal(value.toString()));
         }
     }
 
@@ -72,7 +83,8 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
      * The English locale is used to determine (decimal/grouping) separator characters.
      *
      * @param value the value representing a number
-     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}
+     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}, or when the value or
+     *             the number written without exponent would be longer than 10,000 characters
      */
     public DecimalType(String value) {
         this(value, Locale.ENGLISH);
@@ -83,9 +95,11 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
      *
      * @param value the value representing a number
      * @param locale the locale used to determine (decimal/grouping) separator characters
-     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}
+     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}, or when the value or
+     *             the number written without exponent would be longer than 10,000 characters
      */
     public DecimalType(String value, Locale locale) {
+        validateLength(value);
         DecimalFormat df = (DecimalFormat) NumberFormat.getInstance(locale);
         df.setParseBigDecimal(true);
         ParsePosition position = new ParsePosition(0);
@@ -93,7 +107,59 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
         if (parsedValue == null || position.getErrorIndex() != -1 || position.getIndex() < value.length()) {
             throw new NumberFormatException("Invalid BigDecimal value: " + value);
         }
-        this.value = parsedValue;
+        this.value = validateLength(parsedValue);
+    }
+
+    /**
+     * Creates a {@link DecimalType} from a value derived inside this package, e.g. by a conversion or a group function.
+     * Unlike the public constructors, it does not apply {@link #MAX_LENGTH}, which only bounds external input.
+     *
+     * @param value the derived value
+     * @return a new {@link DecimalType}
+     */
+    static DecimalType derived(BigDecimal value) {
+        DecimalType decimal = new DecimalType();
+        decimal.value = value;
+        return decimal;
+    }
+
+    /**
+     * Ensures that a string is short enough to be parsed as a number, as parsing takes time quadratic in its length.
+     *
+     * @param value the string to parse
+     * @throws NumberFormatException when the string is longer than {@link #MAX_LENGTH}
+     */
+    static void validateLength(String value) {
+        if (value.length() > MAX_LENGTH) {
+            throw new NumberFormatException("Value is longer than " + MAX_LENGTH + " characters");
+        }
+    }
+
+    /**
+     * Ensures that a number written without exponent, as {@link #toFullString()} does, is at most {@link #MAX_LENGTH}
+     * characters long.
+     *
+     * A zero with a negative scale, such as {@code 0E+20000}, is written as {@code 0} and therefore accepted. It is
+     * returned with scale 0, because some operations, e.g. a division with a fixed scale, fail for a zero with a huge
+     * negative scale.
+     *
+     * @param value the number
+     * @return the given number, or zero with scale 0 for a zero with a negative scale
+     * @throws NumberFormatException when the number written without exponent would be longer than {@link #MAX_LENGTH}
+     */
+    static BigDecimal validateLength(BigDecimal value) {
+        if (value.signum() == 0 && value.scale() < 0) {
+            return BigDecimal.ZERO;
+        }
+        // the length of toPlainString(), computed without expanding the number
+        long scale = value.scale();
+        long length = Math.max(value.precision() - scale, 1) + Math.max(scale, 0) + (scale > 0 ? 1 : 0)
+                + (value.signum() < 0 ? 1 : 0);
+        if (length > MAX_LENGTH) {
+            throw new NumberFormatException(
+                    "Value is longer than " + MAX_LENGTH + " characters when written without exponent");
+        }
+        return value;
     }
 
     @Override
@@ -111,7 +177,8 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
      *
      * @param value the non null value representing a number
      * @return a new {@link DecimalType}
-     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}
+     * @throws NumberFormatException when the number could not be parsed to a {@link BigDecimal}, or when the value or
+     *             the number written without exponent would be longer than 10,000 characters
      */
     public static DecimalType valueOf(String value) {
         return new DecimalType(value);
@@ -196,7 +263,7 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
         if (target == OnOffType.class) {
             return target.cast(OnOffType.from(!equals(ZERO)));
         } else if (target == PercentType.class) {
-            return target.cast(new PercentType(toBigDecimal().multiply(BIG_DECIMAL_HUNDRED)));
+            return target.cast(PercentType.derived(toBigDecimal().multiply(BIG_DECIMAL_HUNDRED)));
         } else if (target == UpDownType.class) {
             if (equals(ZERO)) {
                 return target.cast(UpDownType.UP);
@@ -215,7 +282,7 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
             }
         } else if (target == HSBType.class) {
             return target.cast(new HSBType(DecimalType.ZERO, PercentType.ZERO,
-                    new PercentType(this.toBigDecimal().multiply(BIG_DECIMAL_HUNDRED))));
+                    PercentType.derived(this.toBigDecimal().multiply(BIG_DECIMAL_HUNDRED))));
         } else if (target == DateTimeType.class) {
             return target.cast(new DateTimeType(value.toString()));
         } else {

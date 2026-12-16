@@ -67,12 +67,27 @@ public class ThreadedEventHandler implements Closeable {
                         }
                     } catch (InterruptedException ex) {
                         Thread.currentThread().interrupt();
-                    } catch (RuntimeException ex) {
-                        logger.error("Error on event handling.", ex);
+                    } catch (RuntimeException | Error ex) {
+                        // Nothing restarts this thread, so a failure while handling one event must not end it, or
+                        // no event would be dispatched any more. This includes errors such as an OutOfMemoryError
+                        // from a single oversized event; JVM options such as ExitOnOutOfMemoryError still apply.
+                        logHandlingFailure(ex);
                     }
                 }
             }
         }, "OH-OSGiEventManager");
+    }
+
+    private void logHandlingFailure(Throwable t) {
+        try {
+            if (t instanceof VirtualMachineError) {
+                logger.error("Error on event handling, the JVM may be in an inconsistent state.", t);
+            } else {
+                logger.error("Error on event handling.", t);
+            }
+        } catch (OutOfMemoryError e) {
+            // logging can fail while memory is short, which must not end this thread either
+        }
     }
 
     void open() {

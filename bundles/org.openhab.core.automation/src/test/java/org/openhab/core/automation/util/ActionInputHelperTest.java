@@ -391,6 +391,20 @@ public class ActionInputHelperTest {
     }
 
     @Test
+    public void testMapSerializedInputToActionInputWhenQuantityTypeIsTooLong() {
+        Input input = buildInput("QuantityType<Temperature>");
+        String atLimit = "1" + "0".repeat(9_999);
+        QuantityType<?> result = (QuantityType<?>) helper.mapSerializedInputToActionInput(input, atLimit);
+        assertEquals(new BigDecimal(atLimit), result.toBigDecimal());
+        assertEquals(SIUnits.CELSIUS, result.getUnit());
+        assertThrows(IllegalArgumentException.class,
+                () -> helper.mapSerializedInputToActionInput(input, "1".repeat(10_001)));
+        assertThrows(IllegalArgumentException.class,
+                () -> helper.mapSerializedInputToActionInput(input, "1".repeat(1_000_000) + " °C"));
+        assertThrows(IllegalArgumentException.class, () -> helper.mapSerializedInputToActionInput(input, "1E20000000"));
+    }
+
+    @Test
     public void testMapSerializedInputToActionInputWhenLocalDate() {
         String valAsString = "2024-08-31";
         LocalDate val = LocalDate.parse(valAsString);
