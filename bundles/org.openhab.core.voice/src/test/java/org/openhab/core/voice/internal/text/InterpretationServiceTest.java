@@ -20,11 +20,13 @@ import static org.mockito.Mockito.*;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.i18n.LocaleProvider;
+import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
@@ -57,7 +59,7 @@ public class InterpretationServiceTest {
                 .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
                         invocation.getArgument(1)));
 
-        service = new InterpretationService(localeProvider, systemPromptEnricher);
+        service = new InterpretationService(localeProvider, systemPromptEnricher, Map.of());
 
         conversation = mock(Conversation.class);
         hli1 = mock(HumanLanguageInterpreter.class);
@@ -129,5 +131,53 @@ public class InterpretationServiceTest {
         verify(systemPromptEnricher).enrich("base prompt", List.of(), Locale.ENGLISH);
         verify(hli1).interpret(eq(Locale.ENGLISH),
                 argThat((InterpreterContext ctx) -> "enriched prompt".equals(ctx.systemPrompt())));
+    }
+
+    @Test
+    public void interpretRejectsTooLongTextWithoutAddingMessageOrCallingInterpreter() throws Exception {
+        String text = "a".repeat(VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH + 1);
+
+        assertThrows(InterpretationException.class, () -> service.interpret(text, List.of(hli1, hli2), conversation,
+                List.of(), Locale.ENGLISH, null, "base"));
+
+        verify(conversation, never()).addMessage(any(), any());
+        verify(hli1, never()).interpret(any(Locale.class), any(InterpreterContext.class));
+        verify(hli2, never()).interpret(any(Locale.class), any(InterpreterContext.class));
+    }
+
+    @Test
+    public void interpretAcceptsTextOfMaximumLength() throws Exception {
+        String text = "a".repeat(VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH);
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+
+        assertEquals("success answer",
+                service.interpret(text, List.of(hli1), conversation, List.of(), Locale.ENGLISH, null, "base"));
+        verify(conversation).addMessage(ConversationRole.USER, text);
+    }
+
+    @Test
+    public void maxTextLengthIsTakenFromConfigurationAndUpdated() throws Exception {
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        LocaleProvider localeProvider = mock(LocaleProvider.class);
+        service = new InterpretationService(localeProvider, systemPromptEnricher,
+                Map.of(VoiceConfigurationConstants.CONFIG_MAX_USER_TEXT_LENGTH, "2000"));
+
+        service.checkTextLength("a".repeat(2000));
+        assertThrows(InterpretationException.class, () -> service.interpret("a".repeat(2001), List.of(hli1),
+                conversation, List.of(), Locale.ENGLISH, null, "base"));
+
+        service.modified(Map.of(VoiceConfigurationConstants.CONFIG_MAX_USER_TEXT_LENGTH, 3000));
+        assertEquals("success answer", service.interpret("a".repeat(3000), List.of(hli1), conversation, List.of(),
+                Locale.ENGLISH, null, "base"));
+        assertThrows(InterpretationException.class, () -> service.checkTextLength("a".repeat(3001)));
+    }
+
+    @Test
+    public void maxTextLengthBelowMinimumIsRaisedToMinimum() throws Exception {
+        service.modified(Map.of(VoiceConfigurationConstants.CONFIG_MAX_USER_TEXT_LENGTH, 0));
+
+        service.checkTextLength("a".repeat(VoiceConfigurationConstants.MIN_MAX_USER_TEXT_LENGTH));
+        assertThrows(InterpretationException.class,
+                () -> service.checkTextLength("a".repeat(VoiceConfigurationConstants.MIN_MAX_USER_TEXT_LENGTH + 1)));
     }
 }

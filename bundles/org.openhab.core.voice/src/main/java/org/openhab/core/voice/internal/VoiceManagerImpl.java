@@ -221,6 +221,8 @@ public class VoiceManagerImpl implements VoiceManager {
 
     @Override
     public String interpret(String text, @Nullable InterpretationArguments args) throws InterpretationException {
+        // check before the conversation is looked up, so a rejected text does not create a conversation
+        interpretationService.checkTextLength(text);
         InterpretationArguments nullSafeArgs = args != null ? args : new InterpretationArguments("", "", "*", "", null);
         List<HumanLanguageInterpreter> interpreters = nullSafeArgs.hliIdList().isEmpty()
                 ? voiceServiceResolver.getDefaultHLIs()

@@ -15,8 +15,11 @@ package org.openhab.core.voice.internal.text.conversation;
 import static org.openhab.core.voice.VoiceManager.VOICE_SOURCE;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -31,6 +34,7 @@ import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationListener;
 import org.openhab.core.voice.text.conversation.ConversationManager;
+import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.core.voice.text.conversation.events.ConversationEventFactory;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
@@ -58,6 +62,8 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
     private final Clock clock;
 
     private volatile int historyLimit;
+    private volatile int conversationLimit;
+    private volatile int maxUserTextLength;
 
     @Activate
     public ConversationManagerImpl(final @Reference StorageService storageService,
@@ -73,18 +79,55 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
         this.clock = clock;
 
         processConfig(config);
+
+        // Load all stored conversations, so the limit is enforced on them and later checks only need the active map.
+        for (String id : conversationStorage.getKeys()) {
+            getConversation(id, false);
+        }
+        enforceConversationLimit(conversationLimit);
     }
 
     private void processConfig(Map<String, Object> config) {
         historyLimit = ConfigParser.valueAsOrElse(
                 config.get(VoiceConfigurationConstants.CONFIG_CONVERSATION_HISTORY_LIMIT), Integer.class,
                 Conversation.DEFAULT_MAX_MESSAGES);
+        int limit = ConfigParser.valueAsOrElse(config.get(VoiceConfigurationConstants.CONFIG_CONVERSATION_LIMIT),
+                Integer.class, VoiceConfigurationConstants.DEFAULT_CONVERSATION_LIMIT);
+        // the config description minimum is not enforced for configuration files
+        conversationLimit = Math.max(limit, VoiceConfigurationConstants.MIN_CONVERSATION_LIMIT);
+        maxUserTextLength = VoiceConfigurationConstants.getMaxUserTextLength(config);
     }
 
     @Modified
     public void modified(Map<String, Object> config) {
         processConfig(config);
         setHistoryLimit(historyLimit);
+        enforceConversationLimit(conversationLimit);
+    }
+
+    /**
+     * Removes the least recently updated conversations until at most <code>maxConversations</code> remain.
+     *
+     * <p>
+     * All stored conversations are loaded on activation and {@link #storeConversation(Conversation)} only stores
+     * conversations that are in the active map, so counting the active map is sufficient.
+     *
+     * @param maxConversations the maximum number of conversations to keep
+     */
+    private synchronized void enforceConversationLimit(int maxConversations) {
+        // snapshot the timestamps, as they may change while sorting
+        record Entry(String id, Instant lastUpdated) {
+        }
+        List<Entry> candidates = activeConversations.values().stream()
+                .map(c -> new Entry(c.getId(), c.getLastUpdated()))
+                .sorted(Comparator.comparing(Entry::lastUpdated).thenComparing(Entry::id)).toList();
+        int surplus = candidates.size() - maxConversations;
+        for (int i = 0; i < surplus; i++) {
+            String id = candidates.get(i).id();
+            logger.debug("Conversation limit of {} exceeded, removing least recently updated conversation '{}'",
+                    maxConversations, id);
+            removeConversation(id);
+        }
     }
 
     protected void setHistoryLimit(int limit) {
@@ -120,12 +163,29 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
             }
             // load conversation from storage or create a new one
             PersistedConversationDTO persistedConversationDTO = conversationStorage.get(id);
+            if (persistedConversationDTO != null && id.length() > MAX_CONVERSATION_ID_LENGTH) {
+                // such ids are rejected since the maximum length was introduced, but may still be stored
+                logger.info("Removing stored conversation with an id of {} characters, as it is longer than {}",
+                        id.length(), MAX_CONVERSATION_ID_LENGTH);
+                removeConversation(id);
+                persistedConversationDTO = null;
+            }
+            if (persistedConversationDTO != null && containsTooLongUserMessage(persistedConversationDTO)) {
+                // such messages are rejected since the maximum length was introduced, but may still be stored
+                logger.info(
+                        "Removing stored conversation '{}', as it contains a user message longer than {} characters",
+                        id, maxUserTextLength);
+                removeConversation(id);
+                persistedConversationDTO = null;
+            }
             if (persistedConversationDTO != null) {
                 logger.debug("Conversation '{}' found", id);
                 conversation = new Conversation(id, persistedConversationDTO.createdAt(),
                         persistedConversationDTO.lastUpdated(),
                         persistedConversationDTO.messages().stream().map(PersistedMessageDTO::toMessage).toList());
             } else if (createIfMissing) {
+                // make room for the new conversation
+                enforceConversationLimit(conversationLimit - 1);
                 logger.debug("Creating new conversation '{}'", id);
                 conversation = new Conversation(id, clock);
                 eventPublisher.post(ConversationEventFactory.createConversationCreatedEvent(id, VOICE_SOURCE));
@@ -139,6 +199,12 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
         }
     }
 
+    private boolean containsTooLongUserMessage(PersistedConversationDTO conversation) {
+        int limit = maxUserTextLength;
+        return conversation.messages().stream()
+                .anyMatch(m -> m.role() == ConversationRole.USER && m.content().length() > limit);
+    }
+
     /**
      * Checks that a non-blank conversation id matches {@link ConversationManager#CONVERSATION_ID_REGEX}.
      *
@@ -146,7 +212,15 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
      * @throws IllegalArgumentException if the id is invalid
      */
     public static void validateConversationId(String id) {
-        if (!id.isBlank() && !CONVERSATION_ID_PATTERN.matcher(id).matches()) {
+        if (id.isBlank()) {
+            return;
+        }
+        if (id.length() > MAX_CONVERSATION_ID_LENGTH) {
+            // do not include the id in the message, as it is returned to the client and may be logged
+            throw new IllegalArgumentException(String.format(
+                    "Invalid conversation id: must not be longer than %d characters", MAX_CONVERSATION_ID_LENGTH));
+        }
+        if (!CONVERSATION_ID_PATTERN.matcher(id).matches()) {
             throw new IllegalArgumentException(
                     String.format("Invalid conversation id '%s': must match %s", id, CONVERSATION_ID_REGEX));
         }
@@ -158,6 +232,8 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
      * <p>
      * If the conversation is empty (no messages), it should be removed from storage.
      * If the ID is blank, it should not be persisted to storage.
+     * If the conversation is not active (anymore), e.g. because it was removed while a message was added, it is not
+     * persisted, so a removed conversation stays removed.
      *
      * @param conversation the conversation to save
      */
@@ -166,19 +242,27 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
         if (id.isBlank()) {
             return;
         }
-        if (conversation.getMessages().isEmpty()) {
-            removeConversation(id);
-        } else {
-            logger.debug("Storing conversation '{}' with {} messages...", id, conversation.getMessages().size());
-            conversationStorage.put(id, new PersistedConversationDTO(id, conversation.getCreated(),
-                    conversation.getLastUpdated(), new ArrayList<>(
-                            conversation.getMessages().stream().map(PersistedMessageDTO::fromMessage).toList())));
-            activeConversations.put(id, conversation);
+        // same monitor as removeConversation(), so the check and the write cannot interleave with a removal
+        synchronized (this) {
+            // compare identity, so neither a removed instance nor a stale one replaced by a new instance is stored
+            if (activeConversations.get(id) != conversation) { // NOPMD
+                logger.debug("Not storing conversation '{}', as it has been removed", id);
+                return;
+            }
+            List<Conversation.Message> messages = conversation.getMessages();
+            if (messages.isEmpty()) {
+                removeConversation(id);
+            } else {
+                logger.debug("Storing conversation '{}' with {} messages...", id, messages.size());
+                conversationStorage.put(id,
+                        new PersistedConversationDTO(id, conversation.getCreated(), conversation.getLastUpdated(),
+                                new ArrayList<>(messages.stream().map(PersistedMessageDTO::fromMessage).toList())));
+            }
         }
     }
 
     @Override
-    public void removeConversation(String id) {
+    public synchronized void removeConversation(String id) {
         logger.debug("Removing conversation '{}'", id);
         Conversation conversation = activeConversations.remove(id);
         if (conversation != null) {
@@ -211,7 +295,8 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
     @Override
     public void onMessagesRemoved(Conversation conversation, int sinceRemovedMessagesId) {
         if (conversation.getMessages().isEmpty()) {
-            removeConversation(conversation.getId());
+            // removes the conversation, unless it has already been removed or replaced
+            storeConversation(conversation);
         } else {
             eventPublisher.post(ConversationEventFactory.createConversationMessagesRemovedEvent(conversation.getId(),
                     sinceRemovedMessagesId, VOICE_SOURCE));

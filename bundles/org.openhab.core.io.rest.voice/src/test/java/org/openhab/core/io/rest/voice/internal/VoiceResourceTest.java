@@ -180,6 +180,22 @@ public class VoiceResourceTest {
     }
 
     @Test
+    public void testInterpretTextInterpretationExceptionReturnsBadRequest() throws InterpretationException {
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(voiceManager.getHLIsByIds("hli1")).thenReturn(List.of(hli));
+        when(voiceManager.getDefaultHLIs()).thenReturn(List.of(hli));
+        when(localeService.getLocale(null)).thenReturn(Locale.ENGLISH);
+        when(voiceManager.interpret(eq("Too long"), any(InterpretationArguments.class)))
+                .thenThrow(new InterpretationException("Text exceeds the maximum length"));
+
+        Response response = voiceResource.interpret(null, "conv-1", null, null, "Too long", "hli1");
+        assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+
+        response = voiceResource.interpret(null, "conv-1", null, null, "Too long");
+        assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    }
+
+    @Test
     public void testInterpretJsonSpecifiedInterpretersNotFound() {
         when(voiceManager.getHLIsByIds(List.of("unknown"))).thenReturn(List.of());
 
@@ -249,6 +265,36 @@ public class VoiceResourceTest {
             String pathRegex = path.substring(path.indexOf("{id: ") + 5, path.lastIndexOf('}'));
             assertEquals(valid, Pattern.matches(pathRegex, conversationId), path);
         }
+    }
+
+    @Test
+    public void testConversationPathsLimitConversationIdLength() throws NoSuchMethodException {
+        for (var method : List.of(VoiceResource.class.getMethod("getConversation", String.class),
+                VoiceResource.class.getMethod("deleteConversation", String.class, Integer.class))) {
+            String path = Objects.requireNonNull(method.getAnnotation(Path.class)).value();
+            String pathRegex = path.substring(path.indexOf("{id: ") + 5, path.lastIndexOf('}'));
+            assertTrue(Pattern.matches(pathRegex, "a".repeat(128)), path);
+            assertFalse(Pattern.matches(pathRegex, "a".repeat(129)), path);
+        }
+    }
+
+    @Test
+    public void testInterpretReturnsBadRequestForTooLongConversationId() throws InterpretationException {
+        mockInterpreters();
+        String conversationId = "a".repeat(129);
+        String message = "Invalid conversation id: must not be longer than 128 characters";
+        when(voiceManager.interpret(eq("hello"), any(InterpretationArguments.class)))
+                .thenThrow(new InterpretationException(message));
+
+        for (Response response : List.of(voiceResource.interpret(null, conversationId, null, null, "hello", "system"),
+                voiceResource.interpret(null, conversationId, null, null, "hello"), voiceResource.interpret(null,
+                        new InterpretationRequestDTO("hello", null, conversationId, null, null)))) {
+            assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+            assertTrue(String.valueOf(response.getEntity()).contains(message));
+        }
+        verify(voiceManager).interpret("hello", new InterpretationArguments("system", conversationId, "*", null, null));
+        verify(voiceManager, times(2)).interpret("hello",
+                new InterpretationArguments("", conversationId, "*", null, null));
     }
 
     private void mockInterpreters() throws InterpretationException {

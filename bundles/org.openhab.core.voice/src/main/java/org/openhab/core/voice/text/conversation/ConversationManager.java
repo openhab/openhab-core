@@ -30,20 +30,35 @@ import org.eclipse.jdt.annotation.Nullable;
  * <li>If a conversation has a blank ID, it must not be persisted and events must not be emitted.</li>
  * </ul>
  *
+ * <p>
+ * Implementations may limit the number of conversations they keep and remove the least recently updated ones when a
+ * new conversation is created.
+ *
  * @author Florian Hotze - Initial contribution
  */
 @NonNullByDefault
 public interface ConversationManager {
     /**
-     * The regular expression a non-blank ID must match for a conversation to be created or used with it.
+     * The maximum length of a conversation ID.
      *
      * <p>
-     * Conversations stored under other IDs (e.g. created by earlier versions) can only be looked up without creating
-     * them (e.g. to list or remove them).
+     * Implementations remove stored conversations with a longer ID.
      *
      * @since 5.3.0
      */
-    String CONVERSATION_ID_REGEX = "[a-zA-Z_0-9-]+";
+    int MAX_CONVERSATION_ID_LENGTH = 128;
+
+    /**
+     * The regular expression a non-blank ID must match for a conversation to be created or used with it.
+     * It also limits the ID to {@link #MAX_CONVERSATION_ID_LENGTH} characters.
+     *
+     * <p>
+     * Conversations stored under other IDs (e.g. created by earlier versions) can only be looked up without creating
+     * them (e.g. to list or remove them), unless the ID is longer than {@link #MAX_CONVERSATION_ID_LENGTH}.
+     *
+     * @since 5.3.0
+     */
+    String CONVERSATION_ID_REGEX = "[a-zA-Z_0-9-]{1," + MAX_CONVERSATION_ID_LENGTH + "}";
 
     /**
      * Gets a conversation by its identifier.
@@ -53,7 +68,8 @@ public interface ConversationManager {
      *
      * @param id the unique identifier of the conversation
      * @return the conversation
-     * @throws IllegalArgumentException if the non-blank <code>id</code> does not match {@link #CONVERSATION_ID_REGEX}
+     * @throws IllegalArgumentException if the non-blank <code>id</code> does not match {@link #CONVERSATION_ID_REGEX},
+     *             e.g. because it is longer than {@link #MAX_CONVERSATION_ID_LENGTH}
      */
     default Conversation getConversation(String id) {
         return Objects.requireNonNull(getConversation(id, true));
@@ -66,7 +82,8 @@ public interface ConversationManager {
      * @param createIfMissing whether to create a conversation with the provided <code>id</code> if none exists
      * @return the conversation
      * @throws IllegalArgumentException if <code>createIfMissing</code> is <code>true</code> and the non-blank
-     *             <code>id</code> does not match {@link #CONVERSATION_ID_REGEX}
+     *             <code>id</code> does not match {@link #CONVERSATION_ID_REGEX}, e.g. because it is longer than
+     *             {@link #MAX_CONVERSATION_ID_LENGTH}
      */
     @Nullable
     Conversation getConversation(String id, boolean createIfMissing);

@@ -263,6 +263,26 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     }
 
     @Test
+    public void interpretTooLongConversationIdDoesNotCreateConversation() throws InterpretationException {
+        hliStub = new HumanLanguageInterpreterStub();
+        registerService(hliStub);
+        String tooLongId = "a".repeat(129);
+
+        assertThrows(InterpretationException.class, () -> voiceManager.interpret("hello",
+                new InterpretationArguments(hliStub.getId(), tooLongId, "", "", null)));
+
+        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        assertNotNull(conversationManager, "ConversationManager service should be available");
+        assertNull(conversationManager.getConversation(tooLongId, false));
+        assertThat(hliStub.getQuestion(), is(""));
+
+        String maxLengthId = "a".repeat(128);
+        voiceManager.interpret("hello", new InterpretationArguments(hliStub.getId(), maxLengthId, "", "", null));
+        assertNotNull(conversationManager.getConversation(maxLengthId, false));
+        conversationManager.removeConversation(maxLengthId);
+    }
+
+    @Test
     public void testMultiTurnConversation() throws InterpretationException {
         hliStub = new HumanLanguageInterpreterStub();
         registerService(hliStub);
@@ -284,6 +304,22 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         assertThat(conversation.getMessages().get(2).content(), is("and close shutters"));
         assertThat(conversation.getMessages().get(3).role(), is(ConversationRole.OPENHAB));
         assertThat(conversation.getMessages().get(3).content(), is("Interpreted text"));
+    }
+
+    @Test
+    public void interpretTooLongTextDoesNotCreateConversation() {
+        hliStub = new HumanLanguageInterpreterStub();
+        registerService(hliStub);
+        String convId = "too-long-text";
+        String text = "a".repeat(VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH + 1);
+
+        assertThrows(InterpretationException.class,
+                () -> voiceManager.interpret(text, new InterpretationArguments(hliStub.getId(), convId, "", "", null)));
+
+        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        assertNotNull(conversationManager, "ConversationManager service should be available");
+        assertNull(conversationManager.getConversation(convId, false));
+        assertThat(hliStub.getQuestion(), is(""));
     }
 
     @Test

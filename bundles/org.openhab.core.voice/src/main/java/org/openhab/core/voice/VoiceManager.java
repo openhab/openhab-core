@@ -132,7 +132,7 @@ public interface VoiceManager {
      * Interprets the passed string using the default services for HLI and locale.
      *
      * @param text The text to interpret
-     * @throws InterpretationException when unable to succeed.
+     * @throws InterpretationException when unable to succeed, or if the text exceeds the configured maximum length.
      * @return a human language response
      */
     String interpret(String text) throws InterpretationException;
@@ -154,7 +154,11 @@ public interface VoiceManager {
      * @param text The text to interpret
      * @param args instance of {@link InterpretationArguments} with the options for this execution.
      * @throws InterpretationException when unable to succeed, e.g. because the conversation ID doesn't match
-     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#CONVERSATION_ID_REGEX}.
+     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#CONVERSATION_ID_REGEX} (which
+     *             also limits its length to
+     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#MAX_CONVERSATION_ID_LENGTH}
+     *             characters), or if the text exceeds the configured maximum length (no conversation is created or
+     *             changed then).
      * @return a human language response
      */
     String interpret(String text, @Nullable InterpretationArguments args) throws InterpretationException;
@@ -245,7 +249,9 @@ public interface VoiceManager {
      * @param registration with the desired services ids and options for the dialog
      * @throws IllegalStateException if there is another registration for the same source
      * @throws IllegalArgumentException if the registration has a non-blank conversation id that doesn't match
-     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#CONVERSATION_ID_REGEX}
+     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#CONVERSATION_ID_REGEX}, e.g.
+     *             because it is longer than
+     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#MAX_CONVERSATION_ID_LENGTH}
      */
     void registerDialog(DialogRegistration registration) throws IllegalStateException;
 

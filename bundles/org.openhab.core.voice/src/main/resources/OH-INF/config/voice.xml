@@ -90,6 +90,18 @@
 			<description>The maximum number of messages to keep in a conversation history.</description>
 			<default>50</default>
 		</parameter>
+		<parameter name="conversationLimit" type="integer" min="1">
+			<label>Conversation Limit</label>
+			<description>The maximum number of conversations to keep. If exceeded, the least recently updated conversations are
+				deleted.</description>
+			<default>100</default>
+		</parameter>
+		<parameter name="maxUserTextLength" type="integer" min="1000">
+			<label>Maximum Text Length</label>
+			<description>The maximum length of a text sent to the human language interpreters (in characters). Longer texts are
+				rejected. Stored conversations with a longer user message are deleted on startup.</description>
+			<default>10000</default>
+		</parameter>
 		<parameter name="implicitItemPermission" type="text">
 			<label>Implicit Item Permission</label>
 			<description>The default permission for Items. If NO_ACCESS, items are only accessible if explicitly granted in the

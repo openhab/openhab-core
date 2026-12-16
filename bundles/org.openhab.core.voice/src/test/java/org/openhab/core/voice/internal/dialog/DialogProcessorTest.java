@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -95,7 +96,7 @@ public class DialogProcessorTest {
                 .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
                         invocation.getArgument(1)));
 
-        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher);
+        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher, Map.of());
         when(eventListener.onAcquireGroup(any())).thenReturn(true);
         when(eventListener.shouldSpeakRecognitionErrors(any())).thenReturn(true);
         when(eventListener.getFollowUpLimit(any())).thenReturn(1);

@@ -15,10 +15,12 @@ package org.openhab.core.voice.internal.text;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.LocaleProvider;
+import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
@@ -29,6 +31,7 @@ import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Modified;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,7 +42,7 @@ import org.slf4j.LoggerFactory;
  *
  * @author Florian Hotze - Initial contribution
  */
-@Component(service = InterpretationService.class)
+@Component(service = InterpretationService.class, configurationPid = VoiceConfigurationConstants.CONFIGURATION_PID)
 @NonNullByDefault
 public class InterpretationService {
 
@@ -48,11 +51,32 @@ public class InterpretationService {
     private final LocaleProvider localeProvider;
     private final SystemPromptEnricher systemPromptEnricher;
 
+    private volatile int maxTextLength = VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH;
+
     @Activate
     public InterpretationService(final @Reference LocaleProvider localeProvider,
-            final @Reference SystemPromptEnricher systemPromptEnricher) {
+            final @Reference SystemPromptEnricher systemPromptEnricher, Map<String, Object> config) {
         this.localeProvider = localeProvider;
         this.systemPromptEnricher = systemPromptEnricher;
+        modified(config);
+    }
+
+    @Modified
+    protected void modified(Map<String, Object> config) {
+        maxTextLength = VoiceConfigurationConstants.getMaxUserTextLength(config);
+    }
+
+    /**
+     * Checks that the text to interpret does not exceed the configured maximum length.
+     *
+     * @param text text to interpret
+     * @throws InterpretationException if the text is too long
+     */
+    public void checkTextLength(String text) throws InterpretationException {
+        int limit = maxTextLength;
+        if (text.length() > limit) {
+            throw new InterpretationException("Text exceeds the maximum length of " + limit + " characters");
+        }
     }
 
     /**
@@ -66,11 +90,13 @@ public class InterpretationService {
      * @param locationItem optional location item
      * @param baseSystemPrompt optional base LLM system prompt
      * @return the interpretation result
-     * @throws InterpretationException if interpretation fails
+     * @throws InterpretationException if the text exceeds the configured maximum length (it is then neither added to
+     *             the conversation nor passed to an interpreter), or if interpretation fails
      */
     public String interpret(String text, List<HumanLanguageInterpreter> interpreters, Conversation conversation,
             Collection<LLMTool> tools, @Nullable Locale locale, @Nullable String locationItem,
             @Nullable String baseSystemPrompt) throws InterpretationException {
+        checkTextLength(text);
         try {
             conversation.addMessage(ConversationRole.USER, text);
         } catch (ConversationException e) {
