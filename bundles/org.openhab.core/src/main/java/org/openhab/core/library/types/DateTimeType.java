@@ -12,6 +12,7 @@
  */
 package org.openhab.core.library.types;
 
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -126,7 +127,10 @@ public class DateTimeType implements PrimitiveType, State, Command, Comparable<D
                         }
                     } catch (NumberFormatException notANumberException) {
                         // date only
-                        if (zonedValue.length() == 10) {
+                        if (zonedValue.length() < 10) {
+                            throw new DateTimeParseException("Text '" + zonedValue + "' could not be parsed",
+                                    zonedValue, 0, notANumberException);
+                        } else if (zonedValue.length() == 10) {
                             instant = parse(zonedValue + "T00:00:00");
                         } else {
                             instant = parse(zonedValue.substring(0, 10) + "T00:00:00" + zonedValue.substring(10));
@@ -134,7 +138,7 @@ public class DateTimeType implements PrimitiveType, State, Command, Comparable<D
                     }
                 }
             }
-        } catch (DateTimeParseException invalidFormatException) {
+        } catch (DateTimeException invalidFormatException) {
             throw new IllegalArgumentException(zonedValue + " is not in a valid format.", invalidFormatException);
         }
     }

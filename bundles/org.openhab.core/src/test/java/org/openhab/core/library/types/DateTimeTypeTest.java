@@ -249,6 +249,12 @@ public class DateTimeTypeTest {
                 entry("minute", 58), entry("second", 47), entry("milliseconds", 33));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { "", "N/A", "-", "unknown", "2024-01", "abcdefghijkl", "-Infinity" })
+    public void invalidStringThrowsIllegalArgumentException(String value) {
+        assertThrows(IllegalArgumentException.class, () -> new DateTimeType(value));
+    }
+
     @Test
     @SuppressWarnings("deprecation")
     public void serializationTest() {
