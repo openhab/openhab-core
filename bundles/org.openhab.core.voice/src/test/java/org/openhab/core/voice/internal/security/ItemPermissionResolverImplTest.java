@@ -485,7 +485,7 @@ public class ItemPermissionResolverImplTest {
     }
 
     @Test
-    public void testBulkResolutionEqualsResolutionPerItem() {
+    public void testNestedSharedAndCircularGroups() {
         GroupItem home = new GroupItem("gHome");
         GroupItem floor = new GroupItem("gFloor");
         GroupItem kitchen = new GroupItem("gKitchen");
@@ -528,16 +528,6 @@ public class ItemPermissionResolverImplTest {
         stubMetadata("FridgeTemperature", ItemPermission.READ_ONLY);
         stubMetadata("LoopDenied", ItemPermission.NO_ACCESS);
 
-        for (List<Item> order : List.of(items, items.reversed())) {
-            ItemPermissionResolverImpl.Resolution resolution = itemAccessResolver.new Resolution();
-            for (Item i : order) {
-                assertEquals(itemAccessResolver.getItemPermissionDetails(i), resolution.getItemPermissionDetails(i),
-                        i.getName());
-            }
-            assertEquals(order.stream().filter(itemAccessResolver::isAccessible).toList(),
-                    itemAccessResolver.getAccessibleItems(order));
-        }
-
         assertEquals(new ItemPermissionDetails(ItemPermission.READ_ONLY, "FridgeTemperature"),
                 itemAccessResolver.getItemPermissionDetails(home));
         assertEquals(new ItemPermissionDetails(ItemPermission.READ_ONLY, "gLights"),
@@ -551,11 +541,11 @@ public class ItemPermissionResolverImplTest {
         assertEquals(new ItemPermissionDetails(ItemPermission.READ_WRITE, SYSTEM_DEFAULT_SOURCE),
                 itemAccessResolver.getItemPermissionDetails(orphan));
         assertEquals(List.of(home, floor, kitchen, fridge, lights, loop, loopInner, fridgeTemperature, fridgePower,
-                kitchenLight, orphan), itemAccessResolver.getAccessibleItems(items));
+                kitchenLight, orphan), items.stream().filter(itemAccessResolver::isAccessible).toList());
     }
 
     @Test
-    public void testBulkResolutionRespectsGroupMembershipAddedWithoutRegistryEvent() {
+    public void testGroupMembershipAddedWithoutRegistryEventIsRespectedForMembers() {
         GroupItem group = new GroupItem("Group");
         GroupItem denyGroup = new GroupItem("DenyGroup");
         SwitchItem otherItem = new SwitchItem("OtherItem");
@@ -565,13 +555,13 @@ public class ItemPermissionResolverImplTest {
         stubMetadata("DenyGroup", ItemPermission.NO_ACCESS);
         List<Item> items = List.of(group, denyGroup, item, otherItem);
 
-        assertEquals(List.of(group, item, otherItem), itemAccessResolver.getAccessibleItems(items));
+        assertEquals(List.of(group, item, otherItem), items.stream().filter(itemAccessResolver::isAccessible).toList());
 
         // adds the group name to the Items without the ItemRegistry notifying its listeners
         denyGroup.addMember(item);
         denyGroup.addMember(otherItem);
 
-        assertEquals(List.of(group), itemAccessResolver.getAccessibleItems(items));
+        assertEquals(List.of(group), items.stream().filter(itemAccessResolver::isAccessible).toList());
         assertEquals(new ItemPermissionDetails(ItemPermission.READ_ONLY, "DenyGroup"),
                 itemAccessResolver.getItemPermissionDetails(group));
     }

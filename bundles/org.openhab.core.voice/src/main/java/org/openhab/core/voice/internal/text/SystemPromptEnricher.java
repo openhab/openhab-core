@@ -83,7 +83,7 @@ public class SystemPromptEnricher {
             @Nullable Locale locale) {
         boolean semanticOnly = voiceServiceResolver.getConfiguration().isPromptLimitedToSemanticModel()
                 && tools.stream().anyMatch(SystemPromptEnricher::isFindItemsTool);
-        List<Item> promptItems = itemPermissionResolver.getAccessibleItems(itemRegistry.getItems()).stream()
+        List<Item> promptItems = itemRegistry.getItems().stream().filter(itemPermissionResolver::isAccessible)
                 .filter(item -> !semanticOnly || SemanticTags.getSemanticType(item) != null).toList();
         Collection<LLMTool> offeredTools = semanticOnly ? tools
                 : tools.stream().filter(tool -> !isFindItemsTool(tool)).toList();

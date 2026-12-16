@@ -12,9 +12,6 @@
  */
 package org.openhab.core.voice.security;
 
-import java.util.Collection;
-import java.util.List;
-
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.Item;
@@ -80,21 +77,6 @@ public interface ItemPermissionResolver {
      */
     default boolean isAccessible(Item item) {
         return getPermission(item) != ItemPermission.NO_ACCESS;
-    }
-
-    /**
-     * Returns the given items that are accessible for {@link org.openhab.core.voice.text.HumanLanguageInterpreter}s,
-     * see {@link #isAccessible(Item)}.
-     * <p>
-     * Use this instead of calling {@link #isAccessible(Item)} for each item when checking many items, e.g. all items of
-     * the registry: implementations may resolve them faster together.
-     *
-     * @param items the items to check
-     * @return the accessible items, in the order of the given items
-     * @since 5.3.0
-     */
-    default List<Item> getAccessibleItems(Collection<Item> items) {
-        return items.stream().filter(this::isAccessible).toList();
     }
 
     /**
