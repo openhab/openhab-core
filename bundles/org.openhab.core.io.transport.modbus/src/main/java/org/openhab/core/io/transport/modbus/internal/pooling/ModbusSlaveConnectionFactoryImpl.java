@@ -56,6 +56,7 @@ import net.wimpi.modbus.net.UDPMasterConnection;
  * Note that the implementation must be thread safe.
  *
  * @author Sami Salonen - Initial contribution
+ * @author Christian Schreiner - Log connection failures once per outage
  */
 @NonNullByDefault
 public class ModbusSlaveConnectionFactoryImpl
@@ -133,6 +134,7 @@ public class ModbusSlaveConnectionFactoryImpl
     private volatile Map<ModbusSlaveEndpoint, Long> lastConnectMillis = new ConcurrentHashMap<>();
     private volatile Map<ModbusSlaveEndpoint, Long> disconnectIfConnectedBefore = new ConcurrentHashMap<>();
     private final Function<ModbusSlaveEndpoint, EndpointPoolConfiguration> defaultPoolConfigurationFactory;
+    private final ConnectFailureTracker connectFailures = new ConnectFailureTracker();
 
     public ModbusSlaveConnectionFactoryImpl(
             Function<ModbusSlaveEndpoint, EndpointPoolConfiguration> defaultPoolConfigurationFactory) {
@@ -232,7 +234,8 @@ public class ModbusSlaveConnectionFactoryImpl
                 connection.resetConnection();
             }
         } catch (Exception e) {
-            logger.warn("Error connecting connection {} for endpoint {}: {}", obj.getObject(), endpoint,
+            // logged by tryConnect; the caller finds the connection unconnected
+            logger.debug("Error connecting connection {} for endpoint {}: {}", obj.getObject(), endpoint,
                     e.getMessage());
         }
     }
@@ -319,6 +322,11 @@ public class ModbusSlaveConnectionFactoryImpl
                 long curTime = System.currentTimeMillis();
                 ((PooledConnection) obj).setLastConnected(endpoint, curTime);
                 lastConnectMillis.put(endpoint, curTime);
+                ConnectFailureTracker.Outage outage = connectFailures.connected(endpoint);
+                if (outage != null) {
+                    logger.info("Connection to endpoint {} restored after {} s (failed connection attempts: {})",
+                            endpoint, connectFailures.secondsSince(outage), outage.failedAttempts());
+                }
                 break;
             } catch (InterruptedException e) {
                 logger.info("Connect try {}/{} failed: {}. Aborting since interrupted. Connection {}. Endpoint {}.",
@@ -329,8 +337,15 @@ public class ModbusSlaveConnectionFactoryImpl
                 logger.debug("Connect try {}/{} failed: {}. Connection {}. Endpoint {}", tryIndex, maxTries,
                         e.getMessage(), connection, endpoint);
                 if (tryIndex >= maxTries) {
-                    logger.warn("Connect reached max tries {}, throwing last error: {}. Connection {}. Endpoint {}",
-                            maxTries, e.getMessage(), connection, endpoint);
+                    // one warning per outage: further attempts are logged at DEBUG level until a connection succeeds
+                    if (connectFailures.failed(endpoint)) {
+                        logger.warn("Could not connect to endpoint {}: {}. Further attempts are logged at DEBUG level "
+                                + "until the connection is restored.", endpoint, e.getMessage());
+                    } else {
+                        logger.debug(
+                                "Connect reached max tries {}, throwing last error: {}. Connection {}. Endpoint {}",
+                                maxTries, e.getMessage(), connection, endpoint);
+                    }
                     throw e;
                 }
                 lastConnect = System.currentTimeMillis();
@@ -368,5 +383,15 @@ public class ModbusSlaveConnectionFactoryImpl
      */
     public void disconnectOnReturn(ModbusSlaveEndpoint endpoint, long disconnectBeforeConnectedMillis) {
         disconnectIfConnectedBefore.put(endpoint, disconnectBeforeConnectedMillis);
+    }
+
+    /**
+     * Forgets failed connection attempts of an endpoint that is no longer used, so that a failure after it is used
+     * again is reported as a warning.
+     *
+     * @param endpoint endpoint no longer used
+     */
+    public void forgetConnectFailures(ModbusSlaveEndpoint endpoint) {
+        connectFailures.forget(endpoint);
     }
 }
