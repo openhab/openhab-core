@@ -12,6 +12,7 @@
  */
 package org.openhab.core.library.types;
 
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -101,6 +102,27 @@ public class DateTimeType implements PrimitiveType, State, Command, Comparable<D
         instant = zoned.toInstant();
     }
 
+    /**
+     * Creates a new {@link DateTimeType} by parsing a string.
+     * <p>
+     * The following formats are accepted, in this order of precedence:
+     * <ul>
+     * <li>date and time: {@code yyyy-MM-dd'T'HH:mm[:ss[.S...]]}, with up to nine fraction digits, optionally followed
+     * by a time zone as an offset ({@code +0100}, {@code +01:00}, {@code Z}) or a zone name or ID (for example
+     * {@code CET} or {@code +01:00[Europe/Brussels]}). A space may be used instead of the {@code T} separator.</li>
+     * <li>time only: {@code HH:mm[:ss[.S...]]}, optionally with a time zone. The date is set to 1970-01-01.</li>
+     * <li>epoch: a number of seconds since 1970-01-01T00:00:00Z, or milliseconds if the number has 12 or more
+     * digits.</li>
+     * <li>date only: {@code yyyy-MM-dd}, optionally followed by a time zone. The time is set to 00:00:00.</li>
+     * </ul>
+     * When no time zone is given, the system default time zone is used. The time zone is used only to work out the
+     * {@link Instant}; it is not stored.
+     *
+     * @param zonedValue the string to parse
+     *
+     * @throws IllegalArgumentException if {@code zonedValue} is not in a valid format, or is an epoch value outside the
+     *             supported range
+     */
     public DateTimeType(String zonedValue) {
         try {
             // direct parsing (date and time)
@@ -126,7 +148,10 @@ public class DateTimeType implements PrimitiveType, State, Command, Comparable<D
                         }
                     } catch (NumberFormatException notANumberException) {
                         // date only
-                        if (zonedValue.length() == 10) {
+                        if (zonedValue.length() < 10) {
+                            throw new DateTimeParseException("Text '" + zonedValue + "' could not be parsed",
+                                    zonedValue, 0, notANumberException);
+                        } else if (zonedValue.length() == 10) {
                             instant = parse(zonedValue + "T00:00:00");
                         } else {
                             instant = parse(zonedValue.substring(0, 10) + "T00:00:00" + zonedValue.substring(10));
@@ -134,7 +159,7 @@ public class DateTimeType implements PrimitiveType, State, Command, Comparable<D
                     }
                 }
             }
-        } catch (DateTimeParseException invalidFormatException) {
+        } catch (DateTimeException invalidFormatException) {
             throw new IllegalArgumentException(zonedValue + " is not in a valid format.", invalidFormatException);
         }
     }
