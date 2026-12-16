@@ -13,6 +13,8 @@
 package org.openhab.core.ui.internal.proxy;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.when;
 
 import java.io.BufferedReader;
@@ -56,6 +58,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.auth.Role;
+import org.openhab.core.io.rest.auth.AuthFilter;
 import org.openhab.core.sitemap.Image;
 import org.openhab.core.sitemap.Sitemap;
 import org.openhab.core.sitemap.Video;
@@ -66,6 +70,7 @@ import org.ops4j.pax.web.service.http.HttpService;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.ws.rs.core.SecurityContext;
 
 /**
  * Tests what the proxy servlets send to the proxied server and what they pass back to the client, with both servlets
@@ -90,6 +95,8 @@ public class ProxyServletRelayTest {
     private @Mock @NonNullByDefault({}) ItemUIRegistry itemUIRegistryMock;
     private @Mock @NonNullByDefault({}) HttpService httpServiceMock;
     private @Mock @NonNullByDefault({}) SitemapRegistry sitemapRegistryMock;
+    private @Mock @NonNullByDefault({}) AuthFilter authFilterMock;
+    private @Mock @NonNullByDefault({}) SecurityContext userContextMock;
     private @Mock @NonNullByDefault({}) Sitemap sitemapMock;
     private @Mock @NonNullByDefault({}) Image imageWidgetMock;
     private @Mock @NonNullByDefault({}) Video videoWidgetMock;
@@ -259,8 +266,11 @@ public class ProxyServletRelayTest {
 
     @BeforeEach
     public void setUp() throws Exception {
+        when(userContextMock.isUserInRole(Role.USER)).thenReturn(true);
+        when(authFilterMock.getSecurityContext(any(HttpServletRequest.class), anyBoolean()))
+                .thenReturn(userContextMock);
         ProxyServletService service = new ProxyServletService(httpServiceMock, itemUIRegistryMock, sitemapRegistryMock,
-                Map.of());
+                authFilterMock, Map.of());
 
         ServletContextHandler context = new ServletContextHandler();
         ServletHolder asyncHolder = new ServletHolder(new AsyncProxyServlet(service));

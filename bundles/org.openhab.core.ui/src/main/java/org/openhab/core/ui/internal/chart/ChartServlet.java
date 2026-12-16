@@ -33,8 +33,10 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.i18n.TimeZoneProvider;
+import org.openhab.core.io.rest.auth.AuthFilter;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.ui.chart.ChartProvider;
+import org.openhab.core.ui.internal.ServletAuthorization;
 import org.osgi.framework.Constants;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
@@ -68,11 +70,13 @@ import jakarta.servlet.http.HttpServletResponse;
  * <li>dpi: The DPI (dots per inch) value. If not supplied, a default is used.</li>
  * <li>legend: Show the legend? If not supplied, the ChartProvider should make his own decision.</li>
  * </ul>
+ * Like the persisted states in the REST API, charts are only served to requests with the user role.
  *
  * @author Chris Jackson - Initial contribution
  * @author Holger Reichert - Support for themes, DPI, legend hiding
  * @author Laurent Garnier - Extend support to ISO8601 format for chart period parameter
  * @author Laurent Garnier - Extend support to past and future for chart period parameter
+ * @author Dan Cunningham - Require the user role
  */
 @Component(immediate = true, service = { ChartServlet.class, Servlet.class }, configurationPid = "org.openhab.chart", //
         property = Constants.SERVICE_PID + "=org.openhab.chart")
@@ -94,6 +98,7 @@ public class ChartServlet extends HttpServlet {
     private final Logger logger = LoggerFactory.getLogger(ChartServlet.class);
 
     private final TimeZoneProvider timeZoneProvider;
+    private final ServletAuthorization authorization;
 
     private String providerName = "default";
     private int defaultHeight = CHART_HEIGHT;
@@ -109,8 +114,9 @@ public class ChartServlet extends HttpServlet {
     protected static final Map<String, ChartProvider> CHART_PROVIDERS = new ConcurrentHashMap<>();
 
     @Activate
-    public ChartServlet(final @Reference TimeZoneProvider timeZoneProvider) {
+    public ChartServlet(final @Reference TimeZoneProvider timeZoneProvider, final @Reference AuthFilter authFilter) {
         this.timeZoneProvider = timeZoneProvider;
+        this.authorization = new ServletAuthorization(authFilter);
     }
 
     @Reference(cardinality = ReferenceCardinality.MULTIPLE, policy = ReferencePolicy.DYNAMIC)
@@ -196,7 +202,13 @@ public class ChartServlet extends HttpServlet {
     @Override
     @NonNullByDefault({})
     protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
-        logger.debug("Received incoming chart request: {}", req);
+        // The query string is left out, as it may hold an access token.
+        logger.debug("Received incoming chart request: {}", req.getRequestURI());
+
+        if (!authorization.hasUserRole(req)) {
+            res.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+            return;
+        }
 
         int width = defaultWidth;
         String w = req.getParameter("w");

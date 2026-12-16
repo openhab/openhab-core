@@ -24,17 +24,23 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Dictionary;
 import java.util.Hashtable;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.auth.Role;
+import org.openhab.core.auth.User;
+import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.sitemap.Image;
 import org.openhab.core.sitemap.Sitemap;
 import org.openhab.core.sitemap.registry.SitemapRegistry;
+import org.openhab.core.storage.StorageService;
 import org.openhab.core.test.java.JavaOSGiTest;
+import org.openhab.core.test.storage.VolatileStorageService;
 import org.openhab.core.ui.items.ItemUIRegistry;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.Constants;
@@ -48,16 +54,19 @@ import com.sun.net.httpserver.HttpServer;
 
 /**
  * Verifies that the {@link ProxyServletService} component receives the "org.openhab.sitemap" configuration,
- * which it shares with the item UI registry, and that the "allowedHosts" setting controls whether the URL held by an
- * item is proxied.
+ * which it shares with the item UI registry, that the "allowedHosts" setting controls whether the URL held by an
+ * item is proxied, and that the servlet requires the user role.
  *
  * @author Kai Kreuzer - Initial contribution
+ * @author Dan Cunningham - Test that the user role is required
  */
 @NonNullByDefault
 public class ProxyServletServiceOSGiTest extends JavaOSGiTest {
 
     private static final String SITEMAP_PID = "org.openhab.sitemap";
     private static final String ALLOWED_HOSTS = "allowedHosts";
+    private static final String RESTAUTH_PID = "org.openhab.restauth";
+    private static final String IMPLICIT_USER_ROLE = "implicitUserRole";
 
     private static final String SITEMAP_NAME = "demo";
     private static final String WIDGET_ID = "00";
@@ -70,10 +79,18 @@ public class ProxyServletServiceOSGiTest extends JavaOSGiTest {
     public void setUp() throws Exception {
         // the component must not find a stale configuration from a previous run
         deleteConfiguration(SITEMAP_PID);
+        // The component needs the REST API's AuthFilter, whose user registry needs a storage. It is registered once
+        // and kept, because removing it after each test would also stop the component.
+        if (getService(StorageService.class) == null) {
+            bundleContext.registerService(StorageService.class, new VolatileStorageService(), null);
+        }
 
         targetServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         targetServer.createContext("/", exchange -> {
-            byte[] body = ("target:" + exchange.getRequestURI().getPath()).getBytes(StandardCharsets.UTF_8);
+            // the query is echoed, so that a query passed on by the proxy shows in the answer
+            String query = exchange.getRequestURI().getRawQuery();
+            byte[] body = ("target:" + exchange.getRequestURI().getPath() + (query != null ? "?" + query : ""))
+                    .getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "text/plain");
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
@@ -108,6 +125,42 @@ public class ProxyServletServiceOSGiTest extends JavaOSGiTest {
     public void tearDown() throws Exception {
         deleteConfiguration(SITEMAP_PID);
         targetServer.stop(0);
+    }
+
+    @Test
+    public void requestWithoutCredentialsIsRefusedWithoutImplicitUserRole() throws Exception {
+        waitForAssert(() -> assertEquals("target:/from-sitemap", fetchViaProxy()), 10000, 100);
+
+        updateConfiguration(RESTAUTH_PID, IMPLICIT_USER_ROLE, "false");
+        try {
+            waitForAssert(() -> assertEquals("status:401", fetchViaProxy()), 10000, 100);
+        } finally {
+            deleteConfiguration(RESTAUTH_PID);
+        }
+        // the next test must start with the implicit user role back in force
+        waitForAssert(() -> assertEquals("target:/from-sitemap", fetchViaProxy()), 10000, 100);
+    }
+
+    @Test
+    public void requestWithUserTokenIsServedWithoutImplicitUserRole() throws Exception {
+        UserRegistry userRegistry = getService(UserRegistry.class);
+        assertNotNull(userRegistry);
+        User user = userRegistry.register("proxyuser", "proxypassword", Set.of(Role.USER));
+        String token = userRegistry.addUserApiToken(user, "proxytest", "test");
+        waitForAssert(() -> assertEquals("target:/from-sitemap", fetchViaProxy()), 10000, 100);
+
+        updateConfiguration(RESTAUTH_PID, IMPLICIT_USER_ROLE, "false");
+        try {
+            waitForAssert(() -> assertEquals("status:401", fetchViaProxy()), 10000, 100);
+            assertEquals("target:/from-sitemap", fetchViaProxy("", "Bearer " + token));
+            // the target gets no query, so the token is not passed on
+            assertEquals("target:/from-sitemap", fetchViaProxy("&accessToken=" + token, null));
+        } finally {
+            deleteConfiguration(RESTAUTH_PID);
+        }
+        waitForAssert(() -> assertEquals("target:/from-sitemap", fetchViaProxy()), 10000, 100);
+        // with the implicit user role in force again, an invalid token is still refused rather than ignored
+        assertEquals("status:401", fetchViaProxy("&accessToken=oh.proxytest.invalid", null));
     }
 
     @Test
@@ -148,13 +201,20 @@ public class ProxyServletServiceOSGiTest extends JavaOSGiTest {
     }
 
     private String fetchViaProxy() {
+        return fetchViaProxy("", null);
+    }
+
+    private String fetchViaProxy(String extraQuery, @Nullable String authorization) {
         String port = bundleContext.getProperty("org.osgi.service.http.port");
         assertNotNull(port);
         URI uri = URI.create("http://127.0.0.1:" + port + "/" + ProxyServletService.PROXY_ALIAS + "?sitemap="
-                + SITEMAP_NAME + "&widgetId=" + WIDGET_ID);
+                + SITEMAP_NAME + "&widgetId=" + WIDGET_ID + extraQuery);
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) uri.toURL().openConnection();
+            if (authorization != null) {
+                connection.setRequestProperty("Authorization", authorization);
+            }
             connection.setConnectTimeout(5000);
             connection.setReadTimeout(5000);
             int status = connection.getResponseCode();

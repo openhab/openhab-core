@@ -449,6 +449,7 @@
 
 	<feature name="openhab-core-ui" version="${project.version}">
 		<feature>openhab-core-base</feature>
+		<feature dependency="true">openhab-core-io-rest-auth</feature>
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.ui/${project.version}</bundle>
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.rest.ui/${project.version}</bundle>
 		<requirement>openhab.tp;filter:="(feature=jackson)"</requirement>

@@ -28,11 +28,16 @@ import org.eclipse.jetty.http.HttpHeader;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.auth.AuthenticationException;
+import org.openhab.core.auth.Role;
+import org.openhab.core.io.rest.auth.AuthFilter;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.sitemap.Image;
@@ -41,6 +46,7 @@ import org.openhab.core.sitemap.Switch;
 import org.openhab.core.sitemap.Video;
 import org.openhab.core.sitemap.registry.SitemapRegistry;
 import org.openhab.core.types.UnDefType;
+import org.openhab.core.ui.internal.proxy.ProxyServletService.ProxyServletException;
 import org.openhab.core.ui.items.ItemUIRegistry;
 import org.ops4j.pax.web.service.http.HttpService;
 import org.slf4j.LoggerFactory;
@@ -50,12 +56,15 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.ws.rs.core.SecurityContext;
 
 /**
  * Unit tests for the {@link ProxyServletService} class.
  *
  * @author Kai Kreuzer - Initial contribution
  * @author Mark Herwege - Implement sitemap registry
+ * @author Dan Cunningham - Tests for the user role and the answers to unusable widgets
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -86,6 +95,8 @@ public class ProxyServletServiceTest {
     private @Mock @NonNullByDefault({}) ItemUIRegistry itemUIRegistryMock;
     private @Mock @NonNullByDefault({}) HttpService httpServiceMock;
     private @Mock @NonNullByDefault({}) SitemapRegistry sitemapRegistryMock;
+    private @Mock @NonNullByDefault({}) AuthFilter authFilterMock;
+    private @Mock @NonNullByDefault({}) SecurityContext userContextMock;
     private @Mock @NonNullByDefault({}) Sitemap sitemapMock;
     private @Mock @NonNullByDefault({}) HttpServletRequest requestMock;
     private @Mock @NonNullByDefault({}) Switch switchWidgetMock;
@@ -93,8 +104,12 @@ public class ProxyServletServiceTest {
     private @Mock @NonNullByDefault({}) Video videoWidgetMock;
 
     @BeforeEach
-    public void setUp() {
-        service = new ProxyServletService(httpServiceMock, itemUIRegistryMock, sitemapRegistryMock, Map.of());
+    public void setUp() throws Exception {
+        when(userContextMock.isUserInRole(Role.USER)).thenReturn(true);
+        when(authFilterMock.getSecurityContext(any(HttpServletRequest.class), anyBoolean()))
+                .thenReturn(userContextMock);
+        service = new ProxyServletService(httpServiceMock, itemUIRegistryMock, sitemapRegistryMock, authFilterMock,
+                Map.of());
 
         sitemapMock = mock(Sitemap.class);
         when(sitemapRegistryMock.get(eq(SITEMAP_NAME))).thenReturn(sitemapMock);
@@ -156,6 +171,134 @@ public class ProxyServletServiceTest {
         when(requestMock.getParameter(eq("widgetId"))).thenReturn(SWITCH_WIDGET_ID);
         URI uri = service.uriFromRequest(requestMock);
         assertNull(uri);
+        assertWidgetNotFound();
+    }
+
+    @Test
+    public void testProxyUriRequestWithoutUserRoleIsRefused() throws Exception {
+        when(authFilterMock.getSecurityContext(any(HttpServletRequest.class), anyBoolean())).thenReturn(null);
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(IMAGE_WIDGET_ID);
+        when(imageWidgetMock.getUrl()).thenReturn(VALID_IMAGE_URL);
+
+        assertNull(service.uriFromRequest(requestMock));
+        assertEquals(HttpServletResponse.SC_UNAUTHORIZED, recordedException().getCode());
+        verify(sitemapRegistryMock, never()).get(any());
+        verify(itemUIRegistryMock, never()).getWidget(any(), any());
+    }
+
+    @Test
+    public void testProxyUriRequestWithOtherRoleIsRefused() {
+        when(userContextMock.isUserInRole(Role.USER)).thenReturn(false);
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(IMAGE_WIDGET_ID);
+        when(imageWidgetMock.getUrl()).thenReturn(VALID_IMAGE_URL);
+
+        assertNull(service.uriFromRequest(requestMock));
+        assertEquals(HttpServletResponse.SC_UNAUTHORIZED, recordedException().getCode());
+    }
+
+    @Test
+    public void testProxyUriRequestWithAdminRoleIsServed() {
+        when(userContextMock.isUserInRole(Role.USER)).thenReturn(false);
+        when(userContextMock.isUserInRole(Role.ADMIN)).thenReturn(true);
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(IMAGE_WIDGET_ID);
+        when(imageWidgetMock.getUrl()).thenReturn(VALID_IMAGE_URL);
+
+        URI uri = service.uriFromRequest(requestMock);
+        assertNotNull(uri);
+        assertEquals(VALID_IMAGE_URL, uri.toString());
+    }
+
+    @Test
+    public void testProxyUriRequestWithInvalidCredentialsIsRefused() throws Exception {
+        when(authFilterMock.getSecurityContext(any(HttpServletRequest.class), anyBoolean()))
+                .thenThrow(new AuthenticationException("invalid token"));
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(IMAGE_WIDGET_ID);
+        when(imageWidgetMock.getUrl()).thenReturn(VALID_IMAGE_URL);
+
+        assertNull(service.uriFromRequest(requestMock));
+        assertEquals(HttpServletResponse.SC_UNAUTHORIZED, recordedException().getCode());
+        verify(sitemapRegistryMock, never()).get(any());
+    }
+
+    @Test
+    public void testProxyUriAcceptsTokenInQuery() throws Exception {
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(IMAGE_WIDGET_ID);
+        when(imageWidgetMock.getUrl()).thenReturn(VALID_IMAGE_URL);
+
+        assertNotNull(service.uriFromRequest(requestMock));
+        verify(authFilterMock).getSecurityContext(requestMock, true);
+    }
+
+    @Test
+    public void testProxyUriUnknownSitemap() {
+        when(requestMock.getParameter(eq("sitemap"))).thenReturn("unknown");
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(IMAGE_WIDGET_ID);
+
+        assertNull(service.uriFromRequest(requestMock));
+        assertWidgetNotFound();
+    }
+
+    @Test
+    public void testProxyUriUnknownWidget() {
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn("unknown");
+
+        assertNull(service.uriFromRequest(requestMock));
+        assertWidgetNotFound();
+    }
+
+    @Test
+    public void testProxyUriImageWithoutUrl() {
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(IMAGE_WIDGET_ID);
+        when(imageWidgetMock.getUrl()).thenReturn(null);
+        when(imageWidgetMock.getItem()).thenReturn(null);
+
+        assertNull(service.uriFromRequest(requestMock));
+        assertWidgetNotFound();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "rtsp://cam:s3cret@10.0.0.9/live", "http://cam:s3cret^@10.0.0.9/snapshot.jpg",
+            "http://cam:s3cret@front_door_cam/snapshot.jpg", "http://cam:p@s3cret@10.0.0.9/snapshot.jpg" })
+    public void testProxyUriUnusableUrlWithCredentialsIsNotDisclosed(String url) {
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(VIDEO_WIDGET_ID);
+        when(videoWidgetMock.getUrl()).thenReturn(url);
+        when(videoWidgetMock.getItem()).thenReturn(null);
+
+        assertNull(service.uriFromRequest(requestMock));
+        assertWidgetNotFound();
+    }
+
+    @Test
+    public void testProxyingVideoWidgetForUnexpectedWidgetType() {
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(SWITCH_WIDGET_ID);
+
+        assertFalse(service.proxyingVideoWidget(requestMock));
+        assertWidgetNotFound();
+    }
+
+    @Test
+    public void testSendErrorSendsRecordedAnswer() throws Exception {
+        when(requestMock.getParameter(eq("widgetId"))).thenReturn(SWITCH_WIDGET_ID);
+        service.uriFromRequest(requestMock);
+        ProxyServletException exception = recordedException();
+        when(requestMock.getAttribute(ProxyServletService.ATTR_SERVLET_EXCEPTION)).thenReturn(exception);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+
+        service.sendError(requestMock, response);
+
+        verify(response).sendError(HttpServletResponse.SC_NOT_FOUND, ProxyServletService.MSG_WIDGET_NOT_FOUND);
+    }
+
+    private ProxyServletException recordedException() {
+        ArgumentCaptor<ProxyServletException> captor = ArgumentCaptor.forClass(ProxyServletException.class);
+        verify(requestMock).setAttribute(eq(ProxyServletService.ATTR_SERVLET_EXCEPTION), captor.capture());
+        return captor.getValue();
+    }
+
+    private void assertWidgetNotFound() {
+        ProxyServletException exception = recordedException();
+        assertEquals(HttpServletResponse.SC_NOT_FOUND, exception.getCode());
+        assertEquals(ProxyServletService.MSG_WIDGET_NOT_FOUND, exception.getMessage());
     }
 
     @Test
@@ -230,6 +373,7 @@ public class ProxyServletServiceTest {
     @Test
     public void testMaxProxyThreadsPassedToJettyAsMaxThreads() {
         ProxyServletService svc = new ProxyServletService(httpServiceMock, itemUIRegistryMock, sitemapRegistryMock,
+                authFilterMock,
                 Map.of("maxProxyThreads", "20", "allowedHosts", "openHAB.org", "groupMembersSorting", "NAME"));
         var props = svc.propsFromConfig(Map.of("maxProxyThreads", 20, "allowedHosts", "openHAB.org"),
                 mock(jakarta.servlet.Servlet.class));
@@ -250,7 +394,7 @@ public class ProxyServletServiceTest {
     }
 
     private ProxyServletService serviceWithAllowedHosts(String allowedHosts) {
-        return new ProxyServletService(httpServiceMock, itemUIRegistryMock, sitemapRegistryMock,
+        return new ProxyServletService(httpServiceMock, itemUIRegistryMock, sitemapRegistryMock, authFilterMock,
                 Map.of("allowedHosts", allowedHosts));
     }
 
