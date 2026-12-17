@@ -87,12 +87,16 @@ class ThingHandlerCallbackImpl implements ThingHandlerCallback {
         // note: all operations based on a status update should be executed asynchronously!
         ThingStatusInfo oldStatusInfo;
         synchronized (thingManager.getStatusLockForThing(thing.getUID())) {
-            if (thingManager.isHandlerDisposed(thing.getUID())) {
+            oldStatusInfo = thing.getStatusInfo();
+            // A disposed handler that is still registered (e.g. after an invalid configuration update) is asked to
+            // handle the removal of its thing, so its REMOVED acknowledgement must still complete the removal.
+            boolean removalAcknowledged = ThingStatus.REMOVING.equals(oldStatusInfo.getStatus())
+                    && ThingStatus.REMOVED.equals(statusInfo.getStatus());
+            if (!removalAcknowledged && thingManager.isHandlerDisposed(thing.getUID())) {
                 logger.debug("Ignoring status {} for thing '{}', because its handler has been disposed.",
                         statusInfo.getStatus(), thing.getUID());
                 return;
             }
-            oldStatusInfo = thing.getStatusInfo();
             ensureValidStatus(oldStatusInfo.getStatus(), statusInfo.getStatus());
 
             if (ThingStatus.REMOVING.equals(oldStatusInfo.getStatus())

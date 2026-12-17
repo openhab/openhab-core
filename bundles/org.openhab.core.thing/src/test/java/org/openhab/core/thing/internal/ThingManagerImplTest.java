@@ -464,6 +464,36 @@ public class ThingManagerImplTest extends JavaTest {
     }
 
     @Test
+    public void removalCanCompleteWhileUpdatedConfigurationIsInvalid() throws Exception {
+        Thing thing = ThingBuilder.create(new ThingTypeUID("test", "type"), "invalidremove").build();
+        ThingHandler handler = mock(ThingHandler.class);
+        ThingHandlerFactory factory = createFactoryFor(thing, handler);
+        ThingManagerImpl thingManager = createThingManager();
+        thingManager.thingAdded(thing, ThingTrackerEvent.THING_ADDED);
+        thingManager.addThingHandlerFactory(factory);
+        ThingHandlerCallback callback = captureCallback(handler, 1);
+        callback.statusUpdated(thing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+
+        // the updated configuration is invalid: the handler is disposed but stays registered
+        when(thingTypeMock.getConfigDescriptionURI()).thenReturn(new URI("test:type"));
+        Bundle bundle = mock(Bundle.class);
+        when(bundleContextMock.getBundle()).thenReturn(bundle);
+        doThrow(new ConfigValidationException(bundle, translationProviderMock,
+                List.of(new ConfigValidationMessage("param", "invalid", "invalid"))))
+                .when(configDescriptionValidatorMock).validate(any(), any());
+        Thing updatedThing = ThingBuilder.create(thing.getThingTypeUID(), thing.getUID()).build();
+        updatedThing.setStatusInfo(thing.getStatusInfo());
+        thingManager.thingUpdated(thing, updatedThing, ThingTrackerEvent.THING_UPDATED);
+        assertSame(handler, updatedThing.getHandler());
+
+        // the thing is removed and the retained handler acknowledges the removal
+        thingManager.thingRemoving(updatedThing, ThingTrackerEvent.THING_REMOVING);
+        callback.statusUpdated(updatedThing, new ThingStatusInfo(ThingStatus.REMOVED, ThingStatusDetail.NONE, null));
+
+        assertEquals(ThingStatus.REMOVED, updatedThing.getStatus());
+    }
+
+    @Test
     public void removalCanCompleteWhenHandlerIsInitializedAgainInRemovingStatus() {
         Thing thing = ThingBuilder.create(new ThingTypeUID("test", "type"), "removing").build();
         ThingHandler handler = mock(ThingHandler.class);
