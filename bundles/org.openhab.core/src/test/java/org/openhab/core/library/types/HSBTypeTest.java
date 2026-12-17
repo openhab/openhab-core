@@ -94,6 +94,13 @@ public class HSBTypeTest {
     }
 
     @Test
+    public void testRgbToHsbStringRepresentation() {
+        assertEquals("0.000,100,100", HSBType.fromRGB(255, 0, 0).toFullString());
+        assertEquals("120.000,100,100", HSBType.fromRGB(0, 255, 0).toFullString());
+        assertEquals("240.000,100,100", HSBType.fromRGB(0, 0, 255).toFullString());
+    }
+
+    @Test
     public void testConversionToOnOffType() {
         assertEquals(OnOffType.ON, new HSBType("100,100,100").as(OnOffType.class));
         assertEquals(OnOffType.ON, new HSBType("100,100,1").as(OnOffType.class));
