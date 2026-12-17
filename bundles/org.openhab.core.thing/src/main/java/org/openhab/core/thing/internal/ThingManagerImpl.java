@@ -118,7 +118,7 @@ import org.slf4j.LoggerFactory;
  * @author Yordan Zhelev - Added thing disabling mechanism
  * @author Björn Lange - Ignore illegal thing status transitions instead of throwing IllegalArgumentException
  * @author Jan N. Klug - Add thing update mechanism
- * @author Arne Seime - Ignore status updates from handlers that are being disposed
+ * @author Arne Seime - Ignore status updates from disposed handlers
  */
 @NonNullByDefault
 @Component(immediate = true, service = { ThingTypeMigrationService.class, ThingManager.class })

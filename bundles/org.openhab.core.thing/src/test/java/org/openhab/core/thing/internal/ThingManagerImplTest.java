@@ -66,6 +66,7 @@ import org.osgi.framework.BundleContext;
 
 /**
  * @author Simon Kaufmann - Initial contribution
+ * @author Arne Seime - Tests for status updates from disposed handlers
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
