@@ -99,7 +99,7 @@ public class DecimalTypeTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "0E20000", "-0E20000", "0E2000000000", "0E2147483647" })
+    @ValueSource(strings = { "0E10000", "0E20000", "-0E20000", "0E2000000000", "0E2147483647" })
     public void testZeroWithHugePositiveExponentIsAccepted(String value) {
         // written without exponent, a zero with a positive exponent is just "0"
         DecimalType decimal = new DecimalType(value);
@@ -113,6 +113,16 @@ public class DecimalTypeTest {
         PercentType percent = new PercentType(value);
         assertEquals(DecimalType.ZERO, percent.as(DecimalType.class));
         assertEquals(DecimalType.ZERO, new HSBType(value + "," + value + "," + value).as(DecimalType.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "0E1", "0E2", "0E9999" })
+    public void testZeroWithPositiveExponentKeepsScale(String value) {
+        // the scale of a zero determines the scale of results calculated from it
+        BigDecimal zero = new BigDecimal(value);
+        assertEquals(zero.scale(), new DecimalType(zero).toBigDecimal().scale());
+        assertEquals(zero.scale(), new PercentType(zero).toBigDecimal().scale());
+        assertEquals("0", new DecimalType(zero).toFullString());
     }
 
     @ParameterizedTest

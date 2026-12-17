@@ -139,16 +139,18 @@ public class DecimalType extends Number implements PrimitiveType, State, Command
      * Ensures that a number written without exponent, as {@link #toFullString()} does, is at most {@link #MAX_LENGTH}
      * characters long.
      *
-     * A zero with a negative scale, such as {@code 0E+20000}, is written as {@code 0} and therefore accepted. It is
-     * returned with scale 0, because some operations, e.g. a division with a fixed scale, fail for a zero with a huge
-     * negative scale.
+     * A zero with a negative scale, such as {@code 0E+20000}, is written as {@code 0} and therefore accepted. If the
+     * scale is beyond what a non-zero number of at most {@link #MAX_LENGTH} characters can have, the zero is returned
+     * with scale 0, because some operations, e.g. a division with a fixed scale, fail for a zero with a huge negative
+     * scale. Any other zero keeps its scale, as it determines the scale of results calculated from it, e.g. in
+     * {@link org.openhab.core.util.ColorUtil}.
      *
      * @param value the number
-     * @return the given number, or zero with scale 0 for a zero with a negative scale
+     * @return the given number, or zero with scale 0 for a zero with a huge negative scale
      * @throws NumberFormatException when the number written without exponent would be longer than {@link #MAX_LENGTH}
      */
     static BigDecimal validateLength(BigDecimal value) {
-        if (value.signum() == 0 && value.scale() < 0) {
+        if (value.signum() == 0 && value.scale() <= -MAX_LENGTH) {
             return BigDecimal.ZERO;
         }
         // the length of toPlainString(), computed without expanding the number
