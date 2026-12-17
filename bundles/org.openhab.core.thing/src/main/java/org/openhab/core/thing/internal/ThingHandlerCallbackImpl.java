@@ -50,6 +50,7 @@ import org.slf4j.LoggerFactory;
  * The {@link ThingHandlerCallbackImpl} implements the {@link ThingHandlerCallback} interface
  *
  * @author Jan N. Klug - Initial contribution
+ * @author Arne Seime - Ignore status updates from handlers that are being disposed
  */
 @NonNullByDefault
 class ThingHandlerCallbackImpl implements ThingHandlerCallback {
@@ -84,25 +85,34 @@ class ThingHandlerCallbackImpl implements ThingHandlerCallback {
     @Override
     public void statusUpdated(Thing thing, ThingStatusInfo statusInfo) {
         // note: all operations based on a status update should be executed asynchronously!
-        ThingStatusInfo oldStatusInfo = thing.getStatusInfo();
-        ensureValidStatus(oldStatusInfo.getStatus(), statusInfo.getStatus());
-
-        if (ThingStatus.REMOVING.equals(oldStatusInfo.getStatus())
-                && !ThingStatus.REMOVED.equals(statusInfo.getStatus())) {
-            // if we go to ONLINE and are still in REMOVING, notify handler about required removal
-            if (ThingStatus.ONLINE.equals(statusInfo.getStatus())) {
-                logger.debug("Handler is initialized now and we try to remove it, because it is in REMOVING state.");
-                thingManager.notifyThingHandlerAboutRemoval(thing);
+        ThingStatusInfo oldStatusInfo;
+        synchronized (thingManager.getStatusLockForThing(thing.getUID())) {
+            if (thingManager.isHandlerDisposed(thing.getUID())) {
+                logger.debug("Ignoring status {} for thing '{}', because its handler has been disposed.",
+                        statusInfo.getStatus(), thing.getUID());
+                return;
             }
-            // only allow REMOVING -> REMOVED transition, all others are ignored because they are illegal
-            logger.debug(
-                    "Ignoring illegal status transition for thing {} from REMOVING to {}, only REMOVED would have been allowed.",
-                    thing.getUID(), statusInfo.getStatus());
-            return;
-        }
+            oldStatusInfo = thing.getStatusInfo();
+            ensureValidStatus(oldStatusInfo.getStatus(), statusInfo.getStatus());
 
-        // update thing status and send event about new status
-        thingManager.setThingStatus(thing, statusInfo);
+            if (ThingStatus.REMOVING.equals(oldStatusInfo.getStatus())
+                    && !ThingStatus.REMOVED.equals(statusInfo.getStatus())) {
+                // if we go to ONLINE and are still in REMOVING, notify handler about required removal
+                if (ThingStatus.ONLINE.equals(statusInfo.getStatus())) {
+                    logger.debug(
+                            "Handler is initialized now and we try to remove it, because it is in REMOVING state.");
+                    thingManager.notifyThingHandlerAboutRemoval(thing);
+                }
+                // only allow REMOVING -> REMOVED transition, all others are ignored because they are illegal
+                logger.debug(
+                        "Ignoring illegal status transition for thing {} from REMOVING to {}, only REMOVED would have been allowed.",
+                        thing.getUID(), statusInfo.getStatus());
+                return;
+            }
+
+            // update thing status and send event about new status
+            thingManager.setThingStatus(thing, statusInfo);
+        }
 
         // if thing is a bridge
         if (thing instanceof Bridge bridge) {
