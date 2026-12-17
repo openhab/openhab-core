@@ -50,7 +50,7 @@ import org.slf4j.LoggerFactory;
  * The {@link ThingHandlerCallbackImpl} implements the {@link ThingHandlerCallback} interface
  *
  * @author Jan N. Klug - Initial contribution
- * @author Arne Seime - Ignore status updates from handlers that are being disposed
+ * @author Arne Seime - Ignore status updates from disposed handlers
  */
 @NonNullByDefault
 class ThingHandlerCallbackImpl implements ThingHandlerCallback {
