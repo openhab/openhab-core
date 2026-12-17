@@ -202,7 +202,8 @@ public class ProxyServletRelayTest {
 
         /**
          * @param headerBytes the size of the response headers
-         * @param oneLine true to send them as one header line, false as many short ones
+         * @param oneLine true to send them as one header line, false as many lines of 100 bytes, which are not too
+         *            short, as Jetty logs every header field at debug level and so slows down the test
          * @param complete true to end the headers and send the picture, false to stop sending without ending them
          */
         RawUpstream(int headerBytes, boolean oneLine, boolean complete) throws IOException {
@@ -227,7 +228,7 @@ public class ProxyServletRelayTest {
                 if (oneLine) {
                     write(out, "X-Long: ".getBytes(StandardCharsets.US_ASCII));
                 }
-                byte[] chunk = (oneLine ? "a".repeat(1000) : "a: b\r\n".repeat(200))
+                byte[] chunk = (oneLine ? "a".repeat(1000) : ("a: " + "b".repeat(95) + "\r\n").repeat(10))
                         .getBytes(StandardCharsets.US_ASCII);
                 for (int sent = 0; sent < headerBytes; sent += chunk.length) {
                     write(out, chunk);
