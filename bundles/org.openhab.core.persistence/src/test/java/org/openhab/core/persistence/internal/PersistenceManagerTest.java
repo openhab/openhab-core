@@ -731,6 +731,53 @@ public class PersistenceManagerTest {
     }
 
     @Test
+    public void storeTimeSeriesSchedulesForecastOnlyIfPreviousJobIsDone() {
+        List<ScheduledCompletableFuture<?>> futures = new ArrayList<>();
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+
+        when(schedulerMock.at(any(SchedulerRunnable.class), any(Instant.class))).thenAnswer(i -> {
+            ScheduledCompletableFuture<?> future = mock(ScheduledCompletableFuture.class);
+            when(future.getScheduledTime()).thenReturn(((Instant) i.getArgument(1)).atZone(ZoneId.systemDefault()));
+            futures.add(future);
+            return future;
+        });
+
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        Instant time1 = Instant.now().plusSeconds(1000);
+        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries.add(time1, new StringType("one"));
+        manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
+        verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time1));
+
+        // the job ran and is done, but is still known to the manager
+        ScheduledCompletableFuture<?> firstJob = futures.getFirst();
+        when(firstJob.isDone()).thenReturn(true);
+        when(firstJob.getScheduledTime()).thenReturn(ZonedDateTime.now().minusSeconds(10));
+
+        Instant time2 = Instant.now().plusSeconds(2000);
+        TimeSeries timeSeries2 = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries2.add(time2, new StringType("two"));
+        manager.timeSeriesUpdated(TEST_ITEM, timeSeries2);
+
+        verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time2));
+
+        // an overdue job that is not done yet is still queued or running and must be kept
+        ScheduledCompletableFuture<?> secondJob = futures.getLast();
+        when(secondJob.getScheduledTime()).thenReturn(ZonedDateTime.now().minusSeconds(10));
+
+        Instant time3 = Instant.now().plusSeconds(3000);
+        TimeSeries timeSeries3 = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries3.add(time3, new StringType("three"));
+        manager.timeSeriesUpdated(TEST_ITEM, timeSeries3);
+
+        verify(schedulerMock, never()).at(any(SchedulerRunnable.class), eq(time3));
+        verify(secondJob, never()).cancel(anyBoolean());
+    }
+
+    @Test
     public void storeTimeSeriesWithDecimalStateRestoresScaledDecimalState() {
         TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
         manager.addPersistenceService(service);
