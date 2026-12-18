@@ -55,14 +55,6 @@ public class JarFileAddonService extends BundleTracker<Bundle> implements AddonS
     public static final String SERVICE_NAME = "jar-file-add-on-service";
     private static final String ADDONS_CONTENT_TYPE = "application/vnd.openhab.bundle";
 
-    private static final Map<String, AddonType> ADDON_TYPE_MAP = Map.of( //
-            "automation", new AddonType("automation", "Automation"), //
-            "binding", new AddonType("binding", "Bindings"), //
-            "misc", new AddonType("misc", "Misc"), //
-            "persistence", new AddonType("persistence", "Persistence"), //
-            "transformation", new AddonType("transformation", "Transformations"), //
-            "ui", new AddonType("ui", "User Interfaces"), //
-            "voice", new AddonType("voice", "Voice"));
     private static final String ADDON_ID_PREFIX = SERVICE_ID + ":";
     private final Logger logger = LoggerFactory.getLogger(JarFileAddonService.class);
 
@@ -177,7 +169,7 @@ public class JarFileAddonService extends BundleTracker<Bundle> implements AddonS
 
     @Override
     public List<AddonType> getTypes(@Nullable Locale locale) {
-        return List.copyOf(ADDON_TYPE_MAP.values());
+        return AddonType.DEFAULT_TYPES;
     }
 
     @Override
