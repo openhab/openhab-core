@@ -990,6 +990,38 @@ public class ItemUIRegistryImplTest {
     }
 
     @Test
+    public void getLabelTransformationFromStateDescriptionWithNullState() throws TransformationException {
+        when(transformationServiceMock.transform(anyString(), anyString())).thenReturn(null);
+        when(itemMock.getLabel()).thenReturn("Memory");
+        when(itemMock.getState()).thenReturn(UnDefType.NULL);
+        when(itemMock.getStateDescription()).thenReturn(StateDescriptionFragmentBuilder.create()
+                .withPattern(TRANSFORMATION_PATTERN).build().toStateDescription());
+        assertEquals("Memory [-]", uiRegistry.getLabel(widgetMock));
+        verify(transformationServiceMock).transform(eq("echo %s"), anyString());
+    }
+
+    @Test
+    public void getLabelTransformationFromStateDescriptionWithUndefState() throws TransformationException {
+        when(transformationServiceMock.transform(anyString(), anyString())).thenReturn(null);
+        when(itemMock.getLabel()).thenReturn("Memory");
+        when(itemMock.getState()).thenReturn(UnDefType.UNDEF);
+        when(itemMock.getStateDescription()).thenReturn(StateDescriptionFragmentBuilder.create()
+                .withPattern(TRANSFORMATION_PATTERN).build().toStateDescription());
+        assertEquals("Memory [-]", uiRegistry.getLabel(widgetMock));
+        verify(transformationServiceMock).transform(eq("echo %s"), anyString());
+    }
+
+    @Test
+    public void getLabelTransformationResultFromStateDescriptionWithNullState() throws TransformationException {
+        when(transformationServiceMock.transform(eq("echo %s"), anyString())).thenReturn("unknown");
+        when(itemMock.getLabel()).thenReturn("Memory");
+        when(itemMock.getState()).thenReturn(UnDefType.NULL);
+        when(itemMock.getStateDescription()).thenReturn(StateDescriptionFragmentBuilder.create()
+                .withPattern(TRANSFORMATION_PATTERN).build().toStateDescription());
+        assertEquals("Memory [unknown]", uiRegistry.getLabel(widgetMock));
+    }
+
+    @Test
     public void getLabelWidgetLabelWithTransformation() throws TransformationException {
         when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_PATTERN + "]");
         when(itemMock.getState()).thenReturn(new StringType("State"));

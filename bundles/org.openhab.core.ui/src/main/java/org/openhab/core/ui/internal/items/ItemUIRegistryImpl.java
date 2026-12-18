@@ -533,7 +533,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
 
         // If no item is associated, just transform the label
         if (itemName == null || itemName.isBlank()) {
-            return transform(label, null);
+            return transform(label);
         }
 
         // If no format pattern is defined, we don't want to display any value
@@ -580,7 +580,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         }
 
         // Determine the display value
-        String value = getDisplayValue(itemName, label, effectivePattern, state,
+        String value = getDisplayValue(itemName, effectivePattern, state,
                 stateDescription != null ? stateDescription.getOptions() : Collections.emptyList());
 
         // Build the final label by combining the base label and the formatted value
@@ -596,12 +596,11 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         return stripPatternFromLabel(label) + " [" + (value != null ? value : "-") + "]";
     }
 
-    private String getDisplayValue(String itemName, String label, String pattern, State state,
-            List<StateOption> options) {
+    private String getDisplayValue(String itemName, String pattern, State state, List<StateOption> options) {
         if (state instanceof UnDefType) {
             Matcher matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern);
             if (matcher.find()) {
-                return transform(label, "-");
+                return transform(matcher, pattern, "-");
             }
             return formatUndefined(pattern);
         }
@@ -789,35 +788,41 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
      * label (the right side is signified by being enclosed in square brackets [].
      * If so, check if the value starts with the call to a transformation service
      * (e.g. "[MAP(en.map):%s]") and execute the transformation in this case.
-     * If the value does not start with the call to a transformation service,
-     * we return the label with the mapped option value if provided (not null).
+     * Otherwise, the label is returned unchanged.
      */
-    private String transform(String label, @Nullable String transformFailbackValue) {
+    private String transform(String label) {
         String formatPattern = getFormatPattern(label);
         if (formatPattern != null) {
             Matcher matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(formatPattern);
             if (matcher.find()) {
-                String type = matcher.group(1);
-                String function = matcher.group(2);
-                String value = matcher.group(3);
-                String failbackValue = transformFailbackValue != null ? transformFailbackValue : value;
-                try {
-                    String transformationResult = ItemDisplayStateUtil.transform(type, function, value);
-                    if (transformationResult != null) {
-                        return transformationResult;
-                    } else {
-                        logger.warn("Transformation of type {} did not return a valid result", type);
-                        return failbackValue;
-                    }
-                } catch (TransformationException e) {
-                    Throwable cause = e.getCause();
-                    logger.warn("Failed transforming the value '{}' with pattern '{}': {}", value, formatPattern,
-                            cause instanceof ScriptException ? cause.getMessage() : e.getMessage());
-                    return failbackValue;
-                }
+                return transform(matcher, formatPattern, matcher.group(3));
             }
         }
         return label;
+    }
+
+    /*
+     * Executes the transformation that the matcher found in the pattern on the value part of the pattern, e.g. "%s"
+     * of "MAP(en.map):%s". The failback value is returned if the transformation fails or has no result.
+     */
+    private String transform(Matcher transformation, String pattern, String failbackValue) {
+        String type = transformation.group(1);
+        String function = transformation.group(2);
+        String value = transformation.group(3);
+        try {
+            String transformationResult = ItemDisplayStateUtil.transform(type, function, value);
+            if (transformationResult != null) {
+                return transformationResult;
+            } else {
+                logger.warn("Transformation of type {} did not return a valid result", type);
+                return failbackValue;
+            }
+        } catch (TransformationException e) {
+            Throwable cause = e.getCause();
+            logger.warn("Failed transforming the value '{}' with pattern '{}': {}", value, pattern,
+                    cause instanceof ScriptException ? cause.getMessage() : e.getMessage());
+            return failbackValue;
+        }
     }
 
     @Override
