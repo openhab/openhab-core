@@ -600,7 +600,9 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         if (state instanceof UnDefType) {
             Matcher matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern);
             if (matcher.find()) {
-                return transform(matcher, pattern, "-");
+                // The transformation gets the undefined state itself, e.g. NULL, as for the display state of the item,
+                // so that a map can have an entry for it. The format part of the pattern, e.g. %.1f, may not accept it.
+                return transform(matcher, pattern, state.toString(), "-");
             }
             return formatUndefined(pattern);
         }
@@ -795,20 +797,20 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         if (formatPattern != null) {
             Matcher matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(formatPattern);
             if (matcher.find()) {
-                return transform(matcher, formatPattern, matcher.group(3));
+                String value = matcher.group(3);
+                return transform(matcher, formatPattern, value, value);
             }
         }
         return label;
     }
 
     /*
-     * Executes the transformation that the matcher found in the pattern on the value part of the pattern, e.g. "%s"
-     * of "MAP(en.map):%s". The failback value is returned if the transformation fails or has no result.
+     * Executes the transformation that the matcher found in the pattern on the given value. The failback value is
+     * returned if the transformation fails or has no result.
      */
-    private String transform(Matcher transformation, String pattern, String failbackValue) {
+    private String transform(Matcher transformation, String pattern, String value, String failbackValue) {
         String type = transformation.group(1);
         String function = transformation.group(2);
-        String value = transformation.group(3);
         try {
             String transformationResult = ItemDisplayStateUtil.transform(type, function, value);
             if (transformationResult != null) {
