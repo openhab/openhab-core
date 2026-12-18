@@ -1087,6 +1087,17 @@ public class ItemUIRegistryImplTest {
     }
 
     @Test
+    public void getLabelTransformationOfDefinedStateGetsFunctionUnchanged() throws TransformationException {
+        when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_TYPE + "(echo %d):%d]");
+        when(itemMock.getState()).thenReturn(new DecimalType(12.6));
+
+        assertEquals("Memory [transformed 13]", uiRegistry.getLabel(widgetMock));
+
+        verify(transformationServiceMock).transform("echo %d", "13");
+        verifyNoMoreInteractions(transformationServiceMock);
+    }
+
+    @Test
     public void getLabelWidgetLabelWithTransformationWithoutItem() throws TransformationException {
         when(widgetMock.getItem()).thenReturn(null);
         when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_TYPE + "(echo %s):bar]");

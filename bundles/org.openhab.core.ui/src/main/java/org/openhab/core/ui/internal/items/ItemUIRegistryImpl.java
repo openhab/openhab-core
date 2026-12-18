@@ -533,7 +533,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
 
         // If no item is associated, just transform the label
         if (itemName == null || itemName.isBlank()) {
-            return transform(label);
+            return transformLabel(label);
         }
 
         // If no format pattern is defined, we don't want to display any value
@@ -561,10 +561,12 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         @Nullable
         StateDescription stateDescription = item != null ? item.getStateDescription() : null;
 
-        // Handle specific pattern requirements of a defined state. An undefined state is not formatted, the rewrite
-        // would only change the function of a transformation, e.g. MAP(status%d.map).
+        // Handle specific pattern requirements of a defined state, as an undefined state is not formatted. Only the
+        // format part counts: a %d in the function of a transformation, e.g. MAP(status%d.map):%s, is not a format.
         String effectivePattern = formatPattern;
-        if (!(state instanceof UnDefType) && effectivePattern.contains("%d")) {
+        int formatStart = getFormatStart(formatPattern);
+        String format = formatPattern.substring(formatStart);
+        if (!(state instanceof UnDefType) && format.contains("%d")) {
             if (!(state instanceof Number) && item != null) {
                 // States which do not provide a Number will be converted to DecimalType.
                 // e.g.: GroupItem can provide a count of items matching the active state
@@ -577,7 +579,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
 
             // for fraction digits in state we don't want to risk format exceptions,
             // so treat everything as floats:
-            effectivePattern = effectivePattern.replace("%d", "%.0f");
+            effectivePattern = formatPattern.substring(0, formatStart) + format.replace("%d", "%.0f");
         }
 
         // Determine the display value
@@ -662,8 +664,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
             // updates. For a transformation, only the format part is cut, since a % in the script can look like a
             // format.
             if (item instanceof NumberItem numberItem && numberItem.getDimension() != null) {
-                Matcher transformation = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern);
-                int formatStart = transformation.find() ? transformation.start(3) : 0;
+                int formatStart = getFormatStart(pattern);
                 Matcher m = FORMAT_PATTERN.matcher(pattern);
                 m.region(formatStart, pattern.length());
                 int matcherEnd = formatStart;
@@ -690,6 +691,15 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         }
 
         return pattern;
+    }
+
+    /*
+     * Returns where the format part of the pattern starts: after the transformation, if there is one, e.g. at %s in
+     * MAP(en.map):%s. A % in the function of a transformation can look like a format.
+     */
+    private static int getFormatStart(String pattern) {
+        Matcher transformation = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern);
+        return transformation.find() ? transformation.start(3) : 0;
     }
 
     private @Nullable String getFormatPattern(@Nullable String label) {
@@ -794,7 +804,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
      * its result replaces the part in brackets.
      * Otherwise, the label is returned unchanged.
      */
-    private String transform(String label) {
+    private String transformLabel(String label) {
         String formatPattern = getFormatPattern(label);
         if (formatPattern != null) {
             Matcher matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(formatPattern);
