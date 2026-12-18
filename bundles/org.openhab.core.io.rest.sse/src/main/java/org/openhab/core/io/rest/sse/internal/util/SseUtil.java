@@ -30,10 +30,12 @@ import jakarta.ws.rs.sse.OutboundSseEvent;
  * @author Ivan Iliev - Initial contribution
  * @author Dennis Nobel - Changed EventBean
  * @author Markus Rathgeb - Don't depend on specific application but use APIs if possible
+ * @author Kai Kreuzer - Match topic filters without regular expressions
  */
 @NonNullByDefault
 public class SseUtil {
-    static final String TOPIC_VALIDATE_PATTERN = "(\\w*\\*?\\/?,?:?-?\\s*)*";
+    // a plain character class without nested quantifiers, so that checking a topic filter takes linear time
+    static final String TOPIC_VALIDATE_PATTERN = "[\\w*/,:\\-\\s]*";
 
     public static EventDTO buildDTO(final Event event) {
         EventDTO dto = new EventDTO();
@@ -69,25 +71,59 @@ public class SseUtil {
     }
 
     /**
-     * Splits the given topicFilter at any commas (",") and for each token replaces any wildcards(*) with the regex
-     * pattern (.*)
+     * Splits the given topicFilter at any commas (",") into the filters for
+     * {@link #matchesTopicFilter(String, String)}.
      *
-     * @param topicFilter
-     * @return
+     * @param topicFilter the topic filter
+     * @return the trimmed filters, or a filter that matches all topics if the topic filter is null or empty
      */
-    public static List<String> convertToRegex(@Nullable String topicFilter) {
-        List<String> filters = new ArrayList<>();
-
+    public static List<String> splitTopicFilter(@Nullable String topicFilter) {
         if (topicFilter == null || topicFilter.isEmpty()) {
-            filters.add(".*");
-        } else {
-            StringTokenizer tokenizer = new StringTokenizer(topicFilter, ",");
-            while (tokenizer.hasMoreElements()) {
-                String regex = tokenizer.nextToken().trim().replace("*", ".*") + "$";
-                filters.add(regex);
+            return List.of("*");
+        }
+        List<String> filters = new ArrayList<>();
+        StringTokenizer tokenizer = new StringTokenizer(topicFilter, ",");
+        while (tokenizer.hasMoreElements()) {
+            filters.add(tokenizer.nextToken().trim());
+        }
+        return filters;
+    }
+
+    /**
+     * Checks whether the given topic matches the given filter, in which any wildcard (*) stands for any sequence of
+     * characters.
+     * <p>
+     * Filters come from clients and are matched against every event on the thread that serves all clients, so they are
+     * not converted to regular expressions, which could take practically forever to match. Matching takes at most time
+     * proportional to <code>length of the filter * length of the topic</code>.
+     *
+     * @param filter a filter as returned by {@link #splitTopicFilter(String)}
+     * @param topic the topic of an event
+     * @return true if the topic matches the filter
+     */
+    public static boolean matchesTopicFilter(String filter, String topic) {
+        int f = 0;
+        int t = 0;
+        // after a mismatch, let the last wildcard take one more character of the topic and continue after it
+        int lastWildcard = -1;
+        int retryFrom = 0;
+        while (t < topic.length()) {
+            if (f < filter.length() && filter.charAt(f) == '*') {
+                lastWildcard = f++;
+                retryFrom = t;
+            } else if (f < filter.length() && filter.charAt(f) == topic.charAt(t)) {
+                f++;
+                t++;
+            } else if (lastWildcard >= 0) {
+                f = lastWildcard + 1;
+                t = ++retryFrom;
+            } else {
+                return false;
             }
         }
-
-        return filters;
+        while (f < filter.length() && filter.charAt(f) == '*') {
+            f++;
+        }
+        return f == filter.length();
     }
 }

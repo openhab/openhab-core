@@ -30,8 +30,8 @@ import org.eclipse.jetty.websocket.api.annotations.OnWebSocketOpen;
 import org.eclipse.jetty.websocket.api.annotations.WebSocket;
 import org.openhab.core.events.AbstractEvent;
 import org.openhab.core.events.Event;
+import org.openhab.core.events.EventFilter;
 import org.openhab.core.events.EventPublisher;
-import org.openhab.core.events.TopicEventFilter;
 import org.openhab.core.io.rest.EventStreamAccess;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -77,10 +77,10 @@ public class EventWebSocket implements Callback {
     private List<String> sourceFilter = List.of();
 
     // All access must be guarded by "this"
-    private @Nullable TopicEventFilter topicIncludeFilter = null;
+    private @Nullable EventFilter topicIncludeFilter = null;
 
     // All access must be guarded by "this"
-    private @Nullable TopicEventFilter topicExcludeFilter = null;
+    private @Nullable EventFilter topicExcludeFilter = null;
 
     public EventWebSocket(Gson gson, EventWebSocketAdapter wsAdapter, ItemEventUtility itemEventUtility,
             EventPublisher eventPublisher, boolean admin) {
@@ -195,8 +195,8 @@ public class EventWebSocket implements Callback {
                         } else if ((WEBSOCKET_TOPIC_PREFIX + "filter/topic").equals(eventDTO.topic)) {
                             List<String> topics = Objects
                                     .requireNonNullElse(gson.fromJson(eventDTO.payload, STRING_LIST_TYPE), List.of());
-                            TopicEventFilter includeFilter = TopicFilterMapper.mapTopicsToIncludeFilter(topics);
-                            TopicEventFilter excludeFilter = TopicFilterMapper.mapTopicsToExcludeFilter(topics);
+                            EventFilter includeFilter = TopicFilterMapper.mapTopicsToIncludeFilter(topics);
+                            EventFilter excludeFilter = TopicFilterMapper.mapTopicsToExcludeFilter(topics);
                             if (includeFilter != null || excludeFilter != null) {
                                 synchronized (this) {
                                     topicIncludeFilter = includeFilter;
@@ -246,11 +246,33 @@ public class EventWebSocket implements Callback {
         onClose(StatusCode.NO_CODE, message);
     }
 
+    /**
+     * Closes the connection after processing an event for it failed.
+     *
+     * @param error the cause of the failure
+     */
+    void close(Throwable error) {
+        Session session;
+        synchronized (this) {
+            session = this.session;
+        }
+        try {
+            if (session != null) {
+                session.close();
+            }
+        } catch (RuntimeException e) {
+            logger.debug("Closing the WebSocket session failed: {}", e.toString());
+        } finally {
+            // the connection must not receive further events, also if its session could not be closed
+            onClose(StatusCode.NO_CODE, Objects.requireNonNullElse(error.getMessage(), "<null>"));
+        }
+    }
+
     public void processEvent(Event event) {
         List<String> typeFilter;
         List<String> sourceFilter;
-        TopicEventFilter topicIncludeFilter;
-        TopicEventFilter topicExcludeFilter;
+        EventFilter topicIncludeFilter;
+        EventFilter topicExcludeFilter;
         String remoteIdentifier;
         Session session;
         synchronized (this) {

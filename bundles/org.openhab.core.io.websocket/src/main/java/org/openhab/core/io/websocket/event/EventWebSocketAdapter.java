@@ -28,6 +28,8 @@ import org.openhab.core.items.ItemRegistry;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
 
@@ -42,6 +44,7 @@ import jakarta.ws.rs.core.SecurityContext;
 @Component(immediate = true, service = { EventSubscriber.class, WebSocketAdapter.class })
 public class EventWebSocketAdapter implements EventSubscriber, WebSocketAdapter {
     public static final String ADAPTER_ID = "events";
+    private final Logger logger = LoggerFactory.getLogger(EventWebSocketAdapter.class);
     private final Gson gson = new Gson();
     private final EventPublisher eventPublisher;
 
@@ -61,7 +64,16 @@ public class EventWebSocketAdapter implements EventSubscriber, WebSocketAdapter 
 
     @Override
     public void receive(Event event) {
-        webSockets.forEach(ws -> ws.processEvent(event));
+        for (EventWebSocket webSocket : webSockets) {
+            try {
+                webSocket.processEvent(event);
+            } catch (RuntimeException | StackOverflowError e) {
+                // a failure for one connection, e.g. in its filters, must not keep the event from the others
+                logger.warn("Closing WebSocket connection, processing event '{}' failed: {}", event.getTopic(),
+                        e.toString());
+                webSocket.close(e);
+            }
+        }
     }
 
     public void registerListener(EventWebSocket eventWebSocket) {

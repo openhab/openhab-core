@@ -27,16 +27,16 @@ import org.openhab.core.io.rest.sse.internal.util.SseUtil;
 @NonNullByDefault
 public class SseSinkTopicInfo {
 
-    private final List<String> regexFilters;
+    private final List<String> topicFilters;
     private final boolean admin;
 
     public SseSinkTopicInfo(String topicFilter, boolean admin) {
-        this.regexFilters = SseUtil.convertToRegex(topicFilter);
+        this.topicFilters = SseUtil.splitTopicFilter(topicFilter);
         this.admin = admin;
     }
 
     public static Predicate<SseSinkTopicInfo> matchesTopic(final String topic) {
-        return info -> info.regexFilters.stream().anyMatch(topic::matches);
+        return info -> info.topicFilters.stream().anyMatch(filter -> SseUtil.matchesTopicFilter(filter, topic));
     }
 
     public static Predicate<SseSinkTopicInfo> mayReceive(final String eventType) {

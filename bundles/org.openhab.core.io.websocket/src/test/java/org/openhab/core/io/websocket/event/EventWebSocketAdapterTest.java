@@ -42,9 +42,11 @@ import com.google.gson.Gson;
 import jakarta.ws.rs.core.SecurityContext;
 
 /**
- * Tests that the {@link EventWebSocketAdapter} gives each WebSocket the role of its client.
+ * Tests that the {@link EventWebSocketAdapter} gives each WebSocket the role of its client and serves each WebSocket
+ * independently of the others.
  *
  * @author Dan Cunningham - Initial contribution
+ * @author Kai Kreuzer - Add tests for failures of single connections
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -68,6 +70,8 @@ public class EventWebSocketAdapterTest {
     private @Mock @NonNullByDefault({}) JettyServerUpgradeResponse response;
     private @Mock @NonNullByDefault({}) SecurityContext securityContext;
     private @Mock @NonNullByDefault({}) Session session;
+    private @Mock @NonNullByDefault({}) Session failingSession;
+    private @Mock @NonNullByDefault({}) Session laterSession;
 
     private @NonNullByDefault({}) EventWebSocketAdapter adapter;
 
@@ -97,10 +101,71 @@ public class EventWebSocketAdapterTest {
         verify(session).sendText(eq(gson.toJson(new EventDTO(THING_ADDED_EVENT))), any());
     }
 
+    @Test
+    public void runtimeExceptionForOneConnectionDoesNotKeepEventFromOthers() {
+        assertFailureOfOneConnectionIsContained(new IllegalStateException("failure"));
+    }
+
+    @Test
+    public void stackOverflowErrorForOneConnectionDoesNotKeepEventFromOthers() {
+        assertFailureOfOneConnectionIsContained(new StackOverflowError());
+    }
+
+    @Test
+    public void failureToCloseOneConnectionDoesNotKeepEventsFromOthers() {
+        when(failingSession.getRemoteSocketAddress()).thenReturn(new InetSocketAddress(47116));
+        when(laterSession.getRemoteSocketAddress()).thenReturn(new InetSocketAddress(47117));
+        doThrow(new IllegalStateException("failure")).when(failingSession).sendText(any(), any());
+        doThrow(new IllegalStateException("broken session")).when(failingSession).close();
+        openWebSocket(false);
+        openWebSocket(false, failingSession);
+        openWebSocket(false, laterSession);
+        String stateEvent = gson.toJson(new EventDTO(STATE_EVENT));
+
+        adapter.receive(STATE_EVENT);
+
+        verify(laterSession).sendText(eq(stateEvent), any());
+        verify(failingSession).close();
+
+        adapter.receive(STATE_EVENT);
+
+        verify(session, times(2)).sendText(eq(stateEvent), any());
+        verify(laterSession, times(2)).sendText(eq(stateEvent), any());
+        verify(failingSession).sendText(any(), any());
+        verify(failingSession).close();
+    }
+
+    private void assertFailureOfOneConnectionIsContained(Throwable failure) {
+        when(failingSession.getRemoteSocketAddress()).thenReturn(new InetSocketAddress(47116));
+        when(laterSession.getRemoteSocketAddress()).thenReturn(new InetSocketAddress(47117));
+        doThrow(failure).when(failingSession).sendText(any(), any());
+        // the WebSockets are served in the order in which they were opened
+        openWebSocket(false);
+        openWebSocket(false, failingSession);
+        openWebSocket(false, laterSession);
+        String stateEvent = gson.toJson(new EventDTO(STATE_EVENT));
+
+        adapter.receive(STATE_EVENT);
+
+        verify(session).sendText(eq(stateEvent), any());
+        verify(laterSession).sendText(eq(stateEvent), any());
+        verify(failingSession).close();
+
+        adapter.receive(STATE_EVENT);
+
+        verify(session, times(2)).sendText(eq(stateEvent), any());
+        verify(laterSession, times(2)).sendText(eq(stateEvent), any());
+        verify(failingSession).sendText(any(), any());
+    }
+
     private void openWebSocket(boolean admin) {
+        openWebSocket(admin, session);
+    }
+
+    private void openWebSocket(boolean admin, Session webSocketSession) {
         when(securityContext.isUserInRole(Role.ADMIN)).thenReturn(admin);
         EventWebSocket webSocket = (EventWebSocket) Objects
                 .requireNonNull(adapter.createWebSocket(request, response, securityContext));
-        webSocket.onOpen(session);
+        webSocket.onOpen(webSocketSession);
     }
 }
