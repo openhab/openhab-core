@@ -1073,6 +1073,18 @@ public class ItemUIRegistryImplTest {
     }
 
     @Test
+    public void getLabelWidgetLabelWithTransformationWithoutItem() throws TransformationException {
+        when(widgetMock.getItem()).thenReturn(null);
+        when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_TYPE + "(echo %s):bar]");
+        assertEquals("Memory [transformed bar]", uiRegistry.getLabel(widgetMock));
+        verify(transformationServiceMock).transform("echo %s", "bar");
+
+        // the value of the pattern is shown if the transformation is not available
+        when(widgetMock.getLabel()).thenReturn("Memory [FOO(echo %s):bar]");
+        assertEquals("Memory [bar]", uiRegistry.getLabel(widgetMock));
+    }
+
+    @Test
     public void getLabelWidgetLabelWithTransformation() throws TransformationException {
         when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_PATTERN + "]");
         when(itemMock.getState()).thenReturn(new StringType("State"));

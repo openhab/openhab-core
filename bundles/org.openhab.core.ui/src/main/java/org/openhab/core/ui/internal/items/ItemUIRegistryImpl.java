@@ -789,7 +789,8 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
      * check if there is a status value being displayed on the right side of the
      * label (the right side is signified by being enclosed in square brackets [].
      * If so, check if the value starts with the call to a transformation service
-     * (e.g. "[MAP(en.map):%s]") and execute the transformation in this case.
+     * (e.g. "[MAP(en.map):%s]") and execute the transformation in this case:
+     * its result replaces the part in brackets.
      * Otherwise, the label is returned unchanged.
      */
     private String transform(String label) {
@@ -798,7 +799,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
             Matcher matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(formatPattern);
             if (matcher.find()) {
                 String value = matcher.group(3);
-                return transform(matcher, formatPattern, value, value);
+                return insertValueIntoLabel(label, transform(matcher, formatPattern, value, value));
             }
         }
         return label;
