@@ -33,8 +33,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -56,6 +58,7 @@ import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
+import org.osgi.framework.BundleContext;
 import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -100,13 +103,17 @@ public class FeatureInstaller implements ConfigurationListener {
 
     private final Logger logger = LoggerFactory.getLogger(FeatureInstaller.class);
 
+    private final AddonsFolderBundleStarter bundleStarter;
     private final ConfigurationAdmin configurationAdmin;
     private final FeaturesService featuresService;
     private final KarService karService;
     private final KarExtractionTracker karExtractionTracker;
     private final EventPublisher eventPublisher;
     private final ScheduledExecutorService scheduler;
+    private final ExecutorService bundleStartExecutor;
     private final AtomicBoolean processingConfigQueue = new AtomicBoolean();
+    private volatile boolean deactivated = false;
+    private boolean refreshPending = false;
 
     private final LinkedBlockingQueue<Map<String, Object>> configQueue = new LinkedBlockingQueue<>();
 
@@ -121,9 +128,10 @@ public class FeatureInstaller implements ConfigurationListener {
     private long lastFallbackNanos;
 
     @Activate
-    public FeatureInstaller(final @Reference ConfigurationAdmin configurationAdmin,
+    public FeatureInstaller(final BundleContext bundleContext, final @Reference ConfigurationAdmin configurationAdmin,
             final @Reference FeaturesService featuresService, final @Reference KarService karService,
             final @Reference EventPublisher eventPublisher, Map<String, Object> config) {
+        this.bundleStarter = new AddonsFolderBundleStarter(bundleContext, () -> deactivated);
         this.configurationAdmin = configurationAdmin;
         this.featuresService = featuresService;
         this.karService = karService;
@@ -131,6 +139,7 @@ public class FeatureInstaller implements ConfigurationListener {
         this.eventPublisher = eventPublisher;
 
         scheduler = Executors.newSingleThreadScheduledExecutor(new NamedThreadFactory("karaf-addons"));
+        bundleStartExecutor = Executors.newSingleThreadExecutor(new NamedThreadFactory("karaf-addons-jars"));
         setOnlineRepoUrl();
         modified(config);
 
@@ -139,7 +148,9 @@ public class FeatureInstaller implements ConfigurationListener {
 
     @Deactivate
     protected void deactivate() {
+        deactivated = true;
         scheduler.shutdown();
+        bundleStartExecutor.shutdown();
     }
 
     @Modified
@@ -206,15 +217,32 @@ public class FeatureInstaller implements ConfigurationListener {
             }
         }
 
+        // a failed installation or refresh resets the cache to retry later,
+        // the JAR bundles are checked after that retry
+        boolean applied = configMapCache != null;
         try {
-            if (changed) {
+            if (changed || refreshPending) {
                 featuresService.refreshFeatures(EnumSet.noneOf(FeaturesService.Option.class));
+                refreshPending = false;
             }
         } catch (Exception e) {
             logger.error("Failed to refresh bundles after processing config update", e);
+            refreshPending = true;
+            configMapCache = null; // make sure we retry
+            applied = false;
         }
 
         processingConfigQueue.set(false);
+
+        if (!applied) {
+            logger.debug("Not checking JAR bundles of the add-ons folder, the add-on installation is not complete.");
+            return;
+        }
+        try {
+            bundleStartExecutor.execute(this::startAddonsFolderBundles);
+        } catch (RejectedExecutionException e) {
+            logger.debug("Not checking JAR bundles of the add-ons folder, the add-on installer is deactivated.");
+        }
     }
 
     public void addAddon(String type, String id) {
@@ -242,6 +270,31 @@ public class FeatureInstaller implements ConfigurationListener {
 
     private @Nullable Exception debugException(Exception e) {
         return logger.isDebugEnabled() ? e : null;
+    }
+
+    /**
+     * Starts bundles installed from JAR files in the add-ons folder that are not active yet.
+     *
+     * Felix FileInstall installs and starts these JARs immediately, i.e. before the add-ons configured in addons.cfg
+     * are installed. A JAR importing packages of such an add-on stays unresolved and is not retried by FileInstall.
+     */
+    private void startAddonsFolderBundles() {
+        try {
+            Configuration[] configurations = configurationAdmin
+                    .listConfigurations("(service.factoryPid=org.apache.felix.fileinstall)");
+            if (configurations == null || configurations.length == 0) {
+                logger.debug("No FileInstall configuration found, not checking JAR bundles of the add-ons folder.");
+                return;
+            }
+            Dictionary<String, Object> felixProperties = configurations[0].getProperties();
+            Object dir = felixProperties == null ? null : felixProperties.get("felix.fileinstall.dir");
+            if (!(dir instanceof String addonsDirectory) || addonsDirectory.isBlank()) {
+                return;
+            }
+            bundleStarter.startBundles(Path.of(addonsDirectory).toAbsolutePath().normalize());
+        } catch (Exception e) {
+            logger.warn("Failed to check JAR bundles of the add-ons folder: {}", e.getMessage(), debugException(e));
+        }
     }
 
     private boolean allKarsInstalled() {
