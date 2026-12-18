@@ -141,6 +141,7 @@ import org.slf4j.LoggerFactory;
  * @author Laurent Garnier - Change widget id coding to support any number of widgets in frame/page
  * @author Mark Herwege - Add support for nested sitemaps
  * @author Mark Herwege - Add support for confirmation dialog for commands
+ * @author Kai Kreuzer - Ignore transformations in item labels
  */
 @NonNullByDefault
 @Component(immediate = true, configurationPid = "org.openhab.sitemap", //
@@ -165,9 +166,13 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
     private static final String DEFAULT_COMMAND_CONFIRM_MESSAGE_I18N_KEY = "system.config.sitemap.commandConfirmDialogMessage.default";
     protected static final String DEFAULT_COMMAND_CONFIRM_MESSAGE = "Are you sure?";
 
+    private static final int MAX_ITEMS_WARNED_FOR_LABEL_TRANSFORMATION = 1000;
+
     private final Logger logger = LoggerFactory.getLogger(ItemUIRegistryImpl.class);
 
     protected final Set<ItemUIProvider> itemUIProviders = new HashSet<>();
+
+    private final Set<String> itemsWarnedForLabelTransformation = ConcurrentHashMap.newKeySet();
 
     private final ItemRegistry itemRegistry;
     private final MetadataRegistry metadataRegistry;
@@ -221,6 +226,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         nestedSitemapWidgetsCache.clear();
         defaultNestedSitemapWidgetsCache.clear();
         nestedSitemapOrigin.clear();
+        itemsWarnedForLabelTransformation.clear();
         sitemapRegistry.removeRegistryChangeListener(this);
     }
 
@@ -715,7 +721,19 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
                 // if there is no item ui provider saying anything, simply use the name as a label
                 if (label != null) {
                     source = WidgetLabelSource.ITEM_LABEL;
-                } else {
+                    // Unlike a widget label, an item label is not written by the sitemap author and can hold text
+                    // chosen by others, e.g. the name a discovered device announces. A transformation can run a
+                    // script, so it is only accepted from the widget label or the state description of the item.
+                    if (isTransformationPattern(getFormatPattern(label))) {
+                        warnTransformationInItemLabel(itemName);
+                        label = stripPatternFromLabel(label);
+                        if (label.isEmpty()) {
+                            // nothing is left of the item label, so it is treated like a missing one
+                            label = null;
+                        }
+                    }
+                }
+                if (label == null) {
                     label = itemName;
                     source = WidgetLabelSource.ITEM_NAME;
                 }
@@ -723,6 +741,27 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         }
         // use an empty string, if no label could be found
         return new WidgetLabelWithSource(label != null ? label : "", source);
+    }
+
+    private boolean isTransformationPattern(@Nullable String formatPattern) {
+        if (formatPattern == null) {
+            return false;
+        }
+        // getDisplayValue() removes the unit placeholder before it formats a DecimalType state, which can turn the
+        // remaining pattern into a transformation
+        String pattern = formatPattern.replace(UnitUtils.UNIT_PLACEHOLDER, "");
+        return EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern).find();
+    }
+
+    private void warnTransformationInItemLabel(String itemName) {
+        // Labels are resolved several times for each widget on every sitemap read, so each item is reported once.
+        // The label is not logged, as it can come from a device.
+        if (itemsWarnedForLabelTransformation.size() < MAX_ITEMS_WARNED_FOR_LABEL_TRANSFORMATION
+                && itemsWarnedForLabelTransformation.add(itemName)) {
+            logger.warn(
+                    "Ignoring the transformation in the label of item '{}' on sitemaps. Move it to the pattern of the item's state description or to the label of the sitemap widget.",
+                    itemName);
+        }
     }
 
     /**

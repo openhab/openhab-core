@@ -65,6 +65,11 @@ public interface ItemUIRegistry extends ItemRegistry, ItemUIProvider {
      * "[%s]" for a string or "[%.3f]" for a decimal, this is replaced by the
      * current value of the item and padded by a "<span>" element.
      *
+     * A transformation in this section, e.g. "[MAP(en.map):%s]", is only applied
+     * if the label is defined in the sitemap. If the label comes from the item or
+     * an item UI provider, such a section is removed and the pattern of the item's
+     * state description is used, if there is one.
+     *
      * @param w the widget to retrieve the label for
      * @return the label to use for the widget
      */
@@ -158,7 +163,8 @@ public interface ItemUIRegistry extends ItemRegistry, ItemUIProvider {
     Parent getParent(Widget w);
 
     /**
-     * Gets the format pattern for the widget value, retrieved from widget label, item label or item state description
+     * Gets the format pattern for the widget value, retrieved from widget label, item label or item state description.
+     * A transformation in an item label is ignored.
      *
      * @param w Widget
      * @return String with the format pattern
