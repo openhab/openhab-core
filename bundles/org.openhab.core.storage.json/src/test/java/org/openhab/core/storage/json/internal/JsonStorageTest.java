@@ -39,6 +39,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
@@ -81,6 +82,7 @@ import ch.qos.logback.core.read.ListAppender;
  * @author Stefan Triller - Initial contribution
  * @author Samie Salonen - test for ensuring ordering of keys in json
  * @author Dan Cunningham - tests for safe writes and for reading stored data back
+ * @author Kai Kreuzer - tests for the permissions of the database files
  */
 @NonNullByDefault
 public class JsonStorageTest extends JavaTest {
@@ -503,8 +505,7 @@ public class JsonStorageTest extends JavaTest {
         Path path = tmpFile.toPath();
         objectStorage.put("DummyObject", new DummyObject());
         objectStorage.flush();
-        Path probe = Files.createFile(tmpDir.resolve("probe"));
-        assertEquals(Files.getPosixFilePermissions(probe), Files.getPosixFilePermissions(path));
+        assertEquals(newFilePermissions(), Files.getPosixFilePermissions(path));
 
         Set<PosixFilePermission> permissions = PosixFilePermissions.fromString("rw-r-----");
         Files.setPosixFilePermissions(path, permissions);
@@ -545,6 +546,126 @@ public class JsonStorageTest extends JavaTest {
         storage.flush();
 
         assertEquals(permissions, seen.getLast());
+    }
+
+    @Test
+    public void newFilesGiveOtherUsersNoPermissions() throws IOException {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        Path path = tmpDir.resolve("users.json");
+        List<Set<PosixFilePermission>> seen = new ArrayList<>();
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                seen.add(Files.getPosixFilePermissions(file));
+                super.writeFile(file, data, sync);
+            }
+        };
+
+        storage.put("a", "new");
+        storage.flush();
+
+        Set<PosixFilePermission> expected = newFilePermissions();
+        // the new file that is moved over the database file, and the backup
+        assertEquals(List.of(expected, expected), seen);
+        assertEquals(expected, Files.getPosixFilePermissions(path));
+        assertEquals(expected, Files.getPosixFilePermissions(backupDir.resolve(listBackups().getFirst())));
+    }
+
+    @Test
+    public void removingThePermissionsOfOtherUsersKeepsSetgidAndStickyBits() throws IOException {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("unix"));
+        Path folder = Files.createDirectory(tmpDir.resolve("shared"));
+        Files.setAttribute(folder, "unix:mode", 03775);
+        assumeTrue(((int) Files.getAttribute(folder, "unix:mode") & 07777) == 03775,
+                "The setgid and sticky bits cannot be set here");
+
+        JsonStorage.removePermissionsOfOthers(folder);
+
+        assertEquals(03770, (int) Files.getAttribute(folder, "unix:mode") & 07777);
+    }
+
+    @Test
+    public void flushRemovesThePermissionsOfOtherUsersFromTheFile() throws IOException {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        Path path = tmpDir.resolve("users.json");
+        List<Set<PosixFilePermission>> seen = new ArrayList<>();
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                seen.add(Files.getPosixFilePermissions(file));
+                super.writeFile(file, data, sync);
+            }
+        };
+        storage.put("a", "old");
+        storage.flush();
+        // as an earlier version left it with the umask 002
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-rw-r--"));
+        seen.clear();
+
+        storage.put("b", "new");
+        storage.flush();
+
+        assertEquals(PosixFilePermissions.fromString("rw-rw----"), Files.getPosixFilePermissions(path));
+        assertEquals(List.of(PosixFilePermissions.fromString("rw-rw----"), newFilePermissions()), seen);
+    }
+
+    @Test
+    public void writingInPlaceGivesOtherUsersNoPermissions() throws IOException {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        Path path = tmpDir.resolve("users.json");
+        List<Set<PosixFilePermission>> seen = new ArrayList<>();
+        JsonStorage<String> storage = new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of()) {
+            @Override
+            void replaceFile(Path source, Path target) throws IOException {
+                throw new FileSystemException(source.toString(), target.toString(), "Device or resource busy");
+            }
+
+            @Override
+            void writeFile(Path file, byte[] data, boolean sync) throws IOException {
+                if (file.equals(path) && Files.exists(file)) {
+                    seen.add(Files.getPosixFilePermissions(file));
+                }
+                super.writeFile(file, data, sync);
+            }
+        };
+
+        // the file does not exist yet
+        storage.put("a", "old");
+        storage.flush();
+        assertEquals(newFilePermissions(), Files.getPosixFilePermissions(path));
+
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-rw-r--"));
+        storage.put("b", "new");
+        storage.flush();
+
+        assertEquals(PosixFilePermissions.fromString("rw-rw----"), Files.getPosixFilePermissions(path));
+        assertEquals(List.of(newFilePermissions(), PosixFilePermissions.fromString("rw-rw----")), seen);
+        assertEquals("new",
+                new JsonStorage<>(path.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH, List.of()).get("b"));
+    }
+
+    @Test
+    public void fileCreatedThroughASymbolicLinkGivesOtherUsersNoPermissions() throws IOException {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        Path target = Files.createDirectory(tmpDir.resolve("real")).resolve("users.json");
+        Path link = tmpDir.resolve("users.json");
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (UnsupportedOperationException | IOException e) {
+            assumeTrue(false, "Symbolic links cannot be created here");
+        }
+        JsonStorage<String> storage = new JsonStorage<>(link.toFile(), null, 5, NO_AUTO_FLUSH, NO_AUTO_FLUSH,
+                List.of());
+
+        storage.put("a", "new");
+        storage.flush();
+
+        assertTrue(Files.isSymbolicLink(link));
+        assertTrue(Files.readString(target).contains("new"));
+        assertEquals(newFilePermissions(), Files.getPosixFilePermissions(target));
     }
 
     @Test
@@ -881,6 +1002,18 @@ public class JsonStorageTest extends JavaTest {
         try (Stream<Path> files = Files.walk(tmpDir)) {
             assertEquals(List.of(), files.filter(file -> file.toString().endsWith(".tmp")).toList());
         }
+    }
+
+    /**
+     * Returns the permissions that the umask gives a new file, without those of other users.
+     */
+    private Set<PosixFilePermission> newFilePermissions() throws IOException {
+        Path probe = Files.createFile(tmpDir.resolve("umask-probe"));
+        Set<PosixFilePermission> permissions = new HashSet<>(Files.getPosixFilePermissions(probe));
+        Files.delete(probe);
+        permissions.removeAll(Set.of(PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_WRITE,
+                PosixFilePermission.OTHERS_EXECUTE));
+        return permissions;
     }
 
     @Test

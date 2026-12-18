@@ -22,12 +22,17 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -80,6 +85,7 @@ import com.google.gson.stream.JsonToken;
  *         Sets and properties of Configuration
  * @author Jörg Sautter - use a scheduled thread pool
  * @author Dan Cunningham - Replace files atomically and refuse to open unreadable files
+ * @author Kai Kreuzer - Deny other users access to the database files
  */
 @NonNullByDefault
 public class JsonStorage<T> implements Storage<T> {
@@ -95,6 +101,16 @@ public class JsonStorage<T> implements Storage<T> {
     private static final String BACKUP_EXTENSION = "backup";
     private static final String TEMP_EXTENSION = ".tmp";
     private static final String SEPARATOR = "--";
+
+    // The database can hold credentials, such as the refresh tokens of user sessions, so its files give other users no
+    // access, whatever the umask is. The umask still applies to the permissions of the owner and the group.
+    private static final FileAttribute<Set<PosixFilePermission>> NEW_FILE_PERMISSIONS = PosixFilePermissions
+            .asFileAttribute(PosixFilePermissions.fromString("rw-rw----"));
+    private static final Set<PosixFilePermission> OTHERS_PERMISSIONS = Set.of(PosixFilePermission.OTHERS_READ,
+            PosixFilePermission.OTHERS_WRITE, PosixFilePermission.OTHERS_EXECUTE);
+    // the permission bits including setuid, setgid and sticky, and those of other users, in the "unix:mode" attribute
+    private static final int MODE_BITS = 07777;
+    private static final int OTHERS_MODE_BITS = 07;
 
     // All stores of the same file share a lock, so that their saves do not overlap, and opening a store neither deletes
     // the temporary file of a running save nor reads the file while another store writes it in place.
@@ -385,6 +401,7 @@ public class JsonStorage<T> implements Storage<T> {
             // The backup is written and synced first, so that the new data is complete on disk even if writing in
             // place fails half way.
             writeBackup(data, true);
+            denyOthersAccessBeforeWritingInPlace(target);
             try {
                 writeFile(target, data, true);
             } catch (IOException e) {
@@ -409,8 +426,8 @@ public class JsonStorage<T> implements Storage<T> {
     }
 
     /**
-     * Writes the data to a new file next to the target, with the permissions, group and owner of the target, and moves
-     * it over the target.
+     * Writes the data to a new file next to the target, with the permissions (except those of other users), group and
+     * owner of the target, and moves it over the target.
      *
      * @return {@code false} if the target cannot be replaced this way and has to be written in place
      * @throws IOException if the data cannot be written; the target is then unchanged
@@ -482,13 +499,16 @@ public class JsonStorage<T> implements Storage<T> {
     }
 
     private static void copyPosixAttributes(Path from, Path to) throws IOException {
-        if (!to.getFileSystem().supportedFileAttributeViews().contains("posix") || !Files.exists(from)) {
+        if (!supportsPosixPermissions(to) || !Files.exists(from)) {
             return;
         }
         PosixFileAttributeView toView = Files.getFileAttributeView(to, PosixFileAttributeView.class);
         PosixFileAttributes fromAttributes = Files.readAttributes(from, PosixFileAttributes.class);
         PosixFileAttributes toAttributes = toView.readAttributes();
-        toView.setPermissions(fromAttributes.permissions());
+        // Other users lose the permissions that an earlier version or the umask gave them on the file.
+        Set<PosixFilePermission> permissions = new HashSet<>(fromAttributes.permissions());
+        permissions.removeAll(OTHERS_PERMISSIONS);
+        toView.setPermissions(permissions);
         if (!fromAttributes.group().equals(toAttributes.group())) {
             toView.setGroup(fromAttributes.group());
         }
@@ -499,7 +519,55 @@ public class JsonStorage<T> implements Storage<T> {
 
     // Package-private so that tests can make creating a file fail.
     void createFile(Path path) throws IOException {
-        Files.createFile(path);
+        if (supportsPosixPermissions(path)) {
+            Files.createFile(path, NEW_FILE_PERMISSIONS);
+        } else {
+            Files.createFile(path);
+        }
+    }
+
+    /**
+     * Makes sure that other users have no access to a file before it is written in place: a missing file is created
+     * without their permissions, an existing one loses them. A failure does not prevent the write.
+     */
+    private void denyOthersAccessBeforeWritingInPlace(Path path) {
+        if (!supportsPosixPermissions(path)) {
+            return;
+        }
+        try {
+            // Unlike Files.createFile, this also opens an existing file, and it creates a missing file that a
+            // symbolic link points to.
+            Files.newByteChannel(path, Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE),
+                    NEW_FILE_PERMISSIONS).close();
+            removePermissionsOfOthers(path);
+        } catch (IOException e) {
+            logger.debug("Could not remove the permissions of other users from '{}': {}", path, e.getMessage());
+        }
+    }
+
+    /**
+     * Removes the permissions of other users from a file or folder, and keeps those of its owner and group as well as
+     * the setgid and sticky bits, on which a shared folder can rely.
+     *
+     * @throws IOException if the permissions cannot be read or changed
+     */
+    static void removePermissionsOfOthers(Path path) throws IOException {
+        if (path.getFileSystem().supportedFileAttributeViews().contains("unix")) {
+            // Files.setPosixFilePermissions would also clear the setgid and sticky bits, the mode keeps them
+            int mode = (int) Files.getAttribute(path, "unix:mode") & MODE_BITS;
+            if ((mode & OTHERS_MODE_BITS) != 0) {
+                Files.setAttribute(path, "unix:mode", mode & ~OTHERS_MODE_BITS);
+            }
+        } else if (supportsPosixPermissions(path)) {
+            Set<PosixFilePermission> permissions = new HashSet<>(Files.getPosixFilePermissions(path));
+            if (permissions.removeAll(OTHERS_PERMISSIONS)) {
+                Files.setPosixFilePermissions(path, permissions);
+            }
+        }
+    }
+
+    private static boolean supportsPosixPermissions(Path path) {
+        return path.getFileSystem().supportedFileAttributeViews().contains("posix");
     }
 
     // Package-private so that tests can make the move fail.

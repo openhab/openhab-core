@@ -13,8 +13,13 @@
 package org.openhab.core.io.rest.auth.internal;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.lang.reflect.Field;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Set;
 
@@ -27,22 +32,32 @@ import org.jose4j.jwt.JwtClaims;
 import org.jose4j.jwt.NumericDate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.OpenHAB;
 import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.GenericUser;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.User;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * Tests for {@link JwtHelper}.
  *
  * @author Gabor Bicskei - Initial contribution
+ * @author Kai Kreuzer - Tests for the permissions of the key file
  */
 @NonNullByDefault
 public class JwtHelperTest {
 
     private static final String ISSUER_NAME = "openhab";
     private static final String AUDIENCE = "openhab";
+    // the file that JwtHelper keeps its key in, see setup()
+    private static final Path KEY_FILE = Path.of(OpenHAB.getUserDataFolder(), "secrets", "rsa_json_web_key.json");
 
     private @NonNullByDefault({}) JwtHelper jwtHelper;
 
@@ -284,5 +299,74 @@ public class JwtHelperTest {
         // The second instance should be able to verify tokens created by the first
         Authentication auth = helper2.verifyAndParseJwtAccessToken(token);
         assertEquals("testuser", auth.getUsername());
+    }
+
+    // --- Key File Permissions ---
+
+    @Test
+    public void newKeyFileIsOnlyAccessibleToItsOwner() throws Exception {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        Files.delete(KEY_FILE);
+
+        JwtHelper helper2 = new JwtHelper();
+
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(KEY_FILE));
+        String token = helper2.getJwtAccessToken(new GenericUser("testuser", Set.of(Role.ADMIN)), "client", "admin",
+                60);
+        assertEquals("testuser", new JwtHelper().verifyAndParseJwtAccessToken(token).getUsername());
+    }
+
+    @Test
+    public void newKeyFolderIsOnlyAccessibleToItsOwner() throws Exception {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        Files.delete(KEY_FILE);
+        Files.delete(KEY_FILE.getParent());
+
+        new JwtHelper();
+
+        assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(KEY_FILE.getParent()));
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(KEY_FILE));
+    }
+
+    @Test
+    public void existingKeyFolderIsRestrictedToItsOwnerAndKeepsTheKey() throws Exception {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        String token = jwtHelper.getJwtAccessToken(new GenericUser("testuser", Set.of(Role.ADMIN)), "client", "admin",
+                60);
+        // as an earlier version created it with the umask 002, so that the group could replace the key file
+        Files.setPosixFilePermissions(KEY_FILE.getParent(), PosixFilePermissions.fromString("rwxrwxr-x"));
+
+        JwtHelper helper2 = new JwtHelper();
+
+        assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(KEY_FILE.getParent()));
+        assertEquals("testuser", helper2.verifyAndParseJwtAccessToken(token).getUsername());
+    }
+
+    @Test
+    public void existingKeyFileIsRestrictedToItsOwnerAndKeepsTheKey() throws Exception {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        String token = jwtHelper.getJwtAccessToken(new GenericUser("testuser", Set.of(Role.ADMIN)), "client", "admin",
+                60);
+        // as an earlier version created it with the umask 022
+        Files.setPosixFilePermissions(KEY_FILE, PosixFilePermissions.fromString("rw-r--r--"));
+
+        LoggerContext loggerContext = (LoggerContext) LoggerFactory.getILoggerFactory();
+        ListAppender<ILoggingEvent> log = new ListAppender<>();
+        log.start();
+        loggerContext.getLogger(JwtHelper.class).addAppender(log);
+        JwtHelper helper2;
+        try {
+            helper2 = new JwtHelper();
+            // the permissions are fixed now, so there is no second warning
+            new JwtHelper();
+        } finally {
+            loggerContext.getLogger(JwtHelper.class).detachAppender(log);
+        }
+
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(KEY_FILE));
+        assertEquals("testuser", helper2.verifyAndParseJwtAccessToken(token).getUsername());
+        List<ILoggingEvent> warnings = log.list.stream().filter(event -> event.getLevel() == Level.WARN).toList();
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.getFirst().getFormattedMessage().contains("was accessible to other users"));
     }
 }

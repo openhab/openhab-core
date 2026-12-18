@@ -20,6 +20,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -43,7 +47,9 @@ import java.security.spec.ECPublicKeySpec;
 import java.security.spec.EllipticCurve;
 import java.security.spec.InvalidKeySpecException;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.Random;
+import java.util.Set;
 
 import org.bouncycastle.asn1.ASN1Primitive;
 import org.bouncycastle.asn1.ASN1Sequence;
@@ -70,6 +76,11 @@ public class CertificateGenerator implements BundleActivator {
     private static final String KEYSTORE_PASSWORD = "openhab";
     private static final String KEYSTORE_ENTRY_ALIAS = "mykey";
     private static final String KEYSTORE_JKS_TYPE = "JKS";
+    // The keystore holds the private key of the certificate, and its password is the same in every installation.
+    private static final Set<PosixFilePermission> KEYSTORE_FILE_PERMISSIONS = PosixFilePermissions
+            .fromString("rw-------");
+    private static final Set<PosixFilePermission> OTHERS_PERMISSIONS = Set.of(PosixFilePermission.OTHERS_READ,
+            PosixFilePermission.OTHERS_WRITE, PosixFilePermission.OTHERS_EXECUTE);
     private static final String CURVE_NAME = "prime256v1";
     private static final String KEY_PAIR_GENERATOR_TYPE = "EC";
     private static final String KEY_FACTORY_TYPE = "EC";
@@ -119,16 +130,13 @@ public class CertificateGenerator implements BundleActivator {
         if (!keystoreFile.exists()) {
             try {
                 logger.debug("No keystore found. Creation of {}", keystoreFile.getAbsolutePath());
-                boolean newFileCreated = keystoreFile.createNewFile();
-                if (newFileCreated) {
-                    keyStore.load(null, null);
-                } else {
-                    throw new IOException("Keystore file creation failed.");
-                }
+                createKeystoreFile(keystoreFile.toPath());
+                keyStore.load(null, null);
             } catch (IOException | NoSuchAlgorithmException | CertificateException e) {
                 throw new KeyStoreException("Failed to create the keystore " + keystoreFile.getAbsolutePath(), e);
             }
         } else {
+            removePermissionsOfOthers(keystoreFile.toPath());
             try (InputStream keystoreStream = new FileInputStream(keystoreFile)) {
                 logger.debug("Keystore found. Trying to load {}", keystoreFile.getAbsolutePath());
                 keyStore.load(keystoreStream, KEYSTORE_PASSWORD.toCharArray());
@@ -138,6 +146,49 @@ public class CertificateGenerator implements BundleActivator {
         }
 
         return keyStore;
+    }
+
+    /**
+     * Create the keystore file, for its owner only where the file system supports POSIX permissions, before the
+     * private key is written into it.
+     *
+     * @param keystorePath the path of the keystore file
+     * @throws IOException if the file already exists or cannot be created
+     */
+    private void createKeystoreFile(Path keystorePath) throws IOException {
+        if (supportsPosixPermissions(keystorePath)) {
+            Files.createFile(keystorePath, PosixFilePermissions.asFileAttribute(KEYSTORE_FILE_PERMISSIONS));
+        } else {
+            Files.createFile(keystorePath);
+        }
+    }
+
+    /**
+     * Remove the permissions of other users from a keystore file that an earlier version created with the permissions
+     * of the umask, and keep those of its owner and group. A failure is logged and does not prevent loading the
+     * keystore.
+     *
+     * @param keystorePath the path of the keystore file
+     */
+    private void removePermissionsOfOthers(Path keystorePath) {
+        if (!supportsPosixPermissions(keystorePath)) {
+            return;
+        }
+        try {
+            Set<PosixFilePermission> permissions = new HashSet<>(Files.getPosixFilePermissions(keystorePath));
+            if (permissions.removeAll(OTHERS_PERMISSIONS)) {
+                Files.setPosixFilePermissions(keystorePath, permissions);
+                logger.warn(
+                        "The keystore '{}' was accessible to other users. Their permissions have been removed; if the private key in it may have been read, delete the file and restart openHAB to replace it.",
+                        keystorePath);
+            }
+        } catch (IOException e) {
+            logger.warn("Could not remove the permissions of other users from '{}': {}", keystorePath, e.getMessage());
+        }
+    }
+
+    private static boolean supportsPosixPermissions(Path path) {
+        return path.getFileSystem().supportedFileAttributeViews().contains("posix");
     }
 
     /**

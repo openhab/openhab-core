@@ -13,6 +13,7 @@
 package org.openhab.core.storage.json.internal;
 
 import java.io.File;
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -98,6 +99,16 @@ public class JsonStorageService implements StorageService {
         File backup = new File(dbFolderName, "backup");
         if (!backup.exists()) {
             backup.mkdirs();
+        }
+        // Without access to the folders, other users can open none of the files in them, including the backups and the
+        // files that an earlier version created with the permissions of the umask.
+        for (File databaseFolder : List.of(folder, backup)) {
+            try {
+                JsonStorage.removePermissionsOfOthers(databaseFolder.toPath());
+            } catch (IOException e) {
+                logger.warn("Could not remove the permissions of other users from '{}': {}", databaseFolder,
+                        e.getMessage());
+            }
         }
         logger.debug("Json Storage Service: Activated.");
 

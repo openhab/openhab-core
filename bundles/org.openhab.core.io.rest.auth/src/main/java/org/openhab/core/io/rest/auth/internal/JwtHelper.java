@@ -18,11 +18,15 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.jose4j.jwa.AlgorithmConstraints.ConstraintType;
 import org.jose4j.jwk.JsonWebKey;
 import org.jose4j.jwk.JsonWebKey.OutputControlLevel;
@@ -48,6 +52,7 @@ import org.slf4j.LoggerFactory;
  * This class helps with JWT tokens' building, signing, verifying and parsing.
  *
  * @author Yannick Schaus - initial contribution
+ * @author Kai Kreuzer - Deny other users access to the key file and its folder
  */
 @NonNullByDefault
 @Component(immediate = true, service = JwtHelper.class)
@@ -56,6 +61,14 @@ public class JwtHelper {
 
     private static final String KEY_FILE_PATH = OpenHAB.getUserDataFolder() + File.separator + "secrets"
             + File.separator + "rsa_json_web_key.json";
+
+    // The key file holds the private key, with which tokens for any user and role can be signed. Its folder is
+    // restricted as well, as whoever can write to the folder can replace the file.
+    private static final Set<PosixFilePermission> KEY_FILE_PERMISSIONS = PosixFilePermissions.fromString("rw-------");
+    private static final Set<PosixFilePermission> KEY_FOLDER_PERMISSIONS = PosixFilePermissions.fromString("rwx------");
+    private static final Set<PosixFilePermission> GROUP_AND_OTHERS_PERMISSIONS = Set.of(PosixFilePermission.GROUP_READ,
+            PosixFilePermission.GROUP_WRITE, PosixFilePermission.GROUP_EXECUTE, PosixFilePermission.OTHERS_READ,
+            PosixFilePermission.OTHERS_WRITE, PosixFilePermission.OTHERS_EXECUTE);
 
     private static final String ISSUER_NAME = "openhab";
     private static final String AUDIENCE = "openhab";
@@ -71,26 +84,120 @@ public class JwtHelper {
         }
     }
 
-    private RsaJsonWebKey generateNewKey() throws JoseException, IOException {
+    private RsaJsonWebKey generateNewKey(Path path) throws JoseException, IOException {
         RsaJsonWebKey newKey = RsaJwkGenerator.generateJwk(2048);
-
-        File file = new File(KEY_FILE_PATH);
-        file.getParentFile().mkdirs();
 
         String keyJson = newKey.toJson(OutputControlLevel.INCLUDE_PRIVATE);
 
-        Files.writeString(file.toPath(), keyJson, StandardCharsets.UTF_8);
+        // The file is created for its owner only before the key is written, whatever the umask is.
+        Files.deleteIfExists(path);
+        if (supportsPosixPermissions(path)) {
+            Files.createFile(path, PosixFilePermissions.asFileAttribute(KEY_FILE_PERMISSIONS));
+        }
+        Files.writeString(path, keyJson, StandardCharsets.UTF_8);
         return newKey;
     }
 
     private RsaJsonWebKey loadOrGenerateKey() throws JoseException, IOException {
-        try (final BufferedReader reader = Files.newBufferedReader(Path.of(KEY_FILE_PATH))) {
+        Path path = Path.of(KEY_FILE_PATH);
+        boolean folderRestricted = createOrRestrictFolder(path.getParent());
+        if (Files.exists(path)) {
+            if (!isOwnedByOwnerOfFolder(path)) {
+                logger.warn(
+                        "The JWT signature key '{}' does not belong to the owner of its folder. It is replaced by a new key, so all users have to log in again.",
+                        path);
+            } else {
+                RsaJsonWebKey key = readKey(path);
+                if (key != null) {
+                    if (restrictToOwner(path) || folderRestricted) {
+                        logger.warn(
+                                "The JWT signature key '{}' was accessible to other users. It is now restricted to its owner; if the key may have been read or replaced, delete the file and restart openHAB to create a new one.",
+                                path);
+                    }
+                    return key;
+                }
+            }
+        }
+        RsaJsonWebKey key = generateNewKey(path);
+        logger.debug("Created JWT signature key in {}", KEY_FILE_PATH);
+        return key;
+    }
+
+    private @Nullable RsaJsonWebKey readKey(Path path) {
+        try (final BufferedReader reader = Files.newBufferedReader(path)) {
             return (RsaJsonWebKey) JsonWebKey.Factory.newJwk(reader.readLine());
         } catch (IOException | JoseException e) {
-            RsaJsonWebKey key = generateNewKey();
-            logger.debug("Created JWT signature key in {}", KEY_FILE_PATH);
-            return key;
+            logger.debug("Could not read the JWT signature key '{}', a new one is created: {}", path, e.getMessage());
+            return null;
         }
+    }
+
+    /**
+     * Creates the folder of the key file for its owner only, or removes the permissions of the group and of other users
+     * from a folder that an earlier version created with the permissions of the umask.
+     *
+     * @return {@code true} if the permissions of an existing folder were restricted
+     */
+    private boolean createOrRestrictFolder(Path folder) throws IOException {
+        if (!supportsPosixPermissions(folder)) {
+            Files.createDirectories(folder);
+            return false;
+        } else if (Files.isDirectory(folder)) {
+            return restrictToOwner(folder);
+        } else {
+            Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(KEY_FOLDER_PERMISSIONS));
+            return false;
+        }
+    }
+
+    /**
+     * Removes the permissions of the group and of other users from the key file or its folder. Only openHAB needs the
+     * key: whoever can read it can sign tokens for any user and role, and whoever can write it or its folder can
+     * replace it with a key of their own. A failure is logged and does not prevent using the key.
+     *
+     * @return {@code true} if permissions were removed
+     */
+    private boolean restrictToOwner(Path path) {
+        if (!supportsPosixPermissions(path)) {
+            return false;
+        }
+        try {
+            Set<PosixFilePermission> permissions = new HashSet<>(Files.getPosixFilePermissions(path));
+            if (permissions.removeAll(GROUP_AND_OTHERS_PERMISSIONS)) {
+                Files.setPosixFilePermissions(path, permissions);
+                return true;
+            }
+        } catch (IOException e) {
+            logger.warn("Could not restrict the access to '{}' to its owner: {}", path, e.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether the key file belongs to the owner of its folder, so that a key file that another account put into
+     * the folder of openHAB is not used. The owner of the folder is compared rather than the account that openHAB runs
+     * as: on mounts that report a fixed owner for all files, or where folder and file consistently belong to another
+     * account such as root, the key has to keep working. Only checked where the file system supports POSIX
+     * permissions: on Windows, files created by an administrator can belong to the Administrators group instead of the
+     * account.
+     *
+     * @return {@code false} if the file belongs to another account than its folder, {@code true} otherwise or if the
+     *         owners cannot be determined
+     */
+    private boolean isOwnedByOwnerOfFolder(Path path) {
+        Path folder = path.getParent();
+        if (folder == null || !supportsPosixPermissions(path)) {
+            return true;
+        }
+        try {
+            return Files.getOwner(path).equals(Files.getOwner(folder));
+        } catch (IOException | UnsupportedOperationException e) {
+            return true;
+        }
+    }
+
+    private static boolean supportsPosixPermissions(Path path) {
+        return path.getFileSystem().supportedFileAttributeViews().contains("posix");
     }
 
     /**
