@@ -254,13 +254,14 @@ public class ItemResource implements RESTResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "getItems", summary = "Get all available items.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(oneOf = {
-                    EnrichedItemDTO.class, EnrichedGroupItemDTO.class })))) })
+                    EnrichedItemDTO.class, EnrichedGroupItemDTO.class })))),
+            @ApiResponse(responseCode = "400", description = "Unsupported metadata selector") })
     public Response getItems(final @Context UriInfo uriInfo, final @Context HttpHeaders httpHeaders,
             @Context Request request,
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
             @QueryParam("type") @Parameter(description = "item type filter") @Nullable String type,
             @QueryParam("tags") @Parameter(description = "item tag filter") @Nullable String tags,
-            @DefaultValue(".*") @QueryParam("metadata") @Parameter(description = "metadata selector - a comma separated list or a regular expression (returns all if no value given)") @Nullable String namespaceSelector,
+            @DefaultValue(".*") @QueryParam("metadata") @Parameter(description = "metadata selector - a comma (or |) separated list of namespaces, which may use the wildcard ., the quantifiers ?, * and + and the anchors ^ and $ (returns all if no value given)") @Nullable String namespaceSelector,
             @DefaultValue("false") @QueryParam("recursive") @Parameter(description = "get member items recursively") boolean recursive,
             @DefaultValue("false") @QueryParam("parents") @Parameter(description = "get parent group items recursively") boolean parents,
             @QueryParam("fields") @Parameter(description = "limit output to the given fields (comma separated)") @Nullable String fields,
@@ -353,10 +354,11 @@ public class ItemResource implements RESTResource {
     @Operation(operationId = "getItemByName", summary = "Gets a single item.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(oneOf = {
                     EnrichedItemDTO.class, EnrichedGroupItemDTO.class }))),
+            @ApiResponse(responseCode = "400", description = "Unsupported metadata selector"),
             @ApiResponse(responseCode = "404", description = "Item not found") })
     public Response getItemByName(final @Context UriInfo uriInfo, final @Context HttpHeaders httpHeaders,
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
-            @DefaultValue(".*") @QueryParam("metadata") @Parameter(description = "metadata selector - a comma separated list or a regular expression (returns all if no value given)") @Nullable String namespaceSelector,
+            @DefaultValue(".*") @QueryParam("metadata") @Parameter(description = "metadata selector - a comma (or |) separated list of namespaces, which may use the wildcard ., the quantifiers ?, * and + and the anchors ^ and $ (returns all if no value given)") @Nullable String namespaceSelector,
             @DefaultValue("true") @QueryParam("recursive") @Parameter(description = "get member items if the item is a group item") boolean recursive,
             @DefaultValue("false") @QueryParam("parents") @Parameter(description = "get parent group items recursively") boolean parents,
             @PathParam("itemName") @Parameter(description = "item name") String itemName,
