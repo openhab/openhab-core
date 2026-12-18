@@ -561,10 +561,11 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         @Nullable
         StateDescription stateDescription = item != null ? item.getStateDescription() : null;
 
-        // Handle specific pattern requirements
+        // Handle specific pattern requirements of a defined state. An undefined state is not formatted, the rewrite
+        // would only change the function of a transformation, e.g. MAP(status%d.map).
         String effectivePattern = formatPattern;
-        if (effectivePattern.contains("%d")) {
-            if (!(state instanceof UnDefType) && !(state instanceof Number) && item != null) {
+        if (!(state instanceof UnDefType) && effectivePattern.contains("%d")) {
+            if (!(state instanceof Number) && item != null) {
                 // States which do not provide a Number will be converted to DecimalType.
                 // e.g.: GroupItem can provide a count of items matching the active state
                 // for some group functions.

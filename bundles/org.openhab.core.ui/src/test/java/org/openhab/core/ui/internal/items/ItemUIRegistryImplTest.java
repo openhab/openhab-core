@@ -1072,6 +1072,20 @@ public class ItemUIRegistryImplTest {
         verifyNoMoreInteractions(transformationServiceMock);
     }
 
+    @ParameterizedTest
+    @EnumSource(UnDefType.class)
+    public void getLabelTransformationOfUndefinedStateGetsFunctionUnchanged(UnDefType state)
+            throws TransformationException {
+        when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_TYPE + "(echo %d):%d]");
+        when(itemMock.getState()).thenReturn(state);
+
+        setupMap(Map.of(state.toString(), "n/a"));
+        assertEquals("Memory [n/a]", uiRegistry.getLabel(widgetMock));
+
+        verify(transformationServiceMock).transform("echo %d", state.toString());
+        verifyNoMoreInteractions(transformationServiceMock);
+    }
+
     @Test
     public void getLabelWidgetLabelWithTransformationWithoutItem() throws TransformationException {
         when(widgetMock.getItem()).thenReturn(null);
