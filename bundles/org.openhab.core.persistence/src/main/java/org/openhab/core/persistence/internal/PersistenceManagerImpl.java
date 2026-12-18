@@ -396,7 +396,15 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                             Instant now = Instant.now();
                             timeSeries.getStates().filter(s -> s.timestamp().isAfter(now)).findFirst().ifPresent(s -> {
                                 ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
-                                if (forecastJob == null || forecastJob.getScheduledTime()
+                                if (forecastJob != null && !forecastJob.isDone()
+                                        && !forecastJob.getScheduledTime().toInstant().isAfter(now)) {
+                                    // job is overdue but still queued or running, it may have missed this time series.
+                                    // Unregister it without cancelling to make sure the new forecast is scheduled
+                                    container.forecastJobs.remove(item.getName());
+                                    forecastJob = null;
+                                }
+                                // a job that already ran stays registered if no further forecast was found
+                                if (forecastJob == null || forecastJob.isDone() || forecastJob.getScheduledTime()
                                         .isAfter(s.timestamp().atZone(ZoneId.systemDefault()))) {
                                     container.scheduleNextForecastForItem(item, s.timestamp(), s.state());
                                 }
