@@ -16,7 +16,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.lang.reflect.Method;
+import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +34,8 @@ import org.openhab.core.common.SafeCaller;
 import org.openhab.core.common.SafeCallerBuilder;
 import org.openhab.core.config.core.ConfigDescriptionRegistry;
 import org.openhab.core.config.core.validation.ConfigDescriptionValidator;
+import org.openhab.core.config.core.validation.ConfigValidationException;
+import org.openhab.core.config.core.validation.ConfigValidationMessage;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.service.ReadyService;
@@ -44,7 +49,9 @@ import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandler;
+import org.openhab.core.thing.binding.ThingHandlerCallback;
 import org.openhab.core.thing.binding.ThingHandlerFactory;
+import org.openhab.core.thing.binding.builder.ThingBuilder;
 import org.openhab.core.thing.i18n.ThingStatusInfoI18nLocalizationService;
 import org.openhab.core.thing.internal.ThingTracker.ThingTrackerEvent;
 import org.openhab.core.thing.internal.update.ThingUpdateInstructionReader;
@@ -54,10 +61,12 @@ import org.openhab.core.thing.type.ChannelTypeRegistry;
 import org.openhab.core.thing.type.ThingType;
 import org.openhab.core.thing.type.ThingTypeRegistry;
 import org.openhab.core.util.BundleResolver;
+import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 
 /**
  * @author Simon Kaufmann - Initial contribution
+ * @author Arne Seime - Tests for status updates from disposed handlers
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -344,6 +353,193 @@ public class ThingManagerImplTest extends JavaTest {
         verify(brokenFactory, atLeastOnce()).registerHandler(thingMock);
         // the thing with the good factory was still processed although the broken one failed first
         verify(goodFactory, atLeastOnce()).registerHandler(thing2);
+    }
+
+    @Test
+    public void statusUpdatesFromHandlerBeingDisposedAreIgnored() {
+        Thing thing = ThingBuilder.create(new ThingTypeUID("test", "type"), "disposed").build();
+        ThingHandler handler = mock(ThingHandler.class);
+        ThingHandlerFactory factory = createFactoryFor(thing, handler);
+        ThingManagerImpl thingManager = createThingManager();
+        thingManager.thingAdded(thing, ThingTrackerEvent.THING_ADDED);
+        thingManager.addThingHandlerFactory(factory);
+        ThingHandlerCallback callback = captureCallback(handler, 1);
+        callback.statusUpdated(thing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+        assertEquals(ThingStatus.ONLINE, thing.getStatus());
+
+        // the handler's own threads keep reporting while the framework disposes it
+        List<ThingStatusInfo> statusDuringDispose = new ArrayList<>();
+        doAnswer(invocation -> {
+            callback.statusUpdated(thing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+            statusDuringDispose.add(thing.getStatusInfo());
+            return null;
+        }).when(handler).dispose();
+
+        thingManager.removeThingHandlerFactory(factory);
+        callback.statusUpdated(thing,
+                new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, null));
+
+        assertEquals(List.of(new ThingStatusInfo(ThingStatus.UNINITIALIZED, ThingStatusDetail.NONE, null)),
+                statusDuringDispose);
+        assertEquals(new ThingStatusInfo(ThingStatus.UNINITIALIZED, ThingStatusDetail.HANDLER_MISSING_ERROR, null),
+                thing.getStatusInfo());
+    }
+
+    @Test
+    public void statusUpdatesAreAcceptedAgainAfterHandlerIsInitializedAgain() {
+        Thing thing = ThingBuilder.create(new ThingTypeUID("test", "type"), "reinitialized").build();
+        ThingHandler handler = mock(ThingHandler.class);
+        ThingHandlerFactory factory = createFactoryFor(thing, handler);
+        ThingManagerImpl thingManager = createThingManager();
+        thingManager.thingAdded(thing, ThingTrackerEvent.THING_ADDED);
+        thingManager.addThingHandlerFactory(factory);
+        thingManager.removeThingHandlerFactory(factory);
+
+        thingManager.addThingHandlerFactory(factory);
+        assertEquals(ThingStatus.INITIALIZING, thing.getStatus());
+        captureCallback(handler, 2).statusUpdated(thing,
+                new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+
+        assertEquals(ThingStatus.ONLINE, thing.getStatus());
+    }
+
+    @Test
+    public void statusUpdatesFromHandlerOfDisabledThingAreIgnored() {
+        Thing thing = ThingBuilder.create(new ThingTypeUID("test", "type"), "disabled").build();
+        ThingHandler handler = mock(ThingHandler.class);
+        ThingHandlerFactory factory = createFactoryFor(thing, handler);
+        ThingManagerImpl thingManager = createThingManager();
+        thingManager.thingAdded(thing, ThingTrackerEvent.THING_ADDED);
+        thingManager.addThingHandlerFactory(factory);
+        ThingHandlerCallback callback = captureCallback(handler, 1);
+        callback.statusUpdated(thing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+        doAnswer(invocation -> {
+            callback.statusUpdated(thing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+            return null;
+        }).when(handler).dispose();
+        when(storageMock.containsKey(thing.getUID().getAsString())).thenReturn(true);
+
+        thingManager.setEnabled(thing.getUID(), false);
+        callback.statusUpdated(thing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+
+        assertEquals(new ThingStatusInfo(ThingStatus.UNINITIALIZED, ThingStatusDetail.DISABLED, null),
+                thing.getStatusInfo());
+    }
+
+    @Test
+    public void statusUpdatesAreIgnoredWhileUpdatedConfigurationIsInvalid() throws Exception {
+        Thing thing = ThingBuilder.create(new ThingTypeUID("test", "type"), "invalid").build();
+        ThingHandler handler = mock(ThingHandler.class);
+        ThingHandlerFactory factory = createFactoryFor(thing, handler);
+        ThingManagerImpl thingManager = createThingManager();
+        thingManager.thingAdded(thing, ThingTrackerEvent.THING_ADDED);
+        thingManager.addThingHandlerFactory(factory);
+        ThingHandlerCallback callback = captureCallback(handler, 1);
+        callback.statusUpdated(thing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+
+        // the updated configuration is invalid: the handler is disposed but stays registered
+        when(thingTypeMock.getConfigDescriptionURI()).thenReturn(new URI("test:type"));
+        Bundle bundle = mock(Bundle.class);
+        when(bundleContextMock.getBundle()).thenReturn(bundle);
+        doThrow(new ConfigValidationException(bundle, translationProviderMock,
+                List.of(new ConfigValidationMessage("param", "invalid", "invalid"))))
+                .when(configDescriptionValidatorMock).validate(any(), any());
+        Thing updatedThing = ThingBuilder.create(thing.getThingTypeUID(), thing.getUID()).build();
+        updatedThing.setStatusInfo(thing.getStatusInfo());
+        doAnswer(invocation -> {
+            callback.statusUpdated(thing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+            return null;
+        }).when(handler).dispose();
+        thingManager.thingUpdated(thing, updatedThing, ThingTrackerEvent.THING_UPDATED);
+        callback.statusUpdated(updatedThing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+
+        assertEquals(ThingStatusDetail.HANDLER_CONFIGURATION_PENDING, updatedThing.getStatusInfo().getStatusDetail());
+
+        // once the configuration is valid again, the same handler is initialized and may report again
+        doNothing().when(configDescriptionValidatorMock).validate(any(), any());
+        callback.configurationUpdated(updatedThing);
+        assertEquals(ThingStatus.INITIALIZING, updatedThing.getStatus());
+        callback.statusUpdated(updatedThing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+
+        assertEquals(ThingStatus.ONLINE, updatedThing.getStatus());
+    }
+
+    @Test
+    public void removalCanCompleteWhileUpdatedConfigurationIsInvalid() throws Exception {
+        Thing thing = ThingBuilder.create(new ThingTypeUID("test", "type"), "invalidremove").build();
+        ThingHandler handler = mock(ThingHandler.class);
+        ThingHandlerFactory factory = createFactoryFor(thing, handler);
+        ThingManagerImpl thingManager = createThingManager();
+        thingManager.thingAdded(thing, ThingTrackerEvent.THING_ADDED);
+        thingManager.addThingHandlerFactory(factory);
+        ThingHandlerCallback callback = captureCallback(handler, 1);
+        callback.statusUpdated(thing, new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+
+        // the updated configuration is invalid: the handler is disposed but stays registered
+        when(thingTypeMock.getConfigDescriptionURI()).thenReturn(new URI("test:type"));
+        Bundle bundle = mock(Bundle.class);
+        when(bundleContextMock.getBundle()).thenReturn(bundle);
+        doThrow(new ConfigValidationException(bundle, translationProviderMock,
+                List.of(new ConfigValidationMessage("param", "invalid", "invalid"))))
+                .when(configDescriptionValidatorMock).validate(any(), any());
+        Thing updatedThing = ThingBuilder.create(thing.getThingTypeUID(), thing.getUID()).build();
+        updatedThing.setStatusInfo(thing.getStatusInfo());
+        thingManager.thingUpdated(thing, updatedThing, ThingTrackerEvent.THING_UPDATED);
+        assertSame(handler, updatedThing.getHandler());
+
+        // the thing is removed and the retained handler acknowledges the removal
+        thingManager.thingRemoving(updatedThing, ThingTrackerEvent.THING_REMOVING);
+        callback.statusUpdated(updatedThing, new ThingStatusInfo(ThingStatus.REMOVED, ThingStatusDetail.NONE, null));
+
+        assertEquals(ThingStatus.REMOVED, updatedThing.getStatus());
+    }
+
+    @Test
+    public void removalCanCompleteWhenHandlerIsInitializedAgainInRemovingStatus() {
+        Thing thing = ThingBuilder.create(new ThingTypeUID("test", "type"), "removing").build();
+        ThingHandler handler = mock(ThingHandler.class);
+        ThingHandlerFactory factory = createFactoryFor(thing, handler);
+        ThingManagerImpl thingManager = createThingManager();
+        thingManager.thingAdded(thing, ThingTrackerEvent.THING_ADDED);
+        thingManager.addThingHandlerFactory(factory);
+        thingManager.removeThingHandlerFactory(factory);
+        thingManager.thingRemoving(thing, ThingTrackerEvent.THING_REMOVING);
+
+        thingManager.addThingHandlerFactory(factory);
+        assertEquals(ThingStatus.REMOVING, thing.getStatus());
+        captureCallback(handler, 2).statusUpdated(thing,
+                new ThingStatusInfo(ThingStatus.REMOVED, ThingStatusDetail.NONE, null));
+
+        assertEquals(ThingStatus.REMOVED, thing.getStatus());
+    }
+
+    @SuppressWarnings("unchecked")
+    private ThingHandlerFactory createFactoryFor(Thing thing, ThingHandler handler) {
+        when(storageServiceMock.getStorage(any(), any())).thenReturn(storageMock);
+        when(thingTypeMock.getSupportedBridgeTypeUIDs()).thenReturn(List.of());
+        ThingHandlerFactory factory = mock(ThingHandlerFactory.class);
+        when(factory.supportsThingType(thing.getThingTypeUID())).thenReturn(true);
+        when(factory.registerHandler(thing)).thenReturn(handler);
+        when(handler.getThing()).thenReturn(thing);
+
+        SafeCallerBuilder<ThingHandler> handlerCallerBuilder = mock(SafeCallerBuilder.class);
+        when(handlerCallerBuilder.onTimeout(any())).thenReturn(handlerCallerBuilder);
+        when(handlerCallerBuilder.onException(any())).thenReturn(handlerCallerBuilder);
+        when(handlerCallerBuilder.build()).thenReturn(handler);
+        when(safeCallerMock.create(eq(handler), eq(ThingHandler.class))).thenReturn(handlerCallerBuilder);
+        when(safeCallerMock.create(any(Runnable.class), eq(Runnable.class))).thenAnswer(invocation -> {
+            SafeCallerBuilder<Runnable> runnableCallerBuilder = mock(SafeCallerBuilder.class);
+            when(runnableCallerBuilder.build()).thenReturn(invocation.getArgument(0));
+            return runnableCallerBuilder;
+        });
+        return factory;
+    }
+
+    private ThingHandlerCallback captureCallback(ThingHandler handler, int registrations) {
+        ArgumentCaptor<ThingHandlerCallback> callbackCaptor = ArgumentCaptor.forClass(ThingHandlerCallback.class);
+        verify(handler, atLeast(registrations)).setCallback(callbackCaptor.capture());
+        return callbackCaptor.getAllValues().stream().filter(Objects::nonNull).reduce((first, second) -> second)
+                .orElseThrow();
     }
 
     @Test
