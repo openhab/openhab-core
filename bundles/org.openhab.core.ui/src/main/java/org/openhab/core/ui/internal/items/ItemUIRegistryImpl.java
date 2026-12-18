@@ -533,7 +533,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
 
         // If no item is associated, just transform the label
         if (itemName == null || itemName.isBlank()) {
-            return transform(label, null);
+            return transformLabel(label);
         }
 
         // If no format pattern is defined, we don't want to display any value
@@ -561,10 +561,13 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         @Nullable
         StateDescription stateDescription = item != null ? item.getStateDescription() : null;
 
-        // Handle specific pattern requirements
+        // Handle specific pattern requirements of a defined state, as an undefined state is not formatted. Only the
+        // format part counts: a %d in the function of a transformation, e.g. MAP(status%d.map):%s, is not a format.
         String effectivePattern = formatPattern;
-        if (effectivePattern.contains("%d")) {
-            if (!(state instanceof UnDefType) && !(state instanceof Number) && item != null) {
+        int formatStart = getFormatStart(formatPattern);
+        String format = formatPattern.substring(formatStart);
+        if (!(state instanceof UnDefType) && format.contains("%d")) {
+            if (!(state instanceof Number) && item != null) {
                 // States which do not provide a Number will be converted to DecimalType.
                 // e.g.: GroupItem can provide a count of items matching the active state
                 // for some group functions.
@@ -576,11 +579,11 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
 
             // for fraction digits in state we don't want to risk format exceptions,
             // so treat everything as floats:
-            effectivePattern = effectivePattern.replace("%d", "%.0f");
+            effectivePattern = formatPattern.substring(0, formatStart) + format.replace("%d", "%.0f");
         }
 
         // Determine the display value
-        String value = getDisplayValue(itemName, label, effectivePattern, state,
+        String value = getDisplayValue(itemName, effectivePattern, state,
                 stateDescription != null ? stateDescription.getOptions() : Collections.emptyList());
 
         // Build the final label by combining the base label and the formatted value
@@ -596,12 +599,13 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         return stripPatternFromLabel(label) + " [" + (value != null ? value : "-") + "]";
     }
 
-    private String getDisplayValue(String itemName, String label, String pattern, State state,
-            List<StateOption> options) {
+    private String getDisplayValue(String itemName, String pattern, State state, List<StateOption> options) {
         if (state instanceof UnDefType) {
             Matcher matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern);
             if (matcher.find()) {
-                return transform(label, "-");
+                // The transformation gets the undefined state itself, e.g. NULL, as for the display state of the item,
+                // so that a map can have an entry for it. The format part of the pattern, e.g. %.1f, may not accept it.
+                return transform(matcher, pattern, state.toString(), "-");
             }
             return formatUndefined(pattern);
         }
@@ -660,8 +664,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
             // updates. For a transformation, only the format part is cut, since a % in the script can look like a
             // format.
             if (item instanceof NumberItem numberItem && numberItem.getDimension() != null) {
-                Matcher transformation = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern);
-                int formatStart = transformation.find() ? transformation.start(3) : 0;
+                int formatStart = getFormatStart(pattern);
                 Matcher m = FORMAT_PATTERN.matcher(pattern);
                 m.region(formatStart, pattern.length());
                 int matcherEnd = formatStart;
@@ -688,6 +691,15 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
         }
 
         return pattern;
+    }
+
+    /*
+     * Returns where the format part of the pattern starts: after the transformation, if there is one, e.g. at %s in
+     * MAP(en.map):%s. A % in the function of a transformation can look like a format.
+     */
+    private static int getFormatStart(String pattern) {
+        Matcher transformation = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern);
+        return transformation.find() ? transformation.start(3) : 0;
     }
 
     private @Nullable String getFormatPattern(@Nullable String label) {
@@ -788,36 +800,43 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
      * check if there is a status value being displayed on the right side of the
      * label (the right side is signified by being enclosed in square brackets [].
      * If so, check if the value starts with the call to a transformation service
-     * (e.g. "[MAP(en.map):%s]") and execute the transformation in this case.
-     * If the value does not start with the call to a transformation service,
-     * we return the label with the mapped option value if provided (not null).
+     * (e.g. "[MAP(en.map):%s]") and execute the transformation in this case:
+     * its result replaces the part in brackets.
+     * Otherwise, the label is returned unchanged.
      */
-    private String transform(String label, @Nullable String transformFailbackValue) {
+    private String transformLabel(String label) {
         String formatPattern = getFormatPattern(label);
         if (formatPattern != null) {
             Matcher matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(formatPattern);
             if (matcher.find()) {
-                String type = matcher.group(1);
-                String function = matcher.group(2);
                 String value = matcher.group(3);
-                String failbackValue = transformFailbackValue != null ? transformFailbackValue : value;
-                try {
-                    String transformationResult = ItemDisplayStateUtil.transform(type, function, value);
-                    if (transformationResult != null) {
-                        return transformationResult;
-                    } else {
-                        logger.warn("Transformation of type {} did not return a valid result", type);
-                        return failbackValue;
-                    }
-                } catch (TransformationException e) {
-                    Throwable cause = e.getCause();
-                    logger.warn("Failed transforming the value '{}' with pattern '{}': {}", value, formatPattern,
-                            cause instanceof ScriptException ? cause.getMessage() : e.getMessage());
-                    return failbackValue;
-                }
+                return insertValueIntoLabel(label, transform(matcher, formatPattern, value, value));
             }
         }
         return label;
+    }
+
+    /*
+     * Executes the transformation that the matcher found in the pattern on the given value. The failback value is
+     * returned if the transformation fails or has no result.
+     */
+    private String transform(Matcher transformation, String pattern, String value, String failbackValue) {
+        String type = transformation.group(1);
+        String function = transformation.group(2);
+        try {
+            String transformationResult = ItemDisplayStateUtil.transform(type, function, value);
+            if (transformationResult != null) {
+                return transformationResult;
+            } else {
+                logger.warn("Transformation of type {} did not return a valid result", type);
+                return failbackValue;
+            }
+        } catch (TransformationException e) {
+            Throwable cause = e.getCause();
+            logger.warn("Failed transforming the value '{}' with pattern '{}': {}", value, pattern,
+                    cause instanceof ScriptException ? cause.getMessage() : e.getMessage());
+            return failbackValue;
+        }
     }
 
     @Override

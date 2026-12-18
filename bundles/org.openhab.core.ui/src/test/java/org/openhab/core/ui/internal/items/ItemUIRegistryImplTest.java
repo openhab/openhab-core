@@ -39,6 +39,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -225,6 +227,21 @@ public class ItemUIRegistryImplTest {
         when(bundleContextMock.getService(transformationServiceRefMock)).thenReturn(transformationServiceMock);
         transformationHelper = new TransformationHelper(bundleContextMock);
         transformationHelper.setTransformationService(transformationServiceRefMock);
+    }
+
+    /*
+     * Lets the transformation service map values like the MAP transformation without a default entry, which fails for
+     * a value that has no entry.
+     */
+    private void setupMap(Map<String, String> entries) throws TransformationException {
+        doAnswer(invocation -> {
+            String value = invocation.getArgument(1);
+            String target = entries.get(value);
+            if (target == null) {
+                throw new TransformationException("Target value not found in map for '" + value + "'");
+            }
+            return target;
+        }).when(transformationServiceMock).transform(anyString(), anyString());
     }
 
     private void setupSitemapFactoryMock() {
@@ -987,6 +1004,109 @@ public class ItemUIRegistryImplTest {
         when(item.getState()).thenReturn(UnDefType.UNDEF);
         String label = uiRegistry.getLabel(w);
         assertEquals("Memory [-]", label);
+    }
+
+    @Test
+    public void getLabelTransformationFromStateDescriptionWithNullState() throws TransformationException {
+        when(transformationServiceMock.transform(anyString(), anyString())).thenReturn(null);
+        when(itemMock.getLabel()).thenReturn("Memory");
+        when(itemMock.getState()).thenReturn(UnDefType.NULL);
+        when(itemMock.getStateDescription()).thenReturn(StateDescriptionFragmentBuilder.create()
+                .withPattern(TRANSFORMATION_PATTERN).build().toStateDescription());
+        assertEquals("Memory [-]", uiRegistry.getLabel(widgetMock));
+        verify(transformationServiceMock).transform(eq("echo %s"), anyString());
+    }
+
+    @Test
+    public void getLabelTransformationFromStateDescriptionWithUndefState() throws TransformationException {
+        when(transformationServiceMock.transform(anyString(), anyString())).thenReturn(null);
+        when(itemMock.getLabel()).thenReturn("Memory");
+        when(itemMock.getState()).thenReturn(UnDefType.UNDEF);
+        when(itemMock.getStateDescription()).thenReturn(StateDescriptionFragmentBuilder.create()
+                .withPattern(TRANSFORMATION_PATTERN).build().toStateDescription());
+        assertEquals("Memory [-]", uiRegistry.getLabel(widgetMock));
+        verify(transformationServiceMock).transform(eq("echo %s"), anyString());
+    }
+
+    @Test
+    public void getLabelTransformationResultFromStateDescriptionWithNullState() throws TransformationException {
+        when(transformationServiceMock.transform(eq("echo %s"), anyString())).thenReturn("unknown");
+        when(itemMock.getLabel()).thenReturn("Memory");
+        when(itemMock.getState()).thenReturn(UnDefType.NULL);
+        when(itemMock.getStateDescription()).thenReturn(StateDescriptionFragmentBuilder.create()
+                .withPattern(TRANSFORMATION_PATTERN).build().toStateDescription());
+        assertEquals("Memory [unknown]", uiRegistry.getLabel(widgetMock));
+    }
+
+    @ParameterizedTest
+    @EnumSource(UnDefType.class)
+    public void getLabelWidgetLabelTransformationOfUndefinedState(UnDefType state) throws TransformationException {
+        when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_PATTERN + "]");
+        when(itemMock.getState()).thenReturn(state);
+
+        setupMap(Map.of(state.toString(), "n/a"));
+        assertEquals("Memory [n/a]", uiRegistry.getLabel(widgetMock));
+
+        setupMap(Map.of());
+        assertEquals("Memory [-]", uiRegistry.getLabel(widgetMock));
+
+        verify(transformationServiceMock, times(2)).transform("echo %s", state.toString());
+        verifyNoMoreInteractions(transformationServiceMock);
+    }
+
+    @ParameterizedTest
+    @EnumSource(UnDefType.class)
+    public void getLabelStateDescriptionTransformationOfUndefinedState(UnDefType state) throws TransformationException {
+        when(itemMock.getLabel()).thenReturn("Memory");
+        when(itemMock.getState()).thenReturn(state);
+        when(itemMock.getStateDescription()).thenReturn(StateDescriptionFragmentBuilder.create()
+                .withPattern(TRANSFORMATION_PATTERN).build().toStateDescription());
+
+        setupMap(Map.of(state.toString(), "n/a"));
+        assertEquals("Memory [n/a]", uiRegistry.getLabel(widgetMock));
+
+        setupMap(Map.of());
+        assertEquals("Memory [-]", uiRegistry.getLabel(widgetMock));
+
+        verify(transformationServiceMock, times(2)).transform("echo %s", state.toString());
+        verifyNoMoreInteractions(transformationServiceMock);
+    }
+
+    @ParameterizedTest
+    @EnumSource(UnDefType.class)
+    public void getLabelTransformationOfUndefinedStateGetsFunctionUnchanged(UnDefType state)
+            throws TransformationException {
+        when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_TYPE + "(echo %d):%d]");
+        when(itemMock.getState()).thenReturn(state);
+
+        setupMap(Map.of(state.toString(), "n/a"));
+        assertEquals("Memory [n/a]", uiRegistry.getLabel(widgetMock));
+
+        verify(transformationServiceMock).transform("echo %d", state.toString());
+        verifyNoMoreInteractions(transformationServiceMock);
+    }
+
+    @Test
+    public void getLabelTransformationOfDefinedStateGetsFunctionUnchanged() throws TransformationException {
+        when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_TYPE + "(echo %d):%d]");
+        when(itemMock.getState()).thenReturn(new DecimalType(12.6));
+
+        assertEquals("Memory [transformed 13]", uiRegistry.getLabel(widgetMock));
+
+        verify(transformationServiceMock).transform("echo %d", "13");
+        verifyNoMoreInteractions(transformationServiceMock);
+    }
+
+    @Test
+    public void getLabelWidgetLabelWithTransformationWithoutItem() throws TransformationException {
+        when(widgetMock.getItem()).thenReturn(null);
+        when(widgetMock.getLabel()).thenReturn("Memory [" + TRANSFORMATION_TYPE + "(echo %s):bar]");
+        assertEquals("Memory [transformed bar]", uiRegistry.getLabel(widgetMock));
+        verify(transformationServiceMock).transform("echo %s", "bar");
+
+        // the value of the pattern is shown if the transformation is not available
+        when(widgetMock.getLabel()).thenReturn("Memory [FOO(echo %s):bar]");
+        assertEquals("Memory [bar]", uiRegistry.getLabel(widgetMock));
     }
 
     @Test
