@@ -731,7 +731,7 @@ public class PersistenceManagerTest {
     }
 
     @Test
-    public void storeTimeSeriesSchedulesForecastOnlyIfPreviousJobIsDone() {
+    public void storeTimeSeriesSchedulesForecastIfPreviousJobIsDoneOrOverdue() {
         List<ScheduledCompletableFuture<?>> futures = new ArrayList<>();
         TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
         manager.addPersistenceService(service);
@@ -764,7 +764,8 @@ public class PersistenceManagerTest {
 
         verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time2));
 
-        // an overdue job that is not done yet is still queued or running and must be kept
+        // an overdue job that is not done yet is still queued or running, it may have missed this time series. A new
+        // forecast must be scheduled, but the overdue job must not be cancelled
         ScheduledCompletableFuture<?> secondJob = futures.getLast();
         when(secondJob.getScheduledTime()).thenReturn(ZonedDateTime.now().minusSeconds(10));
 
@@ -773,7 +774,7 @@ public class PersistenceManagerTest {
         timeSeries3.add(time3, new StringType("three"));
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries3);
 
-        verify(schedulerMock, never()).at(any(SchedulerRunnable.class), eq(time3));
+        verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time3));
         verify(secondJob, never()).cancel(anyBoolean());
     }
 
