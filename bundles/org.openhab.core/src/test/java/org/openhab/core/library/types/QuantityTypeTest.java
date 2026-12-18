@@ -13,6 +13,7 @@
 package org.openhab.core.library.types;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.number.IsCloseTo.closeTo;
 import static org.hamcrest.number.OrderingComparison.lessThan;
@@ -42,6 +43,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -103,6 +105,62 @@ public class QuantityTypeTest {
         assertEquals(UnitDimension.NONE, dt0.getUnit().getDimension());
         dt0 = new QuantityType<>("2rad");
         assertEquals(UnitDimension.NONE, dt0.getUnit().getDimension());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "1 K*Qrad^5000", "1 K*Qrad^7000", "1 m/ppb^6500", "1 K*Qrad^33", "1 K·Qrad^-33",
+            "1 K/qrad^33", "1 K*Qrad**33", "1 K*Qrad³³", "1 K*Qrad²²²", "1 K*Qrad^2147483649", "1 K*Qrad^1:33",
+            "1 K*(Qrad³)^30", "1 K*((Qrad³)³)^4", "1 K/(qrad²)^16", "1 K*Qrad^4^4^4", "1 K*Qrad^4*10^4*10^4",
+            "1 K*Qrad^1000*1^10", "1 K*Qrad^32", "1 K*(Qrad*Qsr)^-17" })
+    @Timeout(10)
+    public void testUnitExponentsTooLarge(String value) {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new QuantityType<>(value));
+        assertThat(e.getMessage(), startsWith("Unit exponent"));
+    }
+
+    @Test
+    @Timeout(10)
+    public void testUnitExponentsWithinLimits() {
+        QuantityType<?> converted = new QuantityType<>("1 K*Qrad^31").toUnit(Units.KELVIN);
+        assertNotNull(converted);
+        assertEquals(0, BigDecimal.TEN.pow(930).compareTo(converted.toBigDecimal()));
+        converted = new QuantityType<>("1 (qrad²)^16").toUnit(Units.ONE);
+        assertNotNull(converted);
+        assertEquals(0, BigDecimal.ONE.movePointLeft(960).compareTo(converted.toBigDecimal()));
+        assertEquals(new QuantityType<>("1E90 K"), new QuantityType<>("1 K*Qrad³").toUnit(Units.KELVIN));
+        assertEquals(new QuantityType<>("1 m^32"), new QuantityType<>("1 m³²"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "1 m^-1", "1 kg·m/s²", "1 m³/h", "1 W/m²", "1 W/(m²·K)", "1 °C", "1 °F", "1 µg/m³",
+            "1 dBm", "1 kWh", "1 m**2", "1 Gbit/s", "1 l/min", "1 mm/h", "1 kg/m³", "1 kWh/m²", "1 J/(kg·K)" })
+    public void testValidUnits(String value) {
+        assertDoesNotThrow(() -> new QuantityType<>(value));
+    }
+
+    @Test
+    @Timeout(10)
+    public void testUnitTooLong() {
+        String longUnit = "1 K*rad" + "*999999999/999999998".repeat(190) + "^29";
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new QuantityType<>(longUnit));
+        assertThat(e.getMessage(), startsWith("Unit is too long"));
+        e = assertThrows(IllegalArgumentException.class, () -> new QuantityType<>("1 m" + "*10".repeat(34)));
+        assertThat(e.getMessage(), startsWith("Unit is too long"));
+
+        assertEquals(new QuantityType<>("1E33 m"), new QuantityType<>("1 m" + "*10".repeat(33)));
+    }
+
+    @Test
+    @Timeout(10)
+    public void testToUnitStringLimits() {
+        QuantityType<Temperature> temperature = new QuantityType<>("1 K");
+        assertThrows(IllegalArgumentException.class, () -> temperature.toUnit("K*Qrad^5000"));
+        assertThrows(IllegalArgumentException.class, () -> temperature.toUnit("K*(Qrad^30)^30"));
+        assertThrows(IllegalArgumentException.class, () -> temperature.toUnit("K*Qrad" + "*10".repeat(33)));
+        assertThrows(IllegalArgumentException.class, () -> temperature.toInvertibleUnit("K*Qrad^5000"));
+        assertThrows(IllegalArgumentException.class, () -> temperature.toUnitRelative("K*Qrad^5000"));
+
+        assertEquals(new QuantityType<>("1E-30 K*Qrad"), temperature.toUnit("K*Qrad"));
     }
 
     @ParameterizedTest

@@ -16,9 +16,12 @@ import static org.eclipse.jdt.annotation.Checks.requireNonNull;
 import static org.hamcrest.CoreMatchers.*;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.number.IsCloseTo.closeTo;
+import static org.hamcrest.number.OrderingComparison.greaterThan;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.openhab.core.library.unit.MetricPrefix.*;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 import javax.measure.Quantity;
@@ -32,11 +35,14 @@ import javax.measure.quantity.Temperature;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.openhab.core.library.dimension.Intensity;
 import org.openhab.core.library.unit.ImperialUnits;
 import org.openhab.core.library.unit.MetricPrefix;
 import org.openhab.core.library.unit.SIUnits;
 import org.openhab.core.library.unit.Units;
+
+import tech.units.indriya.AbstractUnit;
 
 /**
  * @author Henning Treu - Initial contribution
@@ -128,5 +134,50 @@ public class UnitUtilsTest {
         assertThat(UnitUtils.getDimensionName(Units.ONE), is(Dimensionless.class.getSimpleName()));
         assertThat(UnitUtils.getDimensionName(Units.PARTS_PER_MILLION), is(Dimensionless.class.getSimpleName()));
         assertThat(UnitUtils.getDimensionName(Units.PERCENT), is(Dimensionless.class.getSimpleName()));
+    }
+
+    @Test
+    @Timeout(10)
+    public void testParseUnitRejectsLargeExponents() {
+        assertNull(UnitUtils.parseUnit("K*Qrad^5000"));
+        assertNull(UnitUtils.parseUnit("%.1f K*Qrad^7000"));
+        assertNull(UnitUtils.parseUnit("m/ppb^6500"));
+        assertNull(UnitUtils.parseUnit("K*Qrad³³"));
+        assertNull(UnitUtils.parseUnit("K*(Qrad^30)^30"));
+        assertNull(UnitUtils.parseUnit("K*Qrad^4*10^4*10^4"));
+        assertNull(UnitUtils.parseUnit("m" + "*10".repeat(34)));
+
+        assertNotNull(UnitUtils.parseUnit("K*Qrad^31"));
+        assertNotNull(UnitUtils.parseUnit("%.1f K*(Qrad^15)^2"));
+        assertNotNull(UnitUtils.parseUnit("m" + "*10".repeat(33)));
+    }
+
+    @Test
+    public void testParseUnitAcceptsKnownUnits() {
+        List<Unit<?>> units = new ArrayList<>();
+        units.addAll(Units.getInstance().getUnits());
+        units.addAll(SIUnits.getInstance().getUnits());
+        units.addAll(ImperialUnits.getInstance().getUnits());
+        int checked = 0;
+        for (Unit<?> first : units) {
+            for (Unit<?> second : units) {
+                for (Unit<?> unit : List.of(first, first.multiply(second), first.divide(second),
+                        first.multiply(second).pow(2))) {
+                    String symbol = unit.toString();
+                    Unit<?> parsed;
+                    try {
+                        parsed = AbstractUnit.parse(symbol);
+                    } catch (RuntimeException e) {
+                        // not all units can be formatted to a string that parses again
+                        continue;
+                    }
+                    if (unit.equals(parsed)) {
+                        assertEquals(unit, UnitUtils.parseUnit(symbol), symbol);
+                        checked++;
+                    }
+                }
+            }
+        }
+        assertThat(checked, is(greaterThan(10000)));
     }
 }

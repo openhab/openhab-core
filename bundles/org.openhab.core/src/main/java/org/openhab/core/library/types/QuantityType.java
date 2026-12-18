@@ -46,6 +46,7 @@ import javax.measure.quantity.Dimensionless;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.internal.library.unit.UnitInitializer;
+import org.openhab.core.internal.library.unit.UnitSizeLimits;
 import org.openhab.core.items.events.ItemStateEvent;
 import org.openhab.core.library.unit.CurrencyUnits;
 import org.openhab.core.library.unit.ImperialUnits;
@@ -156,7 +157,8 @@ public class QuantityType<T extends Quantity<T>> extends Number
      * @param value the non null value representing a quantity with an optional unit.
      * @throws NumberFormatException when a quantity without a unit could not be parsed, or when the value or the number
      *             written without exponent would be longer than 10,000 characters
-     * @throws IllegalArgumentException when a quantity with a unit could not be parsed
+     * @throws IllegalArgumentException when a quantity with a unit could not be parsed, or when the unit is longer
+     *             than 100 characters or its exponents add up to more than 32
      */
     public QuantityType(String value) {
         this(value, Locale.ENGLISH);
@@ -170,7 +172,8 @@ public class QuantityType<T extends Quantity<T>> extends Number
      * @param locale the locale used to determine (decimal/grouping) separator characters.
      * @throws NumberFormatException when a quantity without a unit could not be parsed, or when the value or the number
      *             written without exponent would be longer than 10,000 characters
-     * @throws IllegalArgumentException when a quantity with a unit could not be parsed
+     * @throws IllegalArgumentException when a quantity with a unit could not be parsed, or when the unit is longer
+     *             than 100 characters or its exponents add up to more than 32
      */
     @SuppressWarnings("unchecked")
     public QuantityType(String value, Locale locale) {
@@ -198,14 +201,17 @@ public class QuantityType<T extends Quantity<T>> extends Number
                     .setNumberFormat(NumberFormat.getInstance(locale)).setUnitFormat(unitFormat)
                     .setLocaleSensitive(true).build();
             ParsePosition position = new ParsePosition(0);
+            UnitSizeLimits.checkUnitString(formatted.substring(formatted.indexOf(' ') + 1));
             try {
                 Quantity<T> absoluteQuantity = (Quantity<T>) quantityFormat.parse(formatted, position);
-                Unit<T> unit = absoluteQuantity.getUnit();
+                Unit<T> unit = UnitSizeLimits.checkUnit(absoluteQuantity.getUnit());
                 if (position.getErrorIndex() != -1 || (position.getIndex() < value.length())) {
                     // The position is now at the end of the parsed number. Because it does not always fully
                     // parse the whole number, an exception is thrown if the remaining string cannot be
                     // parsed to a unit that equals the parsed unit.
-                    if (!unit.equals(unitFormat.parse(value.substring(position.getIndex()).trim()))) {
+                    String remainder = value.substring(position.getIndex()).trim();
+                    UnitSizeLimits.checkUnitString(remainder);
+                    if (!unit.equals(unitFormat.parse(remainder))) {
                         throw new IllegalArgumentException("Invalid Quantity value: " + value);
                     }
                 }
@@ -282,7 +288,8 @@ public class QuantityType<T extends Quantity<T>> extends Number
      * @return a new {@link QuantityType}
      * @throws NumberFormatException when a quantity without a unit could not be parsed, or when the value or the number
      *             written without exponent would be longer than 10,000 characters
-     * @throws IllegalArgumentException when a quantity with a unit could not be parsed
+     * @throws IllegalArgumentException when a quantity with a unit could not be parsed, or when the unit is longer
+     *             than 100 characters or its exponents add up to more than 32
      */
     public static QuantityType<? extends Quantity<?>> valueOf(String value) {
         return new QuantityType<>(value);
@@ -365,7 +372,7 @@ public class QuantityType<T extends Quantity<T>> extends Number
 
     @SuppressWarnings("unchecked")
     public @Nullable QuantityType<T> toUnit(String targetUnit) {
-        Unit<T> unit = (Unit<T>) AbstractUnit.parse(targetUnit);
+        Unit<T> unit = (Unit<T>) parseUnit(targetUnit);
         if (unit != null) {
             return toUnit(unit);
         }
@@ -405,7 +412,7 @@ public class QuantityType<T extends Quantity<T>> extends Number
     }
 
     public @Nullable QuantityType<?> toInvertibleUnit(String targetUnit) {
-        Unit<?> unit = AbstractUnit.parse(targetUnit);
+        Unit<?> unit = parseUnit(targetUnit);
         if (unit != null) {
             return toInvertibleUnit(unit);
         }
@@ -437,12 +444,18 @@ public class QuantityType<T extends Quantity<T>> extends Number
     }
 
     public @Nullable QuantityType<T> toUnitRelative(String targetUnit) {
-        Unit<T> unit = (Unit<T>) AbstractUnit.parse(targetUnit);
+        Unit<T> unit = (Unit<T>) parseUnit(targetUnit);
         if (unit != null) {
             return toUnitRelative(unit);
         }
 
         return null;
+    }
+
+    private static @Nullable Unit<?> parseUnit(String unit) {
+        UnitSizeLimits.checkUnitString(unit);
+        Unit<?> parsedUnit = AbstractUnit.parse(unit);
+        return parsedUnit == null ? null : UnitSizeLimits.checkUnit(parsedUnit);
     }
 
     public BigDecimal toBigDecimal() {

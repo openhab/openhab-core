@@ -277,7 +277,9 @@ public class ActionInputsHelper {
                             // not a plain number, so parse it with its unit
                         }
                     }
-                    return new QuantityType<>(valueString);
+                    QuantityType<?> quantity = new QuantityType<>(valueString);
+                    checkDimension(quantity, matcher.group("dimension"));
+                    return quantity;
                 } else {
                     return switch (input.getType()) {
                         case "boolean", "java.lang.Boolean" -> Boolean.valueOf(valueString.toLowerCase());
@@ -335,6 +337,15 @@ public class ActionInputsHelper {
         } catch (IllegalArgumentException | DateTimeParseException e) {
             throw new IllegalArgumentException("Input parameter '" + input.getName() + "': converting value '"
                     + argument.toString() + "' into type " + input.getType() + " failed!");
+        }
+    }
+
+    private void checkDimension(QuantityType<?> quantity, String dimensionName) throws IllegalArgumentException {
+        Class<? extends Quantity<?>> dimension = UnitUtils.parseDimension(dimensionName);
+        if (dimension != null
+                && !quantity.getUnit().isCompatible(unitProvider.getUnit((Class<? extends Quantity>) dimension))) {
+            throw new IllegalArgumentException(
+                    "Unit " + quantity.getUnit() + " is not compatible with dimension " + dimensionName);
         }
     }
 

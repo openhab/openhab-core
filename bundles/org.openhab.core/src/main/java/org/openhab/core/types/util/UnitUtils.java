@@ -32,6 +32,7 @@ import javax.measure.spi.SystemOfUnits;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.internal.library.unit.UnitInitializer;
+import org.openhab.core.internal.library.unit.UnitSizeLimits;
 import org.openhab.core.library.unit.CurrencyUnits;
 import org.openhab.core.library.unit.ImperialUnits;
 import org.openhab.core.library.unit.SIUnits;
@@ -151,7 +152,8 @@ public class UnitUtils {
      * °C" for °C).
      *
      * @param pattern the string to extract the unit symbol from
-     * @return the unit symbol extracted from the string or {@code null} if no unit could be parsed
+     * @return the unit symbol extracted from the string or {@code null} if no unit could be parsed, or if the unit is
+     *         longer than 100 characters or its exponents add up to more than 32
      *
      */
     public static @Nullable Unit<?> parseUnit(@Nullable String pattern) {
@@ -170,8 +172,9 @@ public class UnitUtils {
                 return Units.PERCENT;
             }
             try {
+                UnitSizeLimits.checkUnitString(unitSymbol);
                 Quantity<?> quantity = Quantities.getQuantity("1 " + unitSymbol);
-                return quantity.getUnit();
+                return UnitSizeLimits.checkUnit(quantity.getUnit());
             } catch (IllegalArgumentException | MeasurementParseException e) {
                 // we expect this exception in case the extracted string does not match any known unit
                 LOGGER.debug("Unknown unit from pattern: {}", unitSymbol);

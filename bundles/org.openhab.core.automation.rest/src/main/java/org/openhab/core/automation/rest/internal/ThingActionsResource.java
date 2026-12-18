@@ -270,11 +270,11 @@ public class ThingActionsResource implements RESTResource {
             Map<String, @Nullable Object> returnValue = Objects.requireNonNullElse(
                     handler.execute(actionInputsHelper.mapSerializedInputsToActionInputs(actionType, actionInputs)),
                     Map.of());
-            moduleHandlerFactory.ungetHandler(action, ruleUID, handler);
             return Response.ok(returnValue).build();
         } catch (Exception e) {
-            moduleHandlerFactory.ungetHandler(action, ruleUID, handler);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(e).build();
+        } finally {
+            moduleHandlerFactory.ungetHandler(action, ruleUID, handler);
         }
     }
 

@@ -14,9 +14,11 @@ package org.openhab.core.automation.rest.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -48,11 +50,12 @@ import jakarta.ws.rs.core.Response;
 
 /**
  * Tests for {@link ThingActionsResource} - verifies the regular expression used in the REST path template for
- * executing thing actions, i.e. the accepted forms of an action UID, and that only actions of the given thing are
- * executed.
+ * executing thing actions, i.e. the accepted forms of an action UID, that only actions of the given thing are
+ * executed and that the action handler is released afterwards.
  *
  * @author Kai Kreuzer - Initial contribution
  * @author Dan Cunningham - Tests that only actions of the given thing are executed
+ * @author Florian Hotze - Tests that the action handler is released
  */
 @NonNullByDefault
 public class ThingActionsResourceTest {
@@ -100,6 +103,32 @@ public class ThingActionsResourceTest {
 
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
         assertEquals(Map.of("result", "pong"), response.getEntity());
+    }
+
+    @Test
+    public void shouldReleaseHandlerAfterExecution() {
+        resource.executeThingAction(THING_UID, thingActionTypeUid, null, Map.of());
+
+        verify(moduleHandlerFactoryMock).ungetHandler(any(), anyString(), eq(actionHandlerMock));
+    }
+
+    @Test
+    public void shouldReleaseHandlerWhenExecutionFails() {
+        when(actionHandlerMock.execute(any())).thenThrow(new IllegalStateException("failed"));
+
+        Response response = resource.executeThingAction(THING_UID, thingActionTypeUid, null, Map.of());
+
+        assertEquals(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode(), response.getStatus());
+        verify(moduleHandlerFactoryMock).ungetHandler(any(), anyString(), eq(actionHandlerMock));
+    }
+
+    @Test
+    public void shouldReleaseHandlerWhenExecutionThrowsError() {
+        when(actionHandlerMock.execute(any())).thenThrow(new StackOverflowError());
+
+        assertThrows(StackOverflowError.class,
+                () -> resource.executeThingAction(THING_UID, thingActionTypeUid, null, Map.of()));
+        verify(moduleHandlerFactoryMock).ungetHandler(any(), anyString(), eq(actionHandlerMock));
     }
 
     @Test
