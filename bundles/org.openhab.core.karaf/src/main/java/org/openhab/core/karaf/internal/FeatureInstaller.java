@@ -150,7 +150,8 @@ public class FeatureInstaller implements ConfigurationListener {
         }
     }
 
-    private void syncConfiguration() {
+    // package-private for testing, the scheduled job only runs once a minute
+    void syncConfiguration() {
         logger.debug("Running scheduled sync job");
         try {
             Dictionary<String, Object> cfg = configurationAdmin.getConfiguration(ADDONS_PID).getProperties();
@@ -431,6 +432,7 @@ public class FeatureInstaller implements ConfigurationListener {
                             .filter(name -> anyMatchingFeature(features, withName(name))).forEach(currentAddons::add);
                 } catch (Exception e) {
                     logger.error("Failed retrieving features: {}", e.getMessage(), debugException(e));
+                    configMapCache = null; // make sure we retry the installation
                 }
             }
         }

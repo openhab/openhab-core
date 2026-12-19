@@ -337,6 +337,30 @@ public class FeatureInstallerTest {
     }
 
     @Test
+    public void installationIsRetriedIfInstalledFeaturesCannotBeListed() throws Exception {
+        Configuration addonsConfig = mock(Configuration.class);
+        when(addonsConfig.getProperties()).thenReturn(new Hashtable<>(Map.of("binding", "good1")));
+        when(configurationAdmin.getConfiguration("org.openhab.addons")).thenReturn(addonsConfig);
+        listingFails = true;
+
+        startInstaller("good1");
+        verify(featuresService, timeout(TIMEOUT_MS)).listInstalledFeatures();
+        listingFails = false;
+
+        // the first pass may still be finishing, so repeat the scheduled sync until the add-on is requested
+        FeatureInstaller installer = Objects.requireNonNull(this.installer);
+        long deadline = System.currentTimeMillis() + TIMEOUT_MS;
+        while (installRequests.isEmpty() && System.currentTimeMillis() < deadline) {
+            installer.syncConfiguration();
+            Thread.sleep(50);
+        }
+
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        assertEquals(List.of(Set.of(GOOD_1)), installRequests);
+        assertEquals(Set.of(GOOD_1), installedEvents());
+    }
+
+    @Test
     public void configuredDependencyStaysWhenTheAddonDependingOnItIsRemoved() throws Exception {
         startInstaller("withdep");
         awaitEvent(WITH_DEP, "installed");
