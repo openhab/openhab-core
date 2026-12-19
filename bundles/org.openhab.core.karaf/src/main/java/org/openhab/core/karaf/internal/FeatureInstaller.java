@@ -404,6 +404,7 @@ public class FeatureInstaller implements ConfigurationListener {
             if (configValue instanceof String addonString) {
                 try {
                     Feature[] features = featuresService.listInstalledFeatures();
+                    Feature[] requiredFeatures = featuresService.listRequiredFeatures();
                     String typePrefix = PREFIX + type + "-";
                     Set<String> configFeatureNames = Arrays.stream(addonString.split(",")) //
                             .map(String::strip) //
@@ -412,12 +413,11 @@ public class FeatureInstaller implements ConfigurationListener {
                             .collect(Collectors.toSet());
 
                     for (String name : configFeatureNames) {
-                        Feature feature = featuresService.getFeature(name);
-                        if (feature != null) {
+                        if (featuresService.getFeature(name) != null) {
                             targetAddons.add(name);
                             // Karaf also lists features as installed that only another add-on depends on, and
                             // removes them together with that add-on; installing them makes them stay
-                            if (!featuresService.isRequired(feature)) {
+                            if (!anyMatchingFeature(requiredFeatures, withName(name))) {
                                 installAddons.add(name);
                             }
                         } else {
