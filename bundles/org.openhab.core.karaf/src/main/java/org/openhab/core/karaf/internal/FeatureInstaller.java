@@ -412,9 +412,12 @@ public class FeatureInstaller implements ConfigurationListener {
                             .collect(Collectors.toSet());
 
                     for (String name : configFeatureNames) {
-                        if (featuresService.getFeature(name) != null) {
+                        Feature feature = featuresService.getFeature(name);
+                        if (feature != null) {
                             targetAddons.add(name);
-                            if (!anyMatchingFeature(features, withName(name))) {
+                            // Karaf also lists features as installed that only another add-on depends on, and
+                            // removes them together with that add-on; installing them makes them stay
+                            if (!featuresService.isRequired(feature)) {
                                 installAddons.add(name);
                             }
                         } else {
