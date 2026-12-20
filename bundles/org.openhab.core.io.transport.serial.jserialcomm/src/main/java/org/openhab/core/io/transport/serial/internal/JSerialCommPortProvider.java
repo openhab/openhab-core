@@ -45,7 +45,9 @@ public class JSerialCommPortProvider implements SerialPortProvider {
         String portPathAsString = port.getPath();
         try {
             SerialPort sp = SerialPort.getCommPort(portPathAsString);
-            if (!portExists(sp)) {
+            @Nullable
+            String osName = System.getProperty("os.name");
+            if (!portExists(osName != null ? osName : "", sp)) {
                 logger.debug("No SerialPortIdentifier found for: {}", portPathAsString);
                 return null;
             }
@@ -73,13 +75,28 @@ public class JSerialCommPortProvider implements SerialPortProvider {
      * On Windows {@link SerialPort#getCommPort(String)} does not check that the port exists, so a nonexistent port
      * descriptor results in a port object that can never be opened. On all other platforms a nonexistent port already
      * fails during port creation.
+     *
+     * @param osName the value of the {@code os.name} system property
+     * @param sp the serial port to check
+     * @return true if the port exists or the existence is guaranteed by the platform
      */
-    private static boolean portExists(final SerialPort sp) {
-        if (!"Windows".equals(System.getProperty("os.name", ""))) {
+    static boolean portExists(final String osName, final SerialPort sp) {
+        if (!isWindows(osName)) {
             return true;
         }
         final String portName = PortNameUtil.getSystemPortName(sp);
         return Arrays.stream(SerialPort.getCommPorts())
                 .anyMatch(existing -> portName.equals(PortNameUtil.getSystemPortName(existing)));
+    }
+
+    /**
+     * Checks whether the given value of the {@code os.name} system property denotes a Windows system.
+     *
+     * @param osName the value of the {@code os.name} system property
+     * @return true if the property denotes a Windows system
+     */
+    static boolean isWindows(final String osName) {
+        // os.name contains versioned names on Windows (e.g. "Windows 10")
+        return osName.startsWith("Windows");
     }
 }

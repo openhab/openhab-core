@@ -27,8 +27,9 @@ import org.slf4j.LoggerFactory;
  * Specific serial port identifier implementation.
  *
  * <p>
- * jSerialComm does not track ownership of ports. Ownership is therefore tracked per native port in a shared registry so
- * that all identifier instances of the same port report a consistent state.
+ * jSerialComm does not track ownership of ports, and every port lookup creates a new jSerialComm port object. Ownership
+ * is therefore tracked per port name in a shared registry so that all identifier instances of the same port report a
+ * consistent state.
  *
  * @author Chaz Kettleson - Initial contribution
  */
@@ -37,8 +38,8 @@ public class SerialPortIdentifierImpl implements SerialPortIdentifier {
 
     private static final int OPEN_RETRY_DELAY_MS = 100;
 
-    // Tracks the open port, its owner and the port instance that opened it, per native serial port.
-    private static final Map<com.fazecast.jSerialComm.SerialPort, OpenPort> OPEN_PORTS = new ConcurrentHashMap<>();
+    // Tracks the open port, its owner and the port instance that opened it, per port name.
+    private static final Map<String, OpenPort> OPEN_PORTS = new ConcurrentHashMap<>();
 
     private final Logger logger = LoggerFactory.getLogger(SerialPortIdentifierImpl.class);
 
@@ -67,41 +68,43 @@ public class SerialPortIdentifierImpl implements SerialPortIdentifier {
      */
     @Override
     public synchronized SerialPort open(final String owner, final int timeout) throws PortInUseException {
-        final OpenPort current = OPEN_PORTS.get(id);
+        final String name = getName();
+        final OpenPort current = OPEN_PORTS.get(name);
         if (current != null) {
-            logger.debug("Port {} is already open by {}", getName(), current.owner());
-            throw new PortInUseException(new Exception("Port is already open: " + getName()));
+            logger.debug("Port {} is already open by {}", name, current.owner());
+            throw new PortInUseException(new Exception("Port is already open: " + name));
         }
         final long deadline = System.currentTimeMillis() + Math.max(0, timeout);
         while (!id.openPort()) {
             if (System.currentTimeMillis() >= deadline) {
-                logger.debug("Could not open port {} within {} ms", getName(), timeout);
-                throw new PortInUseException(new Exception("Could not open port: " + getName()));
+                logger.debug("Could not open port {} within {} ms", name, timeout);
+                throw new PortInUseException(new Exception("Could not open port: " + name));
             }
             try {
                 Thread.sleep(OPEN_RETRY_DELAY_MS);
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new PortInUseException(new Exception("Interrupted while opening port: " + getName(), e));
+                throw new PortInUseException(new Exception("Interrupted while opening port: " + name, e));
             }
         }
         final SerialPort port = new SerialPortImpl(id, this);
         final OpenPort opened = new OpenPort(owner, port);
-        if (OPEN_PORTS.putIfAbsent(id, opened) != null) {
+        if (OPEN_PORTS.putIfAbsent(name, opened) != null) {
+            // The port was opened by another identifier meanwhile; close the native port this identifier opened.
             port.close();
-            throw new PortInUseException(new Exception("Port is already open: " + getName()));
+            throw new PortInUseException(new Exception("Port is already open: " + name));
         }
         return port;
     }
 
     @Override
     public boolean isCurrentlyOwned() {
-        return OPEN_PORTS.containsKey(id);
+        return OPEN_PORTS.containsKey(getName());
     }
 
     @Override
     public @Nullable String getCurrentOwner() {
-        final OpenPort current = OPEN_PORTS.get(id);
+        final OpenPort current = OPEN_PORTS.get(getName());
         return current != null ? current.owner() : null;
     }
 
@@ -112,7 +115,7 @@ public class SerialPortIdentifierImpl implements SerialPortIdentifier {
     // The identity comparison is intentional: only the very port instance that opened the port may release it.
     @SuppressWarnings("PMD.CompareObjectsWithEquals")
     void releaseOwnership(final SerialPort port) {
-        OPEN_PORTS.computeIfPresent(id, (nativePort, current) -> current.port() == port ? null : current);
+        OPEN_PORTS.computeIfPresent(getName(), (name, current) -> current.port() == port ? null : current);
     }
 
     private record OpenPort(String owner, SerialPort port) {

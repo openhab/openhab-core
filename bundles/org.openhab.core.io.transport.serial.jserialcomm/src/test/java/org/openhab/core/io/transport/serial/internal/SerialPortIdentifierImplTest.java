@@ -16,7 +16,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.io.transport.serial.PortInUseException;
 import org.openhab.core.io.transport.serial.SerialPort;
@@ -31,13 +33,29 @@ public class SerialPortIdentifierImplTest {
 
     private final com.fazecast.jSerialComm.SerialPort port = mock(com.fazecast.jSerialComm.SerialPort.class);
 
+    // Unique port name so that the static ownership registry does not interfere between tests
+    private final String portName = "/dev/ttyUSB-" + System.identityHashCode(port);
+
+    private @Nullable SerialPort openedPort;
+
+    @BeforeEach
+    public void setUp() {
+        when(port.getSystemPortPath()).thenReturn(portName);
+    }
+
     @AfterEach
     public void tearDown() throws Exception {
         // Release any port that is still open so that the next test starts with a clean state
-        SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
-        if (identifier.isCurrentlyOwned()) {
-            new SerialPortImpl(port, identifier).close();
+        if (openedPort != null) {
+            openedPort.close();
+            openedPort = null;
         }
+    }
+
+    private SerialPort open(final String owner, final int timeout) throws PortInUseException {
+        final SerialPort serialPort = new SerialPortIdentifierImpl(port).open(owner, timeout);
+        openedPort = serialPort;
+        return serialPort;
     }
 
     @Test
@@ -46,7 +64,7 @@ public class SerialPortIdentifierImplTest {
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
         assertFalse(identifier.isCurrentlyOwned());
         assertNull(identifier.getCurrentOwner());
-        SerialPort serialPort = identifier.open("owner", 1000);
+        SerialPort serialPort = open("owner", 1000);
         assertEquals("owner", identifier.getCurrentOwner());
         assertTrue(identifier.isCurrentlyOwned());
         serialPort.close();
@@ -58,26 +76,33 @@ public class SerialPortIdentifierImplTest {
     public void secondOpenIsRejected() throws Exception {
         when(port.openPort()).thenReturn(true);
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
-        SerialPort serialPort = identifier.open("owner", 1000);
+        SerialPort serialPort = open("owner", 1000);
         try {
             assertThrows(PortInUseException.class, () -> identifier.open("other", 0));
         } finally {
             serialPort.close();
         }
         // The port can be opened again after it was closed
-        assertDoesNotThrow(() -> identifier.open("other", 0).close());
+        assertDoesNotThrow(() -> open("other", 0).close());
     }
 
     @Test
     public void ownershipIsSharedBetweenIdentifiersOfTheSamePort() throws Exception {
+        // Each port lookup creates a new jSerialComm port object, so the identifiers must be based on
+        // distinct objects to reflect real usage
+        final com.fazecast.jSerialComm.SerialPort otherNativePort = mock(com.fazecast.jSerialComm.SerialPort.class);
         when(port.openPort()).thenReturn(true);
+        when(otherNativePort.getSystemPortPath()).thenReturn(portName);
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
-        SerialPortIdentifierImpl otherIdentifier = new SerialPortIdentifierImpl(port);
+        SerialPortIdentifierImpl otherIdentifier = new SerialPortIdentifierImpl(otherNativePort);
         SerialPort serialPort = identifier.open("owner", 1000);
+        openedPort = serialPort;
         try {
             assertTrue(otherIdentifier.isCurrentlyOwned());
             assertEquals("owner", otherIdentifier.getCurrentOwner());
+            // The second open fails without even trying to open the native port
             assertThrows(PortInUseException.class, () -> otherIdentifier.open("other", 0));
+            verify(otherNativePort, never()).openPort();
         } finally {
             serialPort.close();
         }
@@ -117,7 +142,7 @@ public class SerialPortIdentifierImplTest {
     public void repeatedCloseIsNoOp() throws Exception {
         when(port.openPort()).thenReturn(true);
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
-        SerialPort serialPort = identifier.open("owner", 1000);
+        SerialPort serialPort = open("owner", 1000);
         serialPort.close();
         serialPort.close();
         assertFalse(identifier.isCurrentlyOwned());

@@ -84,4 +84,61 @@ public class JSerialCommPortProviderTest {
             assertEquals("/dev/ttyUSB0", identifiers.get(0).getName());
         }
     }
+
+    @Test
+    public void portExistsOnWindowsReturnsTrueForExistingPort() {
+        try (MockedStatic<com.fazecast.jSerialComm.SerialPort> mocked = mockStatic(
+                com.fazecast.jSerialComm.SerialPort.class)) {
+            com.fazecast.jSerialComm.SerialPort sp = mock(com.fazecast.jSerialComm.SerialPort.class);
+            when(sp.getSystemPortName()).thenReturn("COM5");
+            com.fazecast.jSerialComm.SerialPort existing = mock(com.fazecast.jSerialComm.SerialPort.class);
+            when(existing.getSystemPortName()).thenReturn("COM5");
+            mocked.when(com.fazecast.jSerialComm.SerialPort::getCommPorts)
+                    .thenReturn(new com.fazecast.jSerialComm.SerialPort[] { existing });
+            // Versioned Windows names must be recognized
+            assertTrue(JSerialCommPortProvider.portExists("Windows 10", sp));
+            assertTrue(JSerialCommPortProvider.portExists("Windows 11", sp));
+            assertTrue(JSerialCommPortProvider.portExists("Windows Server 2022", sp));
+        }
+    }
+
+    @Test
+    public void portExistsOnWindowsReturnsFalseForNonExistingPort() {
+        try (MockedStatic<com.fazecast.jSerialComm.SerialPort> mocked = mockStatic(
+                com.fazecast.jSerialComm.SerialPort.class)) {
+            com.fazecast.jSerialComm.SerialPort sp = mock(com.fazecast.jSerialComm.SerialPort.class);
+            when(sp.getSystemPortName()).thenReturn("COM9999");
+            com.fazecast.jSerialComm.SerialPort existing = mock(com.fazecast.jSerialComm.SerialPort.class);
+            when(existing.getSystemPortName()).thenReturn("COM5");
+            mocked.when(com.fazecast.jSerialComm.SerialPort::getCommPorts)
+                    .thenReturn(new com.fazecast.jSerialComm.SerialPort[] { existing });
+            assertFalse(JSerialCommPortProvider.portExists("Windows 10", sp));
+            assertFalse(JSerialCommPortProvider.portExists("Windows 11", sp));
+        }
+    }
+
+    @Test
+    public void portExistsDetectsWindowsNames() {
+        assertTrue(JSerialCommPortProvider.isWindows("Windows"));
+        assertTrue(JSerialCommPortProvider.isWindows("Windows 10"));
+        assertTrue(JSerialCommPortProvider.isWindows("Windows 11"));
+        assertFalse(JSerialCommPortProvider.isWindows("Linux"));
+        assertFalse(JSerialCommPortProvider.isWindows("Mac OS X"));
+        assertFalse(JSerialCommPortProvider.isWindows(""));
+    }
+
+    @Test
+    public void portExistsOnNonWindowsAssumesExistence() {
+        // Non-Windows platforms already fail during port creation, so no existence check is required
+        try (MockedStatic<com.fazecast.jSerialComm.SerialPort> mocked = mockStatic(
+                com.fazecast.jSerialComm.SerialPort.class)) {
+            mocked.when(com.fazecast.jSerialComm.SerialPort::getCommPorts)
+                    .thenReturn(new com.fazecast.jSerialComm.SerialPort[0]);
+            com.fazecast.jSerialComm.SerialPort sp = mock(com.fazecast.jSerialComm.SerialPort.class);
+            when(sp.getSystemPortName()).thenReturn("/dev/ttyUSB0");
+            assertTrue(JSerialCommPortProvider.portExists("Linux", sp));
+            assertTrue(JSerialCommPortProvider.portExists("Mac OS X", sp));
+            assertTrue(JSerialCommPortProvider.portExists("", sp));
+        }
+    }
 }
