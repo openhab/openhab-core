@@ -45,6 +45,10 @@ public class JSerialCommPortProvider implements SerialPortProvider {
         String portPathAsString = port.getPath();
         try {
             SerialPort sp = SerialPort.getCommPort(portPathAsString);
+            if (!portExists(sp)) {
+                logger.debug("No SerialPortIdentifier found for: {}", portPathAsString);
+                return null;
+            }
             return new SerialPortIdentifierImpl(sp);
         } catch (SerialPortInvalidPortException e) {
             logger.debug("No SerialPortIdentifier found for: {}", portPathAsString, e);
@@ -60,5 +64,22 @@ public class JSerialCommPortProvider implements SerialPortProvider {
     @Override
     public Stream<SerialPortIdentifier> getSerialPortIdentifiers() {
         return Arrays.stream(SerialPort.getCommPorts()).map(sid -> new SerialPortIdentifierImpl(sid));
+    }
+
+    /**
+     * Checks whether the port is a known system port.
+     *
+     * <p>
+     * On Windows {@link SerialPort#getCommPort(String)} does not check that the port exists, so a nonexistent port
+     * descriptor results in a port object that can never be opened. On all other platforms a nonexistent port already
+     * fails during port creation.
+     */
+    private static boolean portExists(final SerialPort sp) {
+        if (!"Windows".equals(System.getProperty("os.name", ""))) {
+            return true;
+        }
+        final String portName = PortNameUtil.getSystemPortName(sp);
+        return Arrays.stream(SerialPort.getCommPorts())
+                .anyMatch(existing -> portName.equals(PortNameUtil.getSystemPortName(existing)));
     }
 }

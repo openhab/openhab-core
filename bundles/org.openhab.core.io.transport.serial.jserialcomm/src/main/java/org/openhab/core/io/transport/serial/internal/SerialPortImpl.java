@@ -12,9 +12,11 @@
  */
 package org.openhab.core.io.transport.serial.internal;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.List;
 import java.util.TooManyListenersException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -39,6 +41,7 @@ public class SerialPortImpl implements SerialPort {
     private final Logger logger = LoggerFactory.getLogger(SerialPortImpl.class);
 
     private final com.fazecast.jSerialComm.SerialPort sp;
+    private final SerialPortIdentifierImpl identifier;
 
     private final ListenerDataListener dataListener = new ListenerDataListener();
 
@@ -53,26 +56,54 @@ public class SerialPortImpl implements SerialPort {
     private boolean notifyOnRingIndicator;
     private boolean notifyOnCarrierDetect;
 
-    private @Nullable SerialPortEventListener eventListener;
+    private @Nullable volatile SerialPortEventListener eventListener;
+
+    private volatile boolean closed;
+
+    // Guards the listener lifecycle. The listener methods of this port join the native jSerialComm event thread
+    // (while removing the listener or closing the port), so an event callback must not call them again: like
+    // jSerialComm itself requires, a callback should buffer events and process them on a separate thread.
+    private final Object listenerLock = new Object();
 
     /**
      * Constructor.
      *
      * @param sp the underlying serial port implementation
+     * @param identifier the identifier this port was opened through
      */
-    public SerialPortImpl(final com.fazecast.jSerialComm.SerialPort sp) {
+    public SerialPortImpl(final com.fazecast.jSerialComm.SerialPort sp, final SerialPortIdentifierImpl identifier) {
         this.sp = sp;
+        this.identifier = identifier;
+        initializeReceiveTimeout();
     }
 
     @Override
     public void close() {
-        sp.closePort();
+        synchronized (listenerLock) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            eventListener = null;
+            // Removing the listener during closure keeps the native registration from restarting on a later reopen
+            // of the port and from delivering stale events to this closed port.
+            sp.removeDataListener();
+            sp.closePort();
+        }
+        identifier.releaseOwnership(this);
     }
 
     @Override
-    public void setSerialPortParams(int baudrate, int dataBits, int stopBits, int parity)
+    public void setSerialPortParams(final int baudrate, final int dataBits, final int stopBits, final int parity)
             throws UnsupportedCommOperationException {
-        if (!sp.setComPortParameters(baudrate, dataBits, stopBits, parity)) {
+        if (stopBits != STOPBITS_1 && stopBits != STOPBITS_2 && stopBits != STOPBITS_1_5) {
+            throw new UnsupportedCommOperationException();
+        }
+        if (parity < PARITY_NONE || parity > PARITY_SPACE) {
+            throw new UnsupportedCommOperationException();
+        }
+        if (!sp.setComPortParameters(baudrate, dataBits, toJSerialCommStopBits(stopBits),
+                toJSerialCommParity(parity))) {
             throw new UnsupportedCommOperationException();
         }
     }
@@ -89,7 +120,12 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public int getStopBits() {
-        return sp.getNumStopBits();
+        return switch (sp.getNumStopBits()) {
+            case com.fazecast.jSerialComm.SerialPort.ONE_STOP_BIT -> STOPBITS_1;
+            case com.fazecast.jSerialComm.SerialPort.TWO_STOP_BITS -> STOPBITS_2;
+            case com.fazecast.jSerialComm.SerialPort.ONE_POINT_FIVE_STOP_BITS -> STOPBITS_1_5;
+            default -> STOPBITS_1;
+        };
     }
 
     @Override
@@ -106,11 +142,38 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public @Nullable InputStream getInputStream() throws IOException {
-        return sp.getInputStream();
+        if (closed) {
+            return null;
+        }
+        final InputStream jSerialCommInputStream = sp.getInputStream();
+        // jSerialComm reports a read timeout as an exception. Translate the timeout into a completed read as
+        // expected from the openHAB API.
+        return new FilteredInputStream(jSerialCommInputStream) {
+            @Override
+            public int read() throws IOException {
+                try {
+                    return super.read();
+                } catch (com.fazecast.jSerialComm.SerialPortTimeoutException e) {
+                    return -1;
+                }
+            }
+
+            @Override
+            public int read(byte @Nullable [] b, int off, int len) throws IOException {
+                try {
+                    return super.read(b, off, len);
+                } catch (com.fazecast.jSerialComm.SerialPortTimeoutException e) {
+                    return 0;
+                }
+            }
+        };
     }
 
     @Override
     public @Nullable OutputStream getOutputStream() throws IOException {
+        if (closed) {
+            return null;
+        }
         return sp.getOutputStream();
     }
 
@@ -120,87 +183,121 @@ public class SerialPortImpl implements SerialPort {
     }
 
     @Override
-    public synchronized void addEventListener(SerialPortEventListener listener) throws TooManyListenersException {
-        if (eventListener != null) {
-            throw new TooManyListenersException();
+    public void addEventListener(final SerialPortEventListener listener) throws TooManyListenersException {
+        synchronized (listenerLock) {
+            if (eventListener != null || closed) {
+                throw new TooManyListenersException();
+            }
+            eventListener = listener;
+            if (!sp.addDataListener(dataListener)) {
+                eventListener = null;
+                throw new TooManyListenersException();
+            }
         }
-        eventListener = listener;
-        if (!sp.addDataListener(dataListener)) {
+    }
+
+    @Override
+    public void removeEventListener() {
+        synchronized (listenerLock) {
+            if (eventListener == null) {
+                return;
+            }
+            sp.removeDataListener();
             eventListener = null;
-            throw new TooManyListenersException();
+        }
+    }
+
+    /**
+     * Re-registers the data listener so that its listening events match the current notification settings.
+     *
+     * <p>
+     * jSerialComm only evaluates the listening events when the data listener is registered, so a notification change
+     * requires the listener to be re-registered.
+     *
+     * <p>
+     * The re-registration is done while holding the listener lock and not the monitor of this instance: jSerialComm
+     * joins the native event thread while removing the listener, and a running event callback may re-enter this port.
+     */
+    private void refreshDataListener() {
+        synchronized (listenerLock) {
+            if (eventListener == null || closed) {
+                return;
+            }
+            sp.removeDataListener();
+            if (!sp.addDataListener(dataListener)) {
+                logger.debug("Could not re-add SerialPortDataListener to SerialPort {}", getName());
+                eventListener = null;
+            }
         }
     }
 
     @Override
-    public synchronized void removeEventListener() {
-        eventListener = null;
-        sp.removeDataListener();
-    }
-
-    @Override
-    public synchronized void notifyOnDataAvailable(boolean enable) {
+    public synchronized void notifyOnDataAvailable(final boolean enable) {
         this.notifyOnDataAvailable = enable;
         refreshDataListener();
     }
 
     @Override
-    public synchronized void notifyOnBreakInterrupt(boolean enable) {
+    public synchronized void notifyOnBreakInterrupt(final boolean enable) {
         this.notifyOnBreakInterrupt = enable;
         refreshDataListener();
     }
 
     @Override
-    public synchronized void notifyOnFramingError(boolean enable) {
+    public synchronized void notifyOnFramingError(final boolean enable) {
         this.notifyOnFramingError = enable;
         refreshDataListener();
     }
 
     @Override
-    public synchronized void notifyOnOverrunError(boolean enable) {
+    public synchronized void notifyOnOverrunError(final boolean enable) {
         this.notifyOnOverrunError = enable;
         refreshDataListener();
     }
 
     @Override
-    public synchronized void notifyOnParityError(boolean enable) {
+    public synchronized void notifyOnParityError(final boolean enable) {
         this.notifyOnParityError = enable;
         refreshDataListener();
     }
 
     @Override
-    public synchronized void notifyOnOutputEmpty(boolean enable) {
+    public synchronized void notifyOnOutputEmpty(final boolean enable) {
         this.notifyOnOutputEmpty = enable;
         refreshDataListener();
     }
 
     @Override
-    public synchronized void notifyOnCTS(boolean enable) {
+    public synchronized void notifyOnCTS(final boolean enable) {
         this.notifyOnCTS = enable;
         refreshDataListener();
     }
 
     @Override
-    public synchronized void notifyOnDSR(boolean enable) {
+    public synchronized void notifyOnDSR(final boolean enable) {
         this.notifyOnDSR = enable;
         refreshDataListener();
     }
 
     @Override
-    public synchronized void notifyOnRingIndicator(boolean enable) {
+    public synchronized void notifyOnRingIndicator(final boolean enable) {
         this.notifyOnRingIndicator = enable;
         refreshDataListener();
     }
 
     @Override
-    public synchronized void notifyOnCarrierDetect(boolean enable) {
+    public synchronized void notifyOnCarrierDetect(final boolean enable) {
         this.notifyOnCarrierDetect = enable;
         refreshDataListener();
     }
 
     @Override
-    public void enableReceiveTimeout(int timeout) throws UnsupportedCommOperationException {
+    public void enableReceiveTimeout(final int timeout) throws UnsupportedCommOperationException {
         if (timeout < 0) {
             throw new IllegalArgumentException(String.format("timeout must be non negative (is: %d)", timeout));
+        }
+        if (closed) {
+            return;
         }
         if (!sp.setComPortTimeouts(com.fazecast.jSerialComm.SerialPort.TIMEOUT_READ_SEMI_BLOCKING, timeout, 0)) {
             throw new UnsupportedCommOperationException();
@@ -209,21 +306,17 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public void disableReceiveTimeout() {
-        sp.setComPortTimeouts(com.fazecast.jSerialComm.SerialPort.TIMEOUT_NONBLOCKING, 0, 0);
+        if (closed) {
+            return;
+        }
+        initializeReceiveTimeout();
     }
 
     @Override
-    public void setFlowControlMode(int flowcontrolRtsctsOut) throws UnsupportedCommOperationException {
-        int flowControl;
-        if ((flowcontrolRtsctsOut & (FLOWCONTROL_RTSCTS_IN | FLOWCONTROL_RTSCTS_OUT)) > 0) {
-            flowControl = com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_RTS_ENABLED
-                    | com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_CTS_ENABLED;
-        } else if ((flowcontrolRtsctsOut & FLOWCONTROL_XONXOFF_IN) > 0) {
-            flowControl = com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_IN_ENABLED;
-        } else if ((flowcontrolRtsctsOut & FLOWCONTROL_XONXOFF_OUT) > 0) {
-            flowControl = com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_OUT_ENABLED;
-        } else {
-            flowControl = com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_DISABLED;
+    public void setFlowControlMode(final int flowcontrolRtsctsOut) throws UnsupportedCommOperationException {
+        final int flowControl = toJSerialCommFlowControl(flowcontrolRtsctsOut);
+        if (flowControl < 0) {
+            throw new UnsupportedCommOperationException();
         }
         if (!sp.setFlowControl(flowControl)) {
             throw new UnsupportedCommOperationException();
@@ -232,15 +325,19 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public int getFlowControlMode() {
-        int flowControlSettings = sp.getFlowControlSettings();
+        final int flowControlSettings = sp.getFlowControlSettings();
         int flowControl = 0;
-        if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_RTS_ENABLED) > 0
-                && (flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_CTS_ENABLED) > 0) {
-            flowControl = FLOWCONTROL_RTSCTS_IN | FLOWCONTROL_RTSCTS_OUT;
-        } else if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_IN_ENABLED) > 0) {
-            flowControl = FLOWCONTROL_XONXOFF_IN;
-        } else if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_OUT_ENABLED) > 0) {
-            flowControl = FLOWCONTROL_XONXOFF_OUT;
+        if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_RTS_ENABLED) > 0) {
+            flowControl |= FLOWCONTROL_RTSCTS_OUT;
+        }
+        if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_CTS_ENABLED) > 0) {
+            flowControl |= FLOWCONTROL_RTSCTS_IN;
+        }
+        if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_IN_ENABLED) > 0) {
+            flowControl |= FLOWCONTROL_XONXOFF_IN;
+        }
+        if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_OUT_ENABLED) > 0) {
+            flowControl |= FLOWCONTROL_XONXOFF_OUT;
         }
         return flowControl;
     }
@@ -252,7 +349,7 @@ public class SerialPortImpl implements SerialPort {
     }
 
     @Override
-    public void setRTS(boolean rts) {
+    public void setRTS(final boolean rts) {
         sp.setDTRandRTS(sp.getDTR(), rts);
     }
 
@@ -262,7 +359,7 @@ public class SerialPortImpl implements SerialPort {
     }
 
     @Override
-    public void setDTR(boolean state) {
+    public void setDTR(final boolean state) {
         sp.setDTRandRTS(state, sp.getRTS());
     }
 
@@ -292,7 +389,7 @@ public class SerialPortImpl implements SerialPort {
     }
 
     @Override
-    public void sendBreak(int duration) {
+    public void sendBreak(final int duration) {
         if (duration < 0) {
             throw new IllegalArgumentException(String.format("duration must be non negative (is: %d)", duration));
         }
@@ -312,17 +409,68 @@ public class SerialPortImpl implements SerialPort {
     }
 
     /**
-     * Re-registers the data listener if one is registered so that its listening events match the current
-     * notification settings.
+     * Sets the initial timeout configuration.
+     *
+     * <p>
+     * A disabled receive timeout corresponds to a blocking read in jSerialComm terms: a zero timeout in semi-blocking
+     * mode waits indefinitely for data, while non-blocking mode reads without waiting for incoming data. The negative
+     * write timeout disables the write timeout as jSerialComm does not allow a zero write timeout.
      */
-    private void refreshDataListener() {
-        if (eventListener != null) {
-            sp.removeDataListener();
-            if (!sp.addDataListener(dataListener)) {
-                logger.debug("Could not re-add SerialPortDataListener to SerialPort {}", getName());
-                eventListener = null;
-            }
+    private void initializeReceiveTimeout() {
+        sp.setComPortTimeouts(com.fazecast.jSerialComm.SerialPort.TIMEOUT_READ_SEMI_BLOCKING, 0, -1);
+    }
+
+    /**
+     * Translates an openHAB stop bit value to the jSerialComm constant.
+     */
+    private static int toJSerialCommStopBits(final int stopBits) {
+        return switch (stopBits) {
+            case STOPBITS_1 -> com.fazecast.jSerialComm.SerialPort.ONE_STOP_BIT;
+            case STOPBITS_2 -> com.fazecast.jSerialComm.SerialPort.TWO_STOP_BITS;
+            case STOPBITS_1_5 -> com.fazecast.jSerialComm.SerialPort.ONE_POINT_FIVE_STOP_BITS;
+            default -> com.fazecast.jSerialComm.SerialPort.ONE_STOP_BIT;
+        };
+    }
+
+    /**
+     * Translates an openHAB parity value to the jSerialComm constant.
+     */
+    private static int toJSerialCommParity(final int parity) {
+        return switch (parity) {
+            case PARITY_NONE -> com.fazecast.jSerialComm.SerialPort.NO_PARITY;
+            case PARITY_ODD -> com.fazecast.jSerialComm.SerialPort.ODD_PARITY;
+            case PARITY_EVEN -> com.fazecast.jSerialComm.SerialPort.EVEN_PARITY;
+            case PARITY_MARK -> com.fazecast.jSerialComm.SerialPort.MARK_PARITY;
+            case PARITY_SPACE -> com.fazecast.jSerialComm.SerialPort.SPACE_PARITY;
+            default -> com.fazecast.jSerialComm.SerialPort.NO_PARITY;
+        };
+    }
+
+    /**
+     * Translates an openHAB flow control mode to the jSerialComm constants.
+     *
+     * @return the jSerialComm flow control value or -1 if the mode is unsupported
+     */
+    private static int toJSerialCommFlowControl(final int flowcontrolRtsctsOut) {
+        final int unsupported = flowcontrolRtsctsOut
+                & ~(FLOWCONTROL_RTSCTS_IN | FLOWCONTROL_RTSCTS_OUT | FLOWCONTROL_XONXOFF_IN | FLOWCONTROL_XONXOFF_OUT);
+        if (unsupported > 0) {
+            return -1;
         }
+        int flowControl = com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_DISABLED;
+        if ((flowcontrolRtsctsOut & FLOWCONTROL_RTSCTS_OUT) > 0) {
+            flowControl |= com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_RTS_ENABLED;
+        }
+        if ((flowcontrolRtsctsOut & FLOWCONTROL_RTSCTS_IN) > 0) {
+            flowControl |= com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_CTS_ENABLED;
+        }
+        if ((flowcontrolRtsctsOut & FLOWCONTROL_XONXOFF_IN) > 0) {
+            flowControl |= com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_IN_ENABLED;
+        }
+        if ((flowcontrolRtsctsOut & FLOWCONTROL_XONXOFF_OUT) > 0) {
+            flowControl |= com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_OUT_ENABLED;
+        }
+        return flowControl;
     }
 
     /**
@@ -379,16 +527,63 @@ public class SerialPortImpl implements SerialPort {
             if (event == null) {
                 return;
             }
-            SerialPortEventListener listener = eventListener;
+            final SerialPortEventListener listener = eventListener;
             if (listener == null) {
                 return;
             }
-            Integer mappedType = SerialPortEventImpl.map(event.getEventType());
-            if (mappedType == null) {
-                logger.debug("Ignoring unmapped serial event of type {} on port {}", event.getEventType(), getName());
-                return;
+            // The event type is a bitmask, so a single jSerialComm event can carry several openHAB events.
+            final List<SerialPortEventImpl> events = SerialPortEventImpl.map(event.getEventType(), sp);
+            for (final SerialPortEventImpl mappedEvent : events) {
+                listener.serialEvent(mappedEvent);
             }
-            listener.serialEvent(new SerialPortEventImpl(mappedType));
+        }
+    }
+
+    /**
+     * Input stream that reports a closed or disconnected port as the end of the stream.
+     *
+     * <p>
+     * jSerialComm's input stream reports a closed or disconnected port by throwing an {@link EOFException}, which is
+     * an {@link IOException} and would thus be treated as an error by callers.
+     */
+    private static class FilteredInputStream extends InputStream {
+
+        private final InputStream delegate;
+
+        FilteredInputStream(final InputStream delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public int read() throws IOException {
+            try {
+                return delegate.read();
+            } catch (EOFException e) {
+                return -1;
+            }
+        }
+
+        @Override
+        public int read(byte @Nullable [] b, int off, int len) throws IOException {
+            try {
+                return delegate.read(b, off, len);
+            } catch (EOFException e) {
+                return 0;
+            }
+        }
+
+        @Override
+        public int available() throws IOException {
+            try {
+                return delegate.available();
+            } catch (EOFException e) {
+                return 0;
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            // Closing the jSerialComm stream only disables timeout exceptions and must not close the port
         }
     }
 }
