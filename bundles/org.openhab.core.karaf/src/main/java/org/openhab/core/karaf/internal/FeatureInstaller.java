@@ -460,6 +460,7 @@ public class FeatureInstaller implements ConfigurationListener {
                     .collect(Collectors.toSet());
         } catch (Exception e) {
             logger.error("Failed retrieving features: {}", e.getMessage(), debugException(e));
+            configMapCache = null; // make sure we retry the uninstallation
             return Set.of();
         }
     }
