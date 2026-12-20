@@ -15,6 +15,8 @@ package org.openhab.core.io.transport.serial.internal;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayDeque;
+import java.util.Queue;
 import java.util.TooManyListenersException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -39,6 +41,9 @@ public class SerialPortImpl implements SerialPort {
     private boolean backendListenerRegistered;
     private boolean pendingDataAvailable;
     private boolean pendingOutputEmpty;
+    private boolean closed;
+    private @Nullable Thread eventThread;
+    private final Queue<SerialPortEvent> pendingEvents = new ArrayDeque<>();
 
     /**
      * Constructor.
@@ -51,6 +56,19 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public void close() {
+        Thread thread;
+        synchronized (this) {
+            closed = true;
+            eventListener = null;
+            pendingDataAvailable = false;
+            pendingOutputEmpty = false;
+            pendingEvents.clear();
+            thread = eventThread;
+            notifyAll();
+        }
+        if (thread != null) {
+            thread.interrupt();
+        }
         sp.close();
     }
 
@@ -76,9 +94,10 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public void addEventListener(SerialPortEventListener listener) throws TooManyListenersException {
-        boolean deliverDataAvailable;
-        boolean deliverOutputEmpty;
         synchronized (this) {
+            if (closed) {
+                return;
+            }
             if (eventListener != null) {
                 throw new TooManyListenersException();
             }
@@ -89,16 +108,8 @@ public class SerialPortImpl implements SerialPort {
                 sp.addEventListener(this::handleBackendEvent);
                 backendListenerRegistered = true;
             }
-            deliverDataAvailable = pendingDataAvailable;
-            deliverOutputEmpty = pendingOutputEmpty;
-            pendingDataAvailable = false;
-            pendingOutputEmpty = false;
-        }
-        if (deliverDataAvailable) {
-            listener.serialEvent(event(org.openhab.core.io.transport.serial.SerialPortEvent.DATA_AVAILABLE, true));
-        }
-        if (deliverOutputEmpty) {
-            listener.serialEvent(event(org.openhab.core.io.transport.serial.SerialPortEvent.OUTPUT_BUFFER_EMPTY, true));
+            startEventThread();
+            notifyAll();
         }
     }
 
@@ -109,25 +120,88 @@ public class SerialPortImpl implements SerialPort {
         }
     }
 
+    private void startEventThread() {
+        if (eventThread == null) {
+            Thread thread = new Thread(this::dispatchEvents, "purejavacomm-events-" + sp.getName());
+            thread.setDaemon(true);
+            eventThread = thread;
+            thread.start();
+        }
+    }
+
     private void handleBackendEvent(final @Nullable SerialPortEvent event) {
         if (event == null) {
             return;
         }
-        SerialPortEventListener current;
         synchronized (this) {
-            current = eventListener;
-            if (current == null) {
-                // PureJavaComm marks readiness as notified before dispatch. Keep that
-                // notification so a later listener still learns about unread data.
-                if (event.getEventType() == SerialPortEvent.DATA_AVAILABLE) {
-                    pendingDataAvailable = true;
-                } else if (event.getEventType() == SerialPortEvent.OUTPUT_BUFFER_EMPTY) {
-                    pendingOutputEmpty = true;
-                }
+            if (closed) {
                 return;
             }
+            // PureJavaComm marks readiness as notified before dispatch. Keep that
+            // notification so a later listener still learns about unread data.
+            if (event.getEventType() == SerialPortEvent.DATA_AVAILABLE) {
+                pendingDataAvailable = true;
+            } else if (event.getEventType() == SerialPortEvent.OUTPUT_BUFFER_EMPTY) {
+                pendingOutputEmpty = true;
+            } else if (eventListener != null) {
+                pendingEvents.add(event);
+            }
+            notifyAll();
         }
-        current.serialEvent(event(event.getEventType(), event.getNewValue()));
+    }
+
+    private void dispatchEvents() {
+        while (true) {
+            SerialPortEventListener listener;
+            SerialPortEvent backendEvent;
+            int eventType;
+            synchronized (this) {
+                while (!closed && (eventListener == null
+                        || (!pendingDataAvailable && !pendingOutputEmpty && pendingEvents.isEmpty()))) {
+                    try {
+                        wait();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                if (closed) {
+                    return;
+                }
+                listener = eventListener;
+                if (listener == null) {
+                    continue;
+                }
+                backendEvent = pendingEvents.poll();
+                if (backendEvent != null) {
+                    eventType = backendEvent.getEventType();
+                    listener = eventListener;
+                } else if (pendingDataAvailable) {
+                    pendingDataAvailable = false;
+                    eventType = org.openhab.core.io.transport.serial.SerialPortEvent.DATA_AVAILABLE;
+                } else {
+                    pendingOutputEmpty = false;
+                    eventType = org.openhab.core.io.transport.serial.SerialPortEvent.OUTPUT_BUFFER_EMPTY;
+                }
+            }
+            if (listener == null) {
+                continue;
+            }
+            boolean newValue = backendEvent != null ? backendEvent.getNewValue() : true;
+            synchronized (this) {
+                if (closed || eventListener != listener) {
+                    if (!closed && backendEvent == null) {
+                        if (eventType == org.openhab.core.io.transport.serial.SerialPortEvent.DATA_AVAILABLE) {
+                            pendingDataAvailable = true;
+                        } else if (eventType == org.openhab.core.io.transport.serial.SerialPortEvent.OUTPUT_BUFFER_EMPTY) {
+                            pendingOutputEmpty = true;
+                        }
+                    }
+                    continue;
+                }
+            }
+            listener.serialEvent(event(eventType, newValue));
+        }
     }
 
     private static org.openhab.core.io.transport.serial.SerialPortEvent event(int eventType, boolean newValue) {
