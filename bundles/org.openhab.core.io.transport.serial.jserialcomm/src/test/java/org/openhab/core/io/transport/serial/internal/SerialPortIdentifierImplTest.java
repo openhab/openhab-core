@@ -121,21 +121,23 @@ public class SerialPortIdentifierImplTest {
 
     @Test
     public void openingWithTimeoutSucceedsWhenPortIsReleasedInTime() throws Exception {
-        when(port.openPort()).thenReturn(false);
+        // The native open always succeeds; the ownership registry rejects the second acquisition until the first
+        // port is closed
+        when(port.openPort()).thenReturn(true);
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
         SerialPort serialPort = open("owner", 1000);
+        // A second open with a positive timeout waits until the port is released
+        Thread thread = new Thread(() -> {
+            try {
+                Thread.sleep(150);
+                serialPort.close();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        thread.start();
         try {
-            // A second open with a positive timeout waits until the port is released
-            Thread thread = new Thread(() -> {
-                try {
-                    Thread.sleep(150);
-                    serialPort.close();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-            thread.start();
-            assertDoesNotThrow(() -> identifier.open("other", 1000));
+            openedPort = assertDoesNotThrow(() -> identifier.open("other", 1000));
             thread.join(5_000);
             assertFalse(thread.isAlive());
         } finally {
