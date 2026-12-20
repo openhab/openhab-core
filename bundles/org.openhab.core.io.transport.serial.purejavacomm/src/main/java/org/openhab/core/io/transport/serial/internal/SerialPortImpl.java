@@ -24,6 +24,8 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.io.transport.serial.SerialPort;
 import org.openhab.core.io.transport.serial.SerialPortEventListener;
 import org.openhab.core.io.transport.serial.UnsupportedCommOperationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import purejavacomm.SerialPortEvent;
 
@@ -36,12 +38,14 @@ import purejavacomm.SerialPortEvent;
 @NonNullByDefault
 public class SerialPortImpl implements SerialPort {
 
+    private final Logger logger = LoggerFactory.getLogger(SerialPortImpl.class);
     private final purejavacomm.SerialPort sp;
     private @Nullable SerialPortEventListener eventListener;
     private boolean backendListenerRegistered;
     private boolean pendingDataAvailable;
     private boolean pendingOutputEmpty;
     private boolean closed;
+    private boolean dispatching;
     private @Nullable Thread eventThread;
     private final Queue<SerialPortEvent> pendingEvents = new ArrayDeque<>();
 
@@ -65,9 +69,11 @@ public class SerialPortImpl implements SerialPort {
             pendingEvents.clear();
             thread = eventThread;
             notifyAll();
+            awaitDispatchEnd();
         }
-        if (thread != null) {
+        if (thread != null && !thread.equals(Thread.currentThread())) {
             thread.interrupt();
+            joinEventThread(thread);
         }
         sp.close();
     }
@@ -117,15 +123,45 @@ public class SerialPortImpl implements SerialPort {
     public void removeEventListener() {
         synchronized (this) {
             eventListener = null;
+            pendingEvents.clear();
+            notifyAll();
+            awaitDispatchEnd();
         }
     }
 
     private void startEventThread() {
-        if (eventThread == null) {
+        Thread current = eventThread;
+        if (current == null || !current.isAlive()) {
             Thread thread = new Thread(this::dispatchEvents, "purejavacomm-events-" + sp.getName());
             thread.setDaemon(true);
             eventThread = thread;
             thread.start();
+        }
+    }
+
+    private void awaitDispatchEnd() {
+        while (dispatching && !Thread.currentThread().equals(eventThread)) {
+            try {
+                wait();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private void joinEventThread(Thread thread) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                thread.join();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -189,7 +225,7 @@ public class SerialPortImpl implements SerialPort {
             }
             boolean newValue = backendEvent != null ? backendEvent.getNewValue() : true;
             synchronized (this) {
-                if (closed || eventListener != listener) {
+                if (closed || !listener.equals(eventListener)) {
                     if (!closed && backendEvent == null) {
                         if (eventType == org.openhab.core.io.transport.serial.SerialPortEvent.DATA_AVAILABLE) {
                             pendingDataAvailable = true;
@@ -199,8 +235,18 @@ public class SerialPortImpl implements SerialPort {
                     }
                     continue;
                 }
+                dispatching = true;
             }
-            listener.serialEvent(event(eventType, newValue));
+            try {
+                listener.serialEvent(event(eventType, newValue));
+            } catch (RuntimeException e) {
+                logger.warn("Serial event listener failed for {}", sp.getName(), e);
+            } finally {
+                synchronized (this) {
+                    dispatching = false;
+                    notifyAll();
+                }
+            }
         }
     }
 
