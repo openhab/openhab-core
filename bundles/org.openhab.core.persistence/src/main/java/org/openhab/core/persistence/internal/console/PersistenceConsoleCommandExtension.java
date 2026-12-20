@@ -12,6 +12,7 @@
  */
 package org.openhab.core.persistence.internal.console;
 
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -338,24 +339,22 @@ public class PersistenceConsoleCommandExtension extends AbstractConsoleCommandEx
 
         String alias = explicitAlias != null ? explicitAlias : resolveConfiguredAlias(service.getId(), itemName);
 
-        Iterable<HistoricItem> results;
+        List<HistoricItem> displayed = new ArrayList<>();
+        boolean truncated = false;
         try {
-            results = service.query(filter, alias);
+            Iterable<HistoricItem> results = service.query(filter, alias);
+            Iterator<HistoricItem> it = results.iterator();
+            while (it.hasNext()) {
+                if (displayed.size() >= limit) {
+                    truncated = true;
+                    break;
+                }
+                displayed.add(it.next());
+            }
         } catch (RuntimeException e) {
             logger.debug("Failed to query persistence service '{}' for item '{}'", service.getId(), itemName, e);
             console.println("Failed to query '" + service.getId() + "' for '" + itemName + "': " + e.getMessage());
             return;
-        }
-
-        List<HistoricItem> displayed = new ArrayList<>();
-        boolean truncated = false;
-        Iterator<HistoricItem> it = results.iterator();
-        while (it.hasNext()) {
-            if (displayed.size() >= limit) {
-                truncated = true;
-                break;
-            }
-            displayed.add(it.next());
         }
 
         if (displayed.isEmpty()) {
@@ -432,7 +431,11 @@ public class PersistenceConsoleCommandExtension extends AbstractConsoleCommandEx
                 default -> null;
             };
             if (unit != null) {
-                return ZonedDateTime.now(zone).plus(sign * amount, unit);
+                try {
+                    return ZonedDateTime.now(zone).plus(sign * amount, unit);
+                } catch (DateTimeException | ArithmeticException e) {
+                    return null;
+                }
             }
         }
         try {

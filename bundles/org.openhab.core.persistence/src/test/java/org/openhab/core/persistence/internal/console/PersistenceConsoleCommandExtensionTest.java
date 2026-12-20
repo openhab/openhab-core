@@ -224,6 +224,10 @@ class PersistenceConsoleCommandExtensionTest {
         assertTrue(output.stream().anyMatch(l -> l.contains("Invalid --from")));
 
         output.clear();
+        extension.execute(new String[] { "query", "jdbc", "SomeItem", "--from", "+99999999999999999w" }, console);
+        assertTrue(output.stream().anyMatch(l -> l.contains("Invalid --from")));
+
+        output.clear();
         extension.execute(new String[] { "query", "jdbc", "SomeItem", "--from", "2026-12-19", "--to", "2026-12-18" },
                 console);
         assertTrue(output.stream().anyMatch(l -> l.contains("Invalid time range")));
@@ -270,6 +274,25 @@ class PersistenceConsoleCommandExtensionTest {
                 PersistenceConsoleCommandExtension.parseTimestamp("2026-12-19", utc));
         assertNull(PersistenceConsoleCommandExtension.parseTimestamp("invalid", utc));
         assertNull(PersistenceConsoleCommandExtension.parseTimestamp("", utc));
+        assertNull(PersistenceConsoleCommandExtension.parseTimestamp("+99999999999999999w", utc));
+        assertNull(PersistenceConsoleCommandExtension.parseTimestamp("-99999999999999999w", utc));
+    }
+
+    @Test
+    void queryHandlesExceptionDuringLazyResultIteration() {
+        QueryablePersistenceService jdbc = mock(QueryablePersistenceService.class);
+        when(jdbc.getId()).thenReturn("jdbc");
+        when(persistenceServiceRegistry.get("jdbc")).thenReturn(jdbc);
+
+        Iterable<HistoricItem> failingIterable = () -> {
+            throw new IllegalStateException("database connection lost");
+        };
+        when(jdbc.query(any(FilterCriteria.class), isNull())).thenReturn(failingIterable);
+
+        extension.execute(new String[] { "query", "jdbc", "SomeItem" }, console);
+
+        assertTrue(output.stream().anyMatch(
+                l -> l.contains("Failed to query 'jdbc' for 'SomeItem'") && l.contains("database connection lost")));
     }
 
     @Test
