@@ -47,7 +47,7 @@ public class JSerialCommPortProvider implements SerialPortProvider {
             SerialPort sp = SerialPort.getCommPort(portPathAsString);
             @Nullable
             String osName = System.getProperty("os.name");
-            if (!portExists(osName != null ? osName : "", sp)) {
+            if (!portExists(osName, sp)) {
                 logger.debug("No SerialPortIdentifier found for: {}", portPathAsString);
                 return null;
             }
@@ -80,13 +80,14 @@ public class JSerialCommPortProvider implements SerialPortProvider {
      * @param sp the serial port to check
      * @return true if the port exists or the existence is guaranteed by the platform
      */
-    static boolean portExists(final String osName, final SerialPort sp) {
-        if (!isWindows(osName)) {
+    static boolean portExists(final @Nullable String osName, final SerialPort sp) {
+        final String platformName = osName != null ? osName : "";
+        if (!isWindows(platformName)) {
             return true;
         }
-        final String portName = PortNameUtil.getSystemPortName(sp);
+        final String portName = PortNameUtil.getSystemPortName(sp, platformName);
         return Arrays.stream(SerialPort.getCommPorts())
-                .anyMatch(existing -> portName.equals(PortNameUtil.getSystemPortName(existing)));
+                .anyMatch(existing -> portName.equals(PortNameUtil.getSystemPortName(existing, platformName)));
     }
 
     /**

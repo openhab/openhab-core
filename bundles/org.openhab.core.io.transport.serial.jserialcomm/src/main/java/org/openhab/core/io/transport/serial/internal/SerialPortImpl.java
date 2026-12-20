@@ -327,11 +327,13 @@ public class SerialPortImpl implements SerialPort {
     public int getFlowControlMode() {
         final int flowControlSettings = sp.getFlowControlSettings();
         int flowControl = 0;
+        // Flow control on input means the port drives RTS to flow control the remote transmitter (jSerialComm RTS
+        // flag); flow control on output means the port honors CTS (jSerialComm CTS flag)
         if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_RTS_ENABLED) > 0) {
-            flowControl |= FLOWCONTROL_RTSCTS_OUT;
+            flowControl |= FLOWCONTROL_RTSCTS_IN;
         }
         if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_CTS_ENABLED) > 0) {
-            flowControl |= FLOWCONTROL_RTSCTS_IN;
+            flowControl |= FLOWCONTROL_RTSCTS_OUT;
         }
         if ((flowControlSettings & com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_IN_ENABLED) > 0) {
             flowControl |= FLOWCONTROL_XONXOFF_IN;
@@ -449,6 +451,10 @@ public class SerialPortImpl implements SerialPort {
     /**
      * Translates an openHAB flow control mode to the jSerialComm constants.
      *
+     * <p>
+     * Flow control on input means the port drives RTS to flow control the remote transmitter (jSerialComm RTS flag);
+     * flow control on output means the port honors CTS (jSerialComm CTS flag).
+     *
      * @return the jSerialComm flow control value or -1 if the mode is unsupported
      */
     private static int toJSerialCommFlowControl(final int flowcontrolRtsctsOut) {
@@ -458,10 +464,10 @@ public class SerialPortImpl implements SerialPort {
             return -1;
         }
         int flowControl = com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_DISABLED;
-        if ((flowcontrolRtsctsOut & FLOWCONTROL_RTSCTS_OUT) > 0) {
+        if ((flowcontrolRtsctsOut & FLOWCONTROL_RTSCTS_IN) > 0) {
             flowControl |= com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_RTS_ENABLED;
         }
-        if ((flowcontrolRtsctsOut & FLOWCONTROL_RTSCTS_IN) > 0) {
+        if ((flowcontrolRtsctsOut & FLOWCONTROL_RTSCTS_OUT) > 0) {
             flowControl |= com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_CTS_ENABLED;
         }
         if ((flowcontrolRtsctsOut & FLOWCONTROL_XONXOFF_IN) > 0) {

@@ -98,10 +98,10 @@ public class SerialPortImplTest {
                 | com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_XONXOFF_OUT_ENABLED);
 
         serialPort.setFlowControlMode(SerialPort.FLOWCONTROL_RTSCTS_OUT);
-        verify(sp).setFlowControl(com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_RTS_ENABLED);
+        verify(sp).setFlowControl(com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_CTS_ENABLED);
 
         serialPort.setFlowControlMode(SerialPort.FLOWCONTROL_RTSCTS_IN);
-        verify(sp).setFlowControl(com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_CTS_ENABLED);
+        verify(sp).setFlowControl(com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_RTS_ENABLED);
 
         serialPort.setFlowControlMode(SerialPort.FLOWCONTROL_NONE);
         verify(sp).setFlowControl(com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_DISABLED);
@@ -118,10 +118,10 @@ public class SerialPortImplTest {
                 serialPort.getFlowControlMode());
 
         when(sp.getFlowControlSettings()).thenReturn(com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_RTS_ENABLED);
-        assertEquals(SerialPort.FLOWCONTROL_RTSCTS_OUT, serialPort.getFlowControlMode());
+        assertEquals(SerialPort.FLOWCONTROL_RTSCTS_IN, serialPort.getFlowControlMode());
 
         when(sp.getFlowControlSettings()).thenReturn(com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_CTS_ENABLED);
-        assertEquals(SerialPort.FLOWCONTROL_RTSCTS_IN, serialPort.getFlowControlMode());
+        assertEquals(SerialPort.FLOWCONTROL_RTSCTS_OUT, serialPort.getFlowControlMode());
 
         when(sp.getFlowControlSettings()).thenReturn(com.fazecast.jSerialComm.SerialPort.FLOW_CONTROL_DISABLED);
         assertEquals(SerialPort.FLOWCONTROL_NONE, serialPort.getFlowControlMode());

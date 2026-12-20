@@ -14,6 +14,7 @@ package org.openhab.core.io.transport.serial.internal;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -70,20 +71,24 @@ public class SerialPortIdentifierImpl implements SerialPortIdentifier {
     @Override
     public synchronized SerialPort open(final String owner, final int timeout) throws PortInUseException {
         final String name = getName();
-        final long deadline = System.currentTimeMillis() + Math.max(0, timeout);
+        // A monotonic clock is used because a step of the wall clock (for example by NTP) must not shorten or
+        // lengthen the waiting period
+        final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeout));
         while (true) {
             // While the port is owned by another identifier, the native open is skipped: it is bound to fail.
             if (!OPEN_PORTS.containsKey(name) && id.openPort()) {
                 break;
             }
-            final long now = System.currentTimeMillis();
-            if (now >= deadline) {
+            final long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0) {
                 logger.debug("Could not open port {} within {} ms", name, timeout);
                 throw new PortInUseException(new Exception("Could not open port: " + name));
             }
             // Clip the retry delay to the remaining time so that the documented waiting period is not exceeded
             try {
-                Thread.sleep(Math.min(OPEN_RETRY_DELAY_MS, deadline - now));
+                final long sleepMillis = Math.min(OPEN_RETRY_DELAY_MS,
+                        Math.max(1, TimeUnit.NANOSECONDS.toMillis(remainingNanos)));
+                Thread.sleep(sleepMillis);
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new PortInUseException(new Exception("Interrupted while opening port: " + name, e));
