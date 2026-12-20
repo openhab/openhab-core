@@ -37,6 +37,8 @@ public class SerialPortImpl implements SerialPort {
     private final purejavacomm.SerialPort sp;
     private @Nullable SerialPortEventListener eventListener;
     private boolean backendListenerRegistered;
+    private boolean pendingDataAvailable;
+    private boolean pendingOutputEmpty;
 
     /**
      * Constructor.
@@ -74,6 +76,8 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public void addEventListener(SerialPortEventListener listener) throws TooManyListenersException {
+        boolean deliverDataAvailable;
+        boolean deliverOutputEmpty;
         synchronized (this) {
             if (eventListener != null) {
                 throw new TooManyListenersException();
@@ -82,31 +86,19 @@ public class SerialPortImpl implements SerialPort {
             if (!backendListenerRegistered) {
                 // Keep the PureJavaComm listener installed. Removing it during a callback can
                 // null the backend listener before the next event in the same dispatch.
-                sp.addEventListener(new purejavacomm.SerialPortEventListener() {
-                    @Override
-                    public void serialEvent(final @Nullable SerialPortEvent event) {
-                        SerialPortEventListener current;
-                        synchronized (SerialPortImpl.this) {
-                            current = eventListener;
-                        }
-                        if (event == null || current == null) {
-                            return;
-                        }
-                        current.serialEvent(new org.openhab.core.io.transport.serial.SerialPortEvent() {
-                            @Override
-                            public int getEventType() {
-                                return event.getEventType();
-                            }
-
-                            @Override
-                            public boolean getNewValue() {
-                                return event.getNewValue();
-                            }
-                        });
-                    }
-                });
+                sp.addEventListener(this::handleBackendEvent);
                 backendListenerRegistered = true;
             }
+            deliverDataAvailable = pendingDataAvailable;
+            deliverOutputEmpty = pendingOutputEmpty;
+            pendingDataAvailable = false;
+            pendingOutputEmpty = false;
+        }
+        if (deliverDataAvailable) {
+            listener.serialEvent(event(org.openhab.core.io.transport.serial.SerialPortEvent.DATA_AVAILABLE, true));
+        }
+        if (deliverOutputEmpty) {
+            listener.serialEvent(event(org.openhab.core.io.transport.serial.SerialPortEvent.OUTPUT_BUFFER_EMPTY, true));
         }
     }
 
@@ -115,6 +107,41 @@ public class SerialPortImpl implements SerialPort {
         synchronized (this) {
             eventListener = null;
         }
+    }
+
+    private void handleBackendEvent(final @Nullable SerialPortEvent event) {
+        if (event == null) {
+            return;
+        }
+        SerialPortEventListener current;
+        synchronized (this) {
+            current = eventListener;
+            if (current == null) {
+                // PureJavaComm marks readiness as notified before dispatch. Keep that
+                // notification so a later listener still learns about unread data.
+                if (event.getEventType() == SerialPortEvent.DATA_AVAILABLE) {
+                    pendingDataAvailable = true;
+                } else if (event.getEventType() == SerialPortEvent.OUTPUT_BUFFER_EMPTY) {
+                    pendingOutputEmpty = true;
+                }
+                return;
+            }
+        }
+        current.serialEvent(event(event.getEventType(), event.getNewValue()));
+    }
+
+    private static org.openhab.core.io.transport.serial.SerialPortEvent event(int eventType, boolean newValue) {
+        return new org.openhab.core.io.transport.serial.SerialPortEvent() {
+            @Override
+            public int getEventType() {
+                return eventType;
+            }
+
+            @Override
+            public boolean getNewValue() {
+                return newValue;
+            }
+        };
     }
 
     @Override
