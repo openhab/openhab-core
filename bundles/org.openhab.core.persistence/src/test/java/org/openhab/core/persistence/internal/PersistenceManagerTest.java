@@ -632,6 +632,35 @@ public class PersistenceManagerTest {
     }
 
     @Test
+    public void replacementReschedulesForecastAtIntervalBoundary() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        Instant timestamp = Instant.now().plusSeconds(3600);
+
+        ScheduledCompletableFuture<?> first = mock(ScheduledCompletableFuture.class);
+        when(first.getScheduledTime()).thenReturn(timestamp.atZone(ZoneId.systemDefault()));
+
+        ScheduledCompletableFuture<?> second = mock(ScheduledCompletableFuture.class);
+        doReturn(first, second).when(schedulerMock).at(any(SchedulerRunnable.class), eq(timestamp));
+
+        TimeSeries original = new TimeSeries(TimeSeries.Policy.REPLACE);
+        original.add(timestamp, new StringType("original"));
+        manager.timeSeriesUpdated(TEST_ITEM, original);
+
+        TimeSeries revised = new TimeSeries(TimeSeries.Policy.REPLACE);
+        revised.add(timestamp, new StringType("revised"));
+        manager.timeSeriesUpdated(TEST_ITEM, revised);
+
+        verify(first).cancel(true);
+        verify(schedulerMock, times(2)).at(any(SchedulerRunnable.class), eq(timestamp));
+        assertEquals(new StringType("revised"), service.states.get(timestamp.atZone(ZoneId.systemDefault())));
+    }
+
+    @Test
     public void storeTimeSeriesAndForecastsScheduled() {
         List<ScheduledCompletableFuture<?>> futures = new ArrayList<>();
         TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());

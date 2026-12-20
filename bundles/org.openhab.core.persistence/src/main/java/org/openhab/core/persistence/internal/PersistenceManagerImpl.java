@@ -383,8 +383,8 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                         .setBeginDate(begin).setEndDate(end);
                                 service.remove(removeFilter, container.getAlias(item));
                                 ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
-                                if (forecastJob != null && forecastJob.getScheduledTime().isAfter(begin)
-                                        && forecastJob.getScheduledTime().isBefore(end)) {
+                                if (forecastJob != null && !forecastJob.getScheduledTime().isBefore(begin)
+                                        && !forecastJob.getScheduledTime().isAfter(end)) {
                                     forecastJob.cancel(true);
                                     container.forecastJobs.remove(item.getName());
                                 }
