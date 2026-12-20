@@ -17,7 +17,6 @@
   <name>openHAB Core :: Bundles</name>
 
   <modules>
-    <module>org.openhab.core.jaxb4.txw2</module>
     <module>org.openhab.core.addon</module>
     <module>org.openhab.core.addon.eclipse</module>
     <module>org.openhab.core.addon.marketplace</module>

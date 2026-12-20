@@ -119,7 +119,7 @@
 		<!-- provides the wrap: URL handler used for jakarta.ws.rs-api and osgi-resource-locator below -->
 		<feature dependency="true">wrap</feature>
 		<!-- Jakarta REST API. jakarta.ws.rs-api 3.1.0 imports jakarta.xml.bind.annotation[.adapters] as [3,4), which
-			pins it (and through "uses" all of Jersey) to JAXB API 3.0.0, while Karaf's resolver prefers 4.0.5 for
+			pins it (and through "uses" all of Jersey) to JAXB API 3.0.0, while Karaf's resolver prefers 4.0.6 for
 			Jersey's unversioned optional imports. That mismatch made every feature install refresh the complete REST
 			stack. Widening the optional range to [3,5) lets JAX-RS and Jersey wire to JAXB 4. -->
 		<bundle dependency="true">wrap:mvn:jakarta.ws.rs/jakarta.ws.rs-api/3.1.0$overwrite=merge&amp;Import-Package=jakarta.ws.rs;version="[3.1,4)",jakarta.ws.rs.client;version="[3.1,4)",jakarta.ws.rs.core;version="[3.1,4)",jakarta.ws.rs.ext;version="[3.1,4)",jakarta.xml.bind.annotation;version="[3.0,5)";resolution:=optional,jakarta.xml.bind.annotation.adapters;version="[3.0,5)";resolution:=optional,javax.net.ssl,javax.xml.namespace</bundle>
@@ -189,13 +189,13 @@
 	</feature>
 
 	<feature name="openhab.tp-jaxb" description="JAXB bundles" version="${project.version}">
-		<capability>openhab.tp;feature=jaxb;version=4.0.9</capability>
+		<capability>openhab.tp;feature=jaxb;version=4.0.10</capability>
 		<!-- JAXB 4.0 API + implementation (aligned with Karaf 4.5) -->
-		<bundle start-level="10">mvn:jakarta.xml.bind/jakarta.xml.bind-api/4.0.5</bundle>
-		<bundle start-level="15" dependency="true">mvn:com.sun.istack/istack-commons-runtime/4.1.2</bundle>
-		<bundle start-level="15" dependency="true">mvn:org.openhab.core.bundles/org.openhab.core.jaxb4.txw2/${project.version}</bundle>
-		<bundle start-level="20">mvn:org.glassfish.jaxb/jaxb-core/4.0.9</bundle>
-		<bundle start-level="30">mvn:org.glassfish.jaxb/jaxb-runtime/4.0.9</bundle>
+		<bundle start-level="10">mvn:jakarta.xml.bind/jakarta.xml.bind-api/4.0.6</bundle>
+		<bundle start-level="15" dependency="true">mvn:com.sun.istack/istack-commons-runtime/4.1.3</bundle>
+		<bundle start-level="15" dependency="true">mvn:org.glassfish.jaxb/txw2/4.0.10</bundle>
+		<bundle start-level="20">mvn:org.glassfish.jaxb/jaxb-core/4.0.10</bundle>
+		<bundle start-level="30">mvn:org.glassfish.jaxb/jaxb-runtime/4.0.10</bundle>
 	</feature>
 
 	<feature name="openhab.tp-jaxws" description="JAX-WS (SOAP) bundles" version="${project.version}">
