@@ -258,6 +258,13 @@ class PersistenceConsoleCommandExtensionTest {
     }
 
     @Test
+    void formatStateEscapesTerminalControlCharacters() {
+        assertEquals("21.5 °C", PersistenceConsoleCommandExtension.formatState("21.5 °C"));
+        assertEquals("\\u001B[31mRED\\u001B[0m\\r\\nline2\\tcol\\u009B2J",
+                PersistenceConsoleCommandExtension.formatState("\u001B[31mRED\u001B[0m\r\nline2\tcol\u009B2J"));
+    }
+
+    @Test
     void parseTimestampHandlesIsoAndRelativeFormats() {
         ZoneId utc = ZoneOffset.UTC;
         assertNotNull(PersistenceConsoleCommandExtension.parseTimestamp("now", utc));

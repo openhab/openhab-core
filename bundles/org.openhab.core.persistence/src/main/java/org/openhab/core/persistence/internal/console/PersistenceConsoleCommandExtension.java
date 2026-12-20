@@ -455,11 +455,38 @@ public class PersistenceConsoleCommandExtension extends AbstractConsoleCommandEx
         }
     }
 
-    private static String formatState(String stateStr) {
-        if (stateStr.length() > MAX_STATE_DISPLAY_LENGTH) {
-            return stateStr.substring(0, MAX_STATE_DISPLAY_LENGTH) + "... (" + stateStr.length() + " chars)";
+    static String formatState(String stateStr) {
+        StringBuilder sb = new StringBuilder(Math.min(stateStr.length(), MAX_STATE_DISPLAY_LENGTH + 8));
+        boolean truncated = false;
+        for (int i = 0; i < stateStr.length(); i++) {
+            char c = stateStr.charAt(i);
+            String escaped;
+            if (c == '\n') {
+                escaped = "\\n";
+            } else if (c == '\r') {
+                escaped = "\\r";
+            } else if (c == '\t') {
+                escaped = "\\t";
+            } else if (Character.isISOControl(c)) {
+                escaped = String.format("\\u%04X", (int) c);
+            } else {
+                escaped = null;
+            }
+            int tokenLen = escaped != null ? escaped.length() : 1;
+            if (sb.length() + tokenLen > MAX_STATE_DISPLAY_LENGTH) {
+                truncated = true;
+                break;
+            }
+            if (escaped != null) {
+                sb.append(escaped);
+            } else {
+                sb.append(c);
+            }
         }
-        return stateStr;
+        if (truncated) {
+            sb.append("... (").append(stateStr.length()).append(" chars)");
+        }
+        return sb.toString();
     }
 
     private static String formatDate(@Nullable Date date, ZoneId zone) {
