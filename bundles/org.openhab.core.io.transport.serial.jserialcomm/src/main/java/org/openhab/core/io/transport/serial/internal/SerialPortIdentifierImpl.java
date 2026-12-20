@@ -67,9 +67,14 @@ public class SerialPortIdentifierImpl implements SerialPortIdentifier {
      * <p>
      * Only one port instance can be open for a port at any time. Closing the returned port releases the ownership,
      * after which the port can be opened again.
+     *
+     * <p>
+     * The method is not synchronized: the ownership registry below makes the acquisition atomic for the port as a
+     * whole, and keeping a waiting caller off the identifier monitor lets a second caller start its own timeout
+     * immediately instead of queueing behind the first caller's retries.
      */
     @Override
-    public synchronized SerialPort open(final String owner, final int timeout) throws PortInUseException {
+    public SerialPort open(final String owner, final int timeout) throws PortInUseException {
         final String name = getName();
         // A monotonic clock is used because a step of the wall clock (for example by NTP) must not shorten or
         // lengthen the waiting period

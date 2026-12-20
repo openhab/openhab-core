@@ -63,7 +63,13 @@ public class SerialPortImpl implements SerialPort {
     // Guards the listener lifecycle. The listener methods of this port join the native jSerialComm event thread
     // (while removing the listener or closing the port), so an event callback must not call them again: like
     // jSerialComm itself requires, a callback should buffer events and process them on a separate thread.
+    // Calling them from within serialEvent would deadlock: the join cannot finish while the callback holds the
+    // event thread, and the callback needs this lock to return.
     private final Object listenerLock = new Object();
+
+    // Serializes the read-modify-write on the DTR and RTS lines: jSerialComm has no individual line setter, so
+    // an unguarded setter would sample the companion line and could undo a concurrent update of it
+    private final Object lineLock = new Object();
 
     /**
      * Constructor.
@@ -352,7 +358,9 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public void setRTS(final boolean rts) {
-        sp.setDTRandRTS(sp.getDTR(), rts);
+        synchronized (lineLock) {
+            sp.setDTRandRTS(sp.getDTR(), rts);
+        }
     }
 
     @Override
@@ -362,7 +370,9 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public void setDTR(final boolean state) {
-        sp.setDTRandRTS(state, sp.getRTS());
+        synchronized (lineLock) {
+            sp.setDTRandRTS(state, sp.getRTS());
+        }
     }
 
     @Override
