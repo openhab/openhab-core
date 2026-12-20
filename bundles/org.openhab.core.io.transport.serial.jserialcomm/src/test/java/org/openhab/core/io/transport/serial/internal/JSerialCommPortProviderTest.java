@@ -63,7 +63,10 @@ public class JSerialCommPortProviderTest {
             when(sp.getSystemPortName()).thenReturn("/dev/ttyUSB0");
             when(sp.getSystemPortPath()).thenReturn("/dev/ttyUSB0");
             mocked.when(() -> com.fazecast.jSerialComm.SerialPort.getCommPort(anyString())).thenReturn(sp);
-            // On non-Windows platforms the port existence is assumed
+            // On non-Windows platforms the port existence is assumed, on Windows it is checked against the
+            // enumerated ports
+            mocked.when(com.fazecast.jSerialComm.SerialPort::getCommPorts)
+                    .thenReturn(new com.fazecast.jSerialComm.SerialPort[] { sp });
             SerialPortIdentifier identifier = provider.getPortIdentifier(URI.create("jserialcomm:/dev/ttyUSB0"));
             assertNotNull(identifier);
             assertEquals("/dev/ttyUSB0", identifier.getName());

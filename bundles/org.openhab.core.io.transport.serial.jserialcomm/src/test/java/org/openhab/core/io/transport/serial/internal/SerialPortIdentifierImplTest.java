@@ -120,6 +120,44 @@ public class SerialPortIdentifierImplTest {
     }
 
     @Test
+    public void openingWithTimeoutSucceedsWhenPortIsReleasedInTime() throws Exception {
+        when(port.openPort()).thenReturn(false);
+        SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
+        SerialPort serialPort = open("owner", 1000);
+        try {
+            // A second open with a positive timeout waits until the port is released
+            Thread thread = new Thread(() -> {
+                try {
+                    Thread.sleep(150);
+                    serialPort.close();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            thread.start();
+            assertDoesNotThrow(() -> identifier.open("other", 1000));
+            thread.join(5_000);
+            assertFalse(thread.isAlive());
+        } finally {
+            // Clean up whichever port is still open
+            if (openedPort != null) {
+                openedPort.close();
+            }
+        }
+    }
+
+    @Test
+    public void openingWithSmallTimeoutDoesNotExceedWaitingPeriod() throws Exception {
+        when(port.openPort()).thenReturn(false);
+        SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
+        final long start = System.currentTimeMillis();
+        assertThrows(PortInUseException.class, () -> identifier.open("owner", 20));
+        // The waiting period must not be exceeded by the retry delay
+        assertTrue(System.currentTimeMillis() - start < 200,
+                () -> "open() took " + (System.currentTimeMillis() - start) + " ms");
+    }
+
+    @Test
     public void openingInterruptedRestoresInterruptFlag() throws Exception {
         when(port.openPort()).thenReturn(false);
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);

@@ -60,7 +60,8 @@ public class SerialPortIdentifierImpl implements SerialPortIdentifier {
     }
 
     /**
-     * Opens the port, waiting up to the given timeout while the port is busy.
+     * Opens the port, waiting up to the given timeout while the port is busy, for example because it is opened by
+     * another identifier or by an external application.
      *
      * <p>
      * Only one port instance can be open for a port at any time. Closing the returned port releases the ownership,
@@ -69,19 +70,20 @@ public class SerialPortIdentifierImpl implements SerialPortIdentifier {
     @Override
     public synchronized SerialPort open(final String owner, final int timeout) throws PortInUseException {
         final String name = getName();
-        final OpenPort current = OPEN_PORTS.get(name);
-        if (current != null) {
-            logger.debug("Port {} is already open by {}", name, current.owner());
-            throw new PortInUseException(new Exception("Port is already open: " + name));
-        }
         final long deadline = System.currentTimeMillis() + Math.max(0, timeout);
-        while (!id.openPort()) {
-            if (System.currentTimeMillis() >= deadline) {
+        while (true) {
+            // While the port is owned by another identifier, the native open is skipped: it is bound to fail.
+            if (!OPEN_PORTS.containsKey(name) && id.openPort()) {
+                break;
+            }
+            final long now = System.currentTimeMillis();
+            if (now >= deadline) {
                 logger.debug("Could not open port {} within {} ms", name, timeout);
                 throw new PortInUseException(new Exception("Could not open port: " + name));
             }
+            // Clip the retry delay to the remaining time so that the documented waiting period is not exceeded
             try {
-                Thread.sleep(OPEN_RETRY_DELAY_MS);
+                Thread.sleep(Math.min(OPEN_RETRY_DELAY_MS, deadline - now));
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new PortInUseException(new Exception("Interrupted while opening port: " + name, e));
