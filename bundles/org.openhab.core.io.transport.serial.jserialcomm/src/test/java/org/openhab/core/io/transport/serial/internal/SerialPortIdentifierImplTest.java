@@ -15,6 +15,12 @@ package org.openhab.core.io.transport.serial.internal;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -114,9 +120,12 @@ public class SerialPortIdentifierImplTest {
     public void openingWaitsForTimeout() throws Exception {
         when(port.openPort()).thenReturn(false);
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
+        final long start = System.currentTimeMillis();
         assertThrows(PortInUseException.class, () -> identifier.open("owner", 100));
-        // The port was retried until the deadline was reached
-        verify(port, atLeastOnce()).openPort();
+        // The native open was retried until the deadline instead of failing after the first attempt
+        verify(port, atLeast(2)).openPort();
+        assertTrue(System.currentTimeMillis() - start >= 100,
+                () -> "open() gave up after " + (System.currentTimeMillis() - start) + " ms");
     }
 
     @Test
@@ -126,21 +135,28 @@ public class SerialPortIdentifierImplTest {
         when(port.openPort()).thenReturn(true);
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
         SerialPort serialPort = open("owner", 1000);
-        // A second open with a positive timeout waits until the port is released
+        // Run the second acquisition in a worker and release the port only after the worker has entered the retry
+        // wait, so the test synchronizes on an observable condition instead of a fixed delay
+        final AtomicReference<SerialPort> result = new AtomicReference<>();
+        final AtomicReference<Exception> failure = new AtomicReference<>();
         Thread thread = new Thread(() -> {
             try {
-                Thread.sleep(150);
-                serialPort.close();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                result.set(identifier.open("other", 5_000));
+            } catch (Exception e) {
+                failure.set(e);
             }
         });
         thread.start();
+        waitFor(() -> thread.getState() == Thread.State.TIMED_WAITING, 5_000);
         try {
-            openedPort = assertDoesNotThrow(() -> identifier.open("other", 1000));
-            thread.join(5_000);
-            assertFalse(thread.isAlive());
+            serialPort.close();
+            waitFor(() -> !thread.isAlive(), 5_000);
+            assertNull(failure.get(),
+                    () -> "second open failed: " + (failure.get() != null ? failure.get().toString() : ""));
+            openedPort = result.get();
+            assertNotNull(openedPort, "second open did not complete in time");
         } finally {
+            thread.join(5_000);
             // Clean up whichever port is still open
             if (openedPort != null) {
                 openedPort.close();
@@ -152,22 +168,34 @@ public class SerialPortIdentifierImplTest {
     public void openingWithSmallTimeoutDoesNotExceedWaitingPeriod() throws Exception {
         when(port.openPort()).thenReturn(false);
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
-        final long start = System.currentTimeMillis();
+        // Record the time of each native attempt so the retry sleep can be measured directly
+        final List<Long> openAttemptTimes = new ArrayList<>();
+        when(port.openPort()).thenAnswer(invocation -> {
+            openAttemptTimes.add(System.nanoTime());
+            return false;
+        });
         assertThrows(PortInUseException.class, () -> identifier.open("owner", 20));
-        // The waiting period must not be exceeded by the retry delay
-        assertTrue(System.currentTimeMillis() - start < 200,
-                () -> "open() took " + (System.currentTimeMillis() - start) + " ms");
+        assertTrue(openAttemptTimes.size() >= 2, "open() did not retry before failing");
+        // The time between two attempts is the retry sleep. It must be clipped to the remaining timeout;
+        // an unclipped retry sleeps the full retry delay, which Thread.sleep guarantees not to wake early
+        final long retrySleepNanos = openAttemptTimes.get(1) - openAttemptTimes.get(0);
+        assertTrue(retrySleepNanos < TimeUnit.MILLISECONDS.toNanos(100),
+                () -> "retry sleep took " + TimeUnit.NANOSECONDS.toMillis(retrySleepNanos) + " ms");
     }
 
     @Test
     public void openingInterruptedRestoresInterruptFlag() throws Exception {
         when(port.openPort()).thenReturn(false);
         SerialPortIdentifierImpl identifier = new SerialPortIdentifierImpl(port);
+        // The worker records the interrupt status after open() threw so the restoration is asserted, not assumed
+        final AtomicBoolean interrupted = new AtomicBoolean();
         Thread thread = new Thread(() -> {
             try {
                 identifier.open("owner", 10_000);
+                throw new AssertionError("open() did not throw");
             } catch (PortInUseException e) {
                 // expected
+                interrupted.set(Thread.currentThread().isInterrupted());
             }
         });
         thread.start();
@@ -176,6 +204,7 @@ public class SerialPortIdentifierImplTest {
         thread.interrupt();
         thread.join(5_000);
         assertFalse(thread.isAlive());
+        assertTrue(interrupted.get(), "interrupt flag was not restored in the interrupted thread");
     }
 
     @Test
