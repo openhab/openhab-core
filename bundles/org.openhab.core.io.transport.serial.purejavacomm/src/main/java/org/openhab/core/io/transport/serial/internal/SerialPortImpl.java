@@ -35,6 +35,8 @@ import purejavacomm.SerialPortEvent;
 public class SerialPortImpl implements SerialPort {
 
     private final purejavacomm.SerialPort sp;
+    private @Nullable SerialPortEventListener eventListener;
+    private boolean backendListenerRegistered;
 
     /**
      * Constructor.
@@ -72,30 +74,47 @@ public class SerialPortImpl implements SerialPort {
 
     @Override
     public void addEventListener(SerialPortEventListener listener) throws TooManyListenersException {
-        sp.addEventListener(new purejavacomm.SerialPortEventListener() {
-            @Override
-            public void serialEvent(final @Nullable SerialPortEvent event) {
-                if (event == null) {
-                    return;
-                }
-                listener.serialEvent(new org.openhab.core.io.transport.serial.SerialPortEvent() {
+        synchronized (this) {
+            if (eventListener != null) {
+                throw new TooManyListenersException();
+            }
+            eventListener = listener;
+            if (!backendListenerRegistered) {
+                // Keep the PureJavaComm listener installed. Removing it during a callback can
+                // null the backend listener before the next event in the same dispatch.
+                sp.addEventListener(new purejavacomm.SerialPortEventListener() {
                     @Override
-                    public int getEventType() {
-                        return event.getEventType();
-                    }
+                    public void serialEvent(final @Nullable SerialPortEvent event) {
+                        SerialPortEventListener current;
+                        synchronized (SerialPortImpl.this) {
+                            current = eventListener;
+                        }
+                        if (event == null || current == null) {
+                            return;
+                        }
+                        current.serialEvent(new org.openhab.core.io.transport.serial.SerialPortEvent() {
+                            @Override
+                            public int getEventType() {
+                                return event.getEventType();
+                            }
 
-                    @Override
-                    public boolean getNewValue() {
-                        return event.getNewValue();
+                            @Override
+                            public boolean getNewValue() {
+                                return event.getNewValue();
+                            }
+                        });
                     }
                 });
+                backendListenerRegistered = true;
             }
-        });
+        }
     }
 
     @Override
     public void removeEventListener() {
-        sp.removeEventListener();
+        synchronized (this) {
+            eventListener = null;
+        }
     }
 
     @Override

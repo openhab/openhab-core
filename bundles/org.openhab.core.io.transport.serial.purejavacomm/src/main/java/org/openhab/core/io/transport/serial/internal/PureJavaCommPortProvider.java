@@ -46,14 +46,39 @@ public class PureJavaCommPortProvider implements SerialPortProvider {
 
     @Override
     public @Nullable SerialPortIdentifier getPortIdentifier(URI port) {
-        CommPortIdentifier ident = null;
-        try {
-            ident = CommPortIdentifier.getPortIdentifier(port.getPath());
-        } catch (NoSuchPortException e) {
-            logger.debug("No SerialPortIdentifier found for: {}", port.getPath());
+        String requested = port.getPath();
+        if (requested == null) {
             return null;
         }
-        return new SerialPortIdentifierImpl(ident);
+
+        // Discovery reports names such as cu.usbserial, while callers may pass /dev/cu.usbserial.
+        // PureJavaComm keys ownership by the identifier instance, so reuse the discovered one.
+        CommPortIdentifier discovered = findDiscoveredPort(requested);
+        if (discovered != null) {
+            return new SerialPortIdentifierImpl(discovered);
+        }
+
+        try {
+            return new SerialPortIdentifierImpl(CommPortIdentifier.getPortIdentifier(requested));
+        } catch (NoSuchPortException e) {
+            logger.debug("No SerialPortIdentifier found for: {}", requested);
+            return null;
+        }
+    }
+
+    private @Nullable CommPortIdentifier findDiscoveredPort(String requested) {
+        String requestedKey = canonicalPortName(requested);
+        @SuppressWarnings("unchecked")
+        final Enumeration<CommPortIdentifier> ids = CommPortIdentifier.getPortIdentifiers();
+        return StreamSupport.stream(new SplitIteratorForEnumeration<>(ids), false)
+                .filter(id -> id.getPortType() == CommPortIdentifier.PORT_SERIAL).filter(id -> {
+                    String name = id.getName();
+                    return name != null && requestedKey.equals(canonicalPortName(name));
+                }).findFirst().orElse(null);
+    }
+
+    private static String canonicalPortName(String name) {
+        return name.startsWith("/dev/") ? name.substring("/dev/".length()) : name;
     }
 
     @Override
