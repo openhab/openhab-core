@@ -15,6 +15,8 @@ package org.openhab.core.thing.dto;
 import static org.hamcrest.CoreMatchers.*;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.collection.IsCollectionWithSize.hasSize;
+import static org.hamcrest.collection.IsEmptyCollection.empty;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Map;
 import java.util.Set;
@@ -66,5 +68,30 @@ public class ChannelDTOTest {
         assertThat(result.getDefaultTags(), hasSize(1));
         assertThat(result.getDefaultTags(), is(subject.getDefaultTags()));
         assertThat(result.getAutoUpdatePolicy(), is(subject.getAutoUpdatePolicy()));
+    }
+
+    @Test
+    public void testChannelDTOWithoutPropertiesAndDefaultTagsMapsToChannelWithoutThem() {
+        ChannelDTO channelDTO = new ChannelDTO();
+        channelDTO.uid = CHANNEL_UID.getAsString();
+        channelDTO.id = CHANNEL_UID.getId();
+        channelDTO.channelTypeUID = CHANNEL_TYPE_UID.getAsString();
+        channelDTO.itemType = CoreItemFactory.STRING;
+        channelDTO.kind = "STATE";
+
+        Channel result = ChannelDTOMapper.map(channelDTO);
+
+        assertThat(result.getUID(), is(CHANNEL_UID));
+        assertThat(result.getProperties().entrySet(), is(empty()));
+        assertThat(result.getDefaultTags(), is(empty()));
+    }
+
+    @Test
+    public void testChannelDTOWithoutUidIsRejected() {
+        ChannelDTO channelDTO = new ChannelDTO();
+        channelDTO.id = CHANNEL_UID.getId();
+        channelDTO.kind = "STATE";
+
+        assertThrows(IllegalArgumentException.class, () -> ChannelDTOMapper.map(channelDTO));
     }
 }
