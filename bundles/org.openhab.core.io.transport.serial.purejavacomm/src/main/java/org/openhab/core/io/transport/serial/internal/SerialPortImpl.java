@@ -46,6 +46,7 @@ public class SerialPortImpl implements SerialPort {
     private boolean pendingOutputEmpty;
     private boolean closed;
     private boolean dispatching;
+    private int listenerGeneration;
     private @Nullable Thread eventThread;
     private final Queue<SerialPortEvent> pendingEvents = new ArrayDeque<>();
 
@@ -64,18 +65,24 @@ public class SerialPortImpl implements SerialPort {
         synchronized (this) {
             closed = true;
             eventListener = null;
+            listenerGeneration++;
             pendingDataAvailable = false;
             pendingOutputEmpty = false;
             pendingEvents.clear();
             thread = eventThread;
             notifyAll();
-            awaitDispatchEnd();
         }
         if (thread != null && !thread.equals(Thread.currentThread())) {
             thread.interrupt();
+        }
+        // Close the backend first so a callback blocked on serial I/O can finish.
+        sp.close();
+        synchronized (this) {
+            awaitDispatchEnd();
+        }
+        if (thread != null && !thread.equals(Thread.currentThread())) {
             joinEventThread(thread);
         }
-        sp.close();
     }
 
     @Override
@@ -108,6 +115,7 @@ public class SerialPortImpl implements SerialPort {
                 throw new TooManyListenersException();
             }
             eventListener = listener;
+            listenerGeneration++;
             if (!backendListenerRegistered) {
                 // Keep the PureJavaComm listener installed. Removing it during a callback can
                 // null the backend listener before the next event in the same dispatch.
@@ -123,6 +131,7 @@ public class SerialPortImpl implements SerialPort {
     public void removeEventListener() {
         synchronized (this) {
             eventListener = null;
+            listenerGeneration++;
             pendingEvents.clear();
             notifyAll();
             awaitDispatchEnd();
@@ -140,13 +149,16 @@ public class SerialPortImpl implements SerialPort {
     }
 
     private void awaitDispatchEnd() {
+        boolean interrupted = false;
         while (dispatching && !Thread.currentThread().equals(eventThread)) {
             try {
                 wait();
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
+                interrupted = true;
             }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -191,6 +203,7 @@ public class SerialPortImpl implements SerialPort {
             SerialPortEventListener listener;
             SerialPortEvent backendEvent;
             int eventType;
+            int generation;
             synchronized (this) {
                 while (!closed && (eventListener == null
                         || (!pendingDataAvailable && !pendingOutputEmpty && pendingEvents.isEmpty()))) {
@@ -205,6 +218,7 @@ public class SerialPortImpl implements SerialPort {
                     return;
                 }
                 listener = eventListener;
+                generation = listenerGeneration;
                 if (listener == null) {
                     continue;
                 }
@@ -212,6 +226,7 @@ public class SerialPortImpl implements SerialPort {
                 if (backendEvent != null) {
                     eventType = backendEvent.getEventType();
                     listener = eventListener;
+                    generation = listenerGeneration;
                 } else if (pendingDataAvailable) {
                     pendingDataAvailable = false;
                     eventType = org.openhab.core.io.transport.serial.SerialPortEvent.DATA_AVAILABLE;
@@ -225,7 +240,7 @@ public class SerialPortImpl implements SerialPort {
             }
             boolean newValue = backendEvent != null ? backendEvent.getNewValue() : true;
             synchronized (this) {
-                if (closed || !listener.equals(eventListener)) {
+                if (closed || generation != listenerGeneration) {
                     if (!closed && backendEvent == null) {
                         if (eventType == org.openhab.core.io.transport.serial.SerialPortEvent.DATA_AVAILABLE) {
                             pendingDataAvailable = true;
