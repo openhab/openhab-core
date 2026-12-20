@@ -83,20 +83,26 @@ class ThingHandlerCallbackImpl implements ThingHandlerCallback {
     }
 
     @Override
-    public void statusUpdated(Thing thing, ThingStatusInfo statusInfo) {
+    public void statusUpdated(Thing reportedThing, ThingStatusInfo statusInfo) {
         // note: all operations based on a status update should be executed asynchronously!
+        ThingUID thingUID = reportedThing.getUID();
+        Thing thing = reportedThing;
         ThingStatusInfo oldStatusInfo;
-        synchronized (thingManager.getStatusLockForThing(thing.getUID())) {
-            oldStatusInfo = thing.getStatusInfo();
-            // A disposed handler that is still registered (e.g. after an invalid configuration update) is asked to
-            // handle the removal of its thing, so its REMOVED acknowledgement must still complete the removal.
-            boolean removalAcknowledged = ThingStatus.REMOVING.equals(oldStatusInfo.getStatus())
-                    && ThingStatus.REMOVED.equals(statusInfo.getStatus());
-            if (!removalAcknowledged && thingManager.isHandlerDisposed(thing.getUID())) {
-                logger.debug("Ignoring status {} for thing '{}', because its handler has been disposed.",
-                        statusInfo.getStatus(), thing.getUID());
-                return;
+        synchronized (thingManager.getStatusLockForThing(thingUID)) {
+            if (thingManager.isHandlerDisposed(thingUID)) {
+                // A disposed handler that is still registered (after an invalid configuration update) is asked to
+                // handle the removal of its thing, so its REMOVED acknowledgement must still complete the removal.
+                // It reports it with the Thing it was initialized with, not with the updated one being removed.
+                Thing trackedThing = thingManager.getTrackedThing(thingUID);
+                if (trackedThing == null || !ThingStatus.REMOVING.equals(trackedThing.getStatus())
+                        || !ThingStatus.REMOVED.equals(statusInfo.getStatus())) {
+                    logger.debug("Ignoring status {} for thing '{}', because its handler has been disposed.",
+                            statusInfo.getStatus(), thingUID);
+                    return;
+                }
+                thing = trackedThing;
             }
+            oldStatusInfo = thing.getStatusInfo();
             ensureValidStatus(oldStatusInfo.getStatus(), statusInfo.getStatus());
 
             if (ThingStatus.REMOVING.equals(oldStatusInfo.getStatus())

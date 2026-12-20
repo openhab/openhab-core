@@ -1021,6 +1021,14 @@ public class ThingManagerImpl implements ReadyTracker, ThingManager, ThingTracke
         return thingsWithDisposedHandler.contains(thingUID);
     }
 
+    /**
+     * The thing with the given UID as currently tracked, which is not necessarily the instance its handler holds.
+     */
+    @Nullable
+    Thing getTrackedThing(ThingUID thingUID) {
+        return things.get(thingUID);
+    }
+
     private ThingStatusInfo buildStatusInfo(ThingStatus thingStatus, ThingStatusDetail thingStatusDetail,
             @Nullable String description) {
         ThingStatusInfoBuilder statusInfoBuilder = ThingStatusInfoBuilder.create(thingStatus, thingStatusDetail);
