@@ -487,11 +487,13 @@ public class ThingManagerImplTest extends JavaTest {
         thingManager.thingUpdated(thing, updatedThing, ThingTrackerEvent.THING_UPDATED);
         assertSame(handler, updatedThing.getHandler());
 
-        // the thing is removed and the retained handler acknowledges the removal
+        // the thing is removed and the retained handler, which still holds the original thing, acknowledges it
         thingManager.thingRemoving(updatedThing, ThingTrackerEvent.THING_REMOVING);
-        callback.statusUpdated(updatedThing, new ThingStatusInfo(ThingStatus.REMOVED, ThingStatusDetail.NONE, null));
+        callback.statusUpdated(handler.getThing(),
+                new ThingStatusInfo(ThingStatus.REMOVED, ThingStatusDetail.NONE, null));
 
         assertEquals(ThingStatus.REMOVED, updatedThing.getStatus());
+        verify(thingRegistryMock, timeout(5000)).forceRemove(thing.getUID());
     }
 
     @Test
