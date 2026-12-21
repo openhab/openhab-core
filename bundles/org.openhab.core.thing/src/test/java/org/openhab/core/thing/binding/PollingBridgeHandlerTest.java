@@ -27,6 +27,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.config.core.Configuration;
+import org.openhab.core.i18n.ConfigurationException;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
@@ -36,7 +37,9 @@ import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.builder.BridgeBuilder;
+import org.openhab.core.thing.binding.builder.ThingStatusInfoBuilder;
 import org.openhab.core.types.Command;
+import org.openhab.core.types.RefreshType;
 
 /**
  * Tests for {@link PollingBridgeHandler}. The polling behavior itself is covered by {@link PollingThingHandlerTest}.
@@ -50,6 +53,7 @@ class PollingBridgeHandlerTest {
 
     private final ManualScheduler scheduler = new ManualScheduler();
     private final List<ThingStatusInfo> statusUpdates = new ArrayList<>();
+    private final ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
     private final TestBridgeHandler handler = new TestBridgeHandler(BridgeBuilder
             .create(new ThingTypeUID("test:bridge"), BRIDGE_UID)
             .withConfiguration(new Configuration(Map.of(PollingBridgeHandler.CONFIG_REFRESH_INTERVAL, BigDecimal.TEN)))
@@ -60,9 +64,28 @@ class PollingBridgeHandlerTest {
         boolean fail;
         int polls;
         boolean disposed;
+        final List<Exception> failures = new ArrayList<>();
+        boolean invalidConfiguration;
 
         TestBridgeHandler(Bridge bridge, ManualScheduler scheduler) {
             super(bridge, scheduler);
+        }
+
+        @Override
+        protected void initializePolling() throws ConfigurationException {
+            if (invalidConfiguration) {
+                throw new ConfigurationException("host missing");
+            }
+        }
+
+        @Override
+        protected Duration getMaxRetryDelay() {
+            return Duration.ofSeconds(15);
+        }
+
+        @Override
+        protected void onPollFailed(Exception cause) {
+            failures.add(cause);
         }
 
         @Override
@@ -86,12 +109,14 @@ class PollingBridgeHandlerTest {
 
         @Override
         public void handleCommand(ChannelUID channelUID, Command command) {
+            if (command instanceof RefreshType) {
+                pollNow();
+            }
         }
     }
 
     @BeforeEach
     void setUp() {
-        ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
         doAnswer(invocation -> {
             Thing t = invocation.getArgument(0);
             ThingStatusInfo info = invocation.getArgument(1);
@@ -137,5 +162,58 @@ class PollingBridgeHandlerTest {
 
         assertTrue(handler.disposed);
         assertEquals(1, handler.polls);
+    }
+
+    @Test
+    void configurationErrorPreventsPolling() {
+        handler.invalidConfiguration = true;
+
+        handler.initialize();
+
+        assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, statusUpdates.getLast().getStatusDetail());
+        assertNull(scheduler.nextDelay());
+    }
+
+    @Test
+    void failuresAreReportedToTheBindingAndRetriedUpToTheMaximumDelay() {
+        handler.fail = true;
+        handler.initialize();
+        scheduler.runDueTasks();
+        assertEquals(1, handler.failures.size());
+
+        scheduler.advance(Duration.ofSeconds(10));
+
+        assertEquals(2, handler.failures.size());
+        assertEquals(Duration.ofSeconds(15), scheduler.nextDelay());
+    }
+
+    @Test
+    void pollRequestsAreHandled() {
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        handler.pollNow(Duration.ofSeconds(2));
+        assertEquals(Duration.ofSeconds(2), scheduler.nextDelay());
+
+        handler.handleCommand(new ChannelUID(BRIDGE_UID, "channel"), RefreshType.REFRESH);
+        assertEquals(Duration.ZERO, scheduler.nextDelay());
+    }
+
+    @Test
+    void pausesWhileItsOwnBridgeIsOffline() {
+        ThingTypeUID parentTypeUID = new ThingTypeUID("test:parent");
+        ThingUID parentUID = new ThingUID(parentTypeUID, "parent");
+        Bridge parent = BridgeBuilder.create(parentTypeUID, parentUID).build();
+        parent.setStatusInfo(ThingStatusInfoBuilder.create(ThingStatus.OFFLINE).build());
+        when(callback.getBridge(parentUID)).thenReturn(parent);
+        handler.getThing().setBridgeUID(parentUID);
+        handler.initialize();
+        assertEquals(ThingStatusDetail.BRIDGE_OFFLINE, statusUpdates.getLast().getStatusDetail());
+        assertNull(scheduler.nextDelay());
+
+        parent.setStatusInfo(ThingStatusInfoBuilder.create(ThingStatus.ONLINE).build());
+        handler.bridgeStatusChanged(parent.getStatusInfo());
+
+        assertEquals(Duration.ZERO, scheduler.nextDelay());
     }
 }
