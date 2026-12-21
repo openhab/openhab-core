@@ -158,7 +158,8 @@ public abstract class PollingThingHandler<T> extends BaseThingHandler {
      * Stops polling and disposes the handler. Override {@link #disposePolling()} to release resources.
      * <p>
      * A poll that is still running is interrupted, and its result is discarded. This method does not wait for it to
-     * finish, so {@link #disposePolling()} may run while that poll is still returning. A result that was already being
+     * finish, unless it holds the handler's monitor and ignores the interruption, so {@link #disposePolling()} may run
+     * while that poll is still returning. A result that was already being
      * published when polling stopped may still be passed to {@link #updateChannels(Object)}.
      */
     @Override
@@ -248,7 +249,7 @@ public abstract class PollingThingHandler<T> extends BaseThingHandler {
      * <p>
      * Status updates, {@link #initialize()} and bridge status changes synchronize on the handler. A poll that holds
      * the handler's monitor, for example a {@code synchronized} implementation, delays them until it returns;
-     * {@link #dispose()} interrupts it without waiting.
+     * {@link #dispose()} interrupts it first, but waits for it if it ignores the interruption.
      * <p>
      * The message of a thrown exception becomes the description of the Thing status, which users can see. It must not
      * contain credentials or tokens, for example in a URL; throw a {@link CommunicationException} with a message of

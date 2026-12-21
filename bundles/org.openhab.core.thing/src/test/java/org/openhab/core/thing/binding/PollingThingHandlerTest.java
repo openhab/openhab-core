@@ -94,6 +94,8 @@ class PollingThingHandlerTest {
         RuntimeException onPollFailedException;
         @Nullable
         Runnable onPollFailedAction;
+        @Nullable
+        Runnable initializePollingAction;
         boolean disposed;
         @Nullable
         RuntimeException updateChannelsFailure;
@@ -110,6 +112,11 @@ class PollingThingHandlerTest {
 
         @Override
         protected void initializePolling() throws ConfigurationException {
+            Runnable action = initializePollingAction;
+            if (action != null) {
+                initializePollingAction = null;
+                action.run();
+            }
             ConfigurationException failure = initializeFailure;
             if (failure != null) {
                 throw failure;
@@ -1182,6 +1189,34 @@ class PollingThingHandlerTest {
 
         assertEquals(0, handler.polls.get());
         assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, lastStatus().getStatusDetail());
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void disposeRacingWithInitializeLeavesPollingStopped() throws InterruptedException {
+        // as with a binding that initializes itself again while the framework disposes it, or with an initialize()
+        // that is still running after the framework's call timed out
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        TestHandler handler = handler(thing(BigDecimal.TEN, true), scheduler, bridge);
+        Thread disposer = new Thread(handler::dispose, "disposer");
+        disposer.setDaemon(true);
+        handler.initializePollingAction = () -> {
+            disposer.start();
+            // dispose() has stopped polling and waits for initialize() to finish
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (disposer.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertEquals(Thread.State.BLOCKED, disposer.getState());
+        };
+
+        handler.initialize();
+        disposer.join(5000);
+        assertFalse(disposer.isAlive());
+        handler.bridgeStatusChanged(status(ThingStatus.ONLINE));
+
+        assertNull(scheduler.nextDelay());
     }
 
     @Test

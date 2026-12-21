@@ -45,6 +45,7 @@ import org.slf4j.LoggerFactory;
  * The framework calls {@link #bridgeStatusChanged(ThingStatusInfo)} asynchronously, possibly out of order and
  * concurrently with {@link #initialize()} or {@link #dispose()}. These three, and the status updates of polls, are
  * therefore serialized, and the bridge status is read when it is acted upon rather than taken from the notification.
+ * {@link #dispose()} stops polling before it joins them, so that it can interrupt a poll that holds the lock.
  *
  * @param <T> the type of data returned by a poll
  *
@@ -231,7 +232,9 @@ final class Poller<T> {
         clearTiming();
         stop();
         synchronized (lifecycleLock) {
-            // waits for a status update or bridge status change that is in progress; stopping again is cheap
+            // waits for a status update, bridge status change or initialize() that is in progress, which may have
+            // started polling again
+            clearTiming();
             stop();
         }
     }
@@ -347,7 +350,9 @@ final class Poller<T> {
      * window, because the framework sets {@code INITIALIZING} before it calls {@code initialize()}.
      * <p>
      * Status updates of a poll check this while holding {@link #lifecycleLock}, so they cannot interleave with
-     * {@link #initialize()}, {@link #dispose()} or {@link #bridgeStatusChanged(ThingStatusInfo)}. The framework
+     * {@link #initialize()}, {@link #bridgeStatusChanged(ThingStatusInfo)} or the part of {@link #dispose()} that
+     * holds it. {@code dispose()} stops polling before it takes the lock, which may interrupt a poll while it updates
+     * the status. The framework
      * handles a status update without taking further locks and acts on it asynchronously. {@code updateChannels()}
      * and {@code onPollFailed()} are not called while holding {@link #lifecycleLock}, so {@code dispose()} does not
      * wait for them. A status that the framework sets on its own thread before it calls {@code dispose()} can still
