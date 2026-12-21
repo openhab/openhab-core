@@ -1155,7 +1155,8 @@ class PollingThingHandlerTest {
         pollThread.setDaemon(true);
         pollThread.start();
         // the failed poll waits for the handler's monitor to update the status
-        while (pollThread.isAlive() && pollThread.getState() != Thread.State.BLOCKED) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (pollThread.isAlive() && pollThread.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
             Thread.onSpinWait();
         }
         assertEquals(Thread.State.BLOCKED, pollThread.getState());
@@ -1181,6 +1182,39 @@ class PollingThingHandlerTest {
 
         assertEquals(0, handler.polls.get());
         assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, lastStatus().getStatusDetail());
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void disposeInterruptsAPollThatHoldsTheHandlersMonitor() throws InterruptedException {
+        // as in a binding whose poll() is synchronized to share a connection with handleCommand()
+        ScheduledExecutorService real = realScheduler(1);
+        CountDownLatch pollStarted = new CountDownLatch(1);
+        CountDownLatch pollInterrupted = new CountDownLatch(1);
+        TestHandler handler = handler(thing(BigDecimal.TEN, false), real, null);
+        handler.results.add(() -> {
+            synchronized (handler) {
+                pollStarted.countDown();
+                try {
+                    new CountDownLatch(1).await();
+                    return "never";
+                } catch (InterruptedException e) {
+                    pollInterrupted.countDown();
+                    throw e;
+                }
+            }
+        });
+        handler.initialize();
+        assertTrue(pollStarted.await(5, TimeUnit.SECONDS));
+
+        Thread disposer = new Thread(handler::dispose, "disposer");
+        disposer.setDaemon(true);
+        disposer.start();
+        disposer.join(5000);
+
+        assertFalse(disposer.isAlive(), "dispose() waited for the poll instead of interrupting it");
+        assertTrue(pollInterrupted.await(5, TimeUnit.SECONDS));
+        real.shutdownNow();
     }
 
     @Test

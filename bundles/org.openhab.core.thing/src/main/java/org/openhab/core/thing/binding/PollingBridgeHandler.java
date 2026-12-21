@@ -216,6 +216,10 @@ public abstract class PollingBridgeHandler<T> extends BaseBridgeHandler {
      * Fetches the current data from the device or service. Called on the polling scheduler, never concurrently with
      * itself.
      * <p>
+     * Status updates, {@link #initialize()} and bridge status changes synchronize on the handler. A poll that holds
+     * the handler's monitor, for example a {@code synchronized} implementation, delays them until it returns;
+     * {@link #dispose()} interrupts it without waiting.
+     * <p>
      * The message of a thrown exception becomes the description of the Thing status, which users can see. It must not
      * contain credentials or tokens, for example in a URL; throw a {@link CommunicationException} with a message of
      * your own if the original message may contain them.

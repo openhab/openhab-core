@@ -225,8 +225,13 @@ final class Poller<T> {
      * Implements the polling part of {@link ThingHandler#dispose()}.
      */
     void dispose() {
+        // Stop before taking the handler's monitor: a poll that holds it, for example a synchronized poll(), is then
+        // interrupted instead of making dispose() wait for it. Without the timing, a bridge status change that is in
+        // progress cannot start polling again.
+        clearTiming();
+        stop();
         synchronized (lifecycleLock) {
-            clearTiming();
+            // waits for a status update or bridge status change that is in progress; stopping again is cheap
             stop();
         }
     }
