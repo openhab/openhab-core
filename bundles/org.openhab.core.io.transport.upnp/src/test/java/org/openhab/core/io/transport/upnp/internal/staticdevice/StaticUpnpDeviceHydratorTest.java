@@ -161,7 +161,7 @@ class StaticUpnpDeviceHydratorTest {
         URI descriptorUri = URI.create(baseUrl + "/device.xml");
         InetAddress localAddr = InetAddress.getByName("127.0.0.1");
 
-        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 2000, 65_536, null)) {
+        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 2000, 65_536)) {
             StaticUpnpDeviceHydrator.ProbedDescriptor probed = hydrator.probe(descriptorUri, client);
             assertEquals("ROOT-DEVICE-001", probed.udn());
             assertEquals("Living Room", probed.friendlyName());
@@ -197,7 +197,7 @@ class StaticUpnpDeviceHydratorTest {
                 """;
         server.createContext("/ordered.xml", exchange -> respond(exchange, 200, xml));
 
-        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 2000, 65_536, null)) {
+        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 2000, 65_536)) {
             StaticUpnpDeviceHydrator.ProbedDescriptor probed = hydrator.probe(URI.create(baseUrl + "/ordered.xml"),
                     client);
             assertEquals("ACTUAL-ROOT", probed.udn());
@@ -256,7 +256,7 @@ class StaticUpnpDeviceHydratorTest {
         server.createContext("/ctrl-udn.xml", exchange -> respond(exchange, 200, controlCharUdnXml));
         server.createContext("/embedded-foreign.xml", exchange -> respond(exchange, 200, embeddedForeignServiceXml));
 
-        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 2000, 65_536, null)) {
+        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 2000, 65_536)) {
             assertThrows(IOException.class, () -> hydrator.probe(URI.create(baseUrl + "/urlbase.xml"), client));
             assertThrows(IOException.class, () -> hydrator.probe(URI.create(baseUrl + "/xxe.xml"), client));
             assertThrows(IOException.class, () -> hydrator.probe(URI.create(baseUrl + "/multi-urlbase.xml"), client));

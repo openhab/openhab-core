@@ -220,6 +220,54 @@ class StaticUpnpDeviceManagerTest {
     }
 
     @Test
+    void rehydratesWhenDescriptorUrlChangesAndRejectsDuplicateUdnOwner() throws Exception {
+        URI oldUri = URI.create("http://192.0.2.40:1400/old.xml");
+        URI newUri = URI.create("http://192.0.2.40:1401/new.xml");
+        URI duplicateUri = URI.create("http://192.0.2.41:1400/dup.xml");
+
+        StaticUpnpDeviceManager manager = new StaticUpnpDeviceManager(Map.of("devices",
+                List.of(newUri.toString(), duplicateUri.toString()), "refreshInterval", 60, "registryTtl", 600),
+                upnpService, networkAddressService, pinStorage, scheduler, hydrator);
+
+        StaticUpnpDeviceManager.ManagedDevice primary = manager.getManagedDevice(newUri);
+        StaticUpnpDeviceManager.ManagedDevice duplicate = manager.getManagedDevice(duplicateUri);
+        assertNotNull(primary);
+        assertNotNull(duplicate);
+
+        // Existing device registered under old port/path on same host & same localAddress -> must replace
+        RemoteDevice existing = mock(RemoteDevice.class);
+        RemoteDeviceIdentity oldIdentity = new RemoteDeviceIdentity(new UDN("UDN-40"), 600, oldUri.toURL(), null,
+                InetAddress.getByName("192.0.2.5"));
+        when(existing.getIdentity()).thenReturn(oldIdentity);
+        when(registry.getRemoteDevice(new UDN("UDN-40"), true)).thenReturn(existing);
+
+        StaticUpnpDeviceHydrator.ProbedDescriptor probed = new StaticUpnpDeviceHydrator.ProbedDescriptor("UDN-40",
+                "Speaker 40", "<root/>", 1);
+        RemoteDevice rehydrated = mock(RemoteDevice.class);
+        when(hydrator.probe(eq(newUri), any())).thenReturn(probed);
+        when(hydrator.probe(eq(duplicateUri), any())).thenReturn(probed);
+        when(hydrator.hydrate(eq(probed), eq(newUri), eq(600), eq(InetAddress.getByName("192.0.2.5")), any(),
+                eq(upnpService))).thenReturn(rehydrated);
+
+        manager.reconcileDevice(primary);
+        verify(registry, never()).update(any());
+        verify(registry).removeDevice(existing);
+        verify(registry).addDevice(rehydrated);
+
+        // Second URL-only entry resolving to the same root UDN must be rejected as a conflict
+        manager.reconcileDevice(duplicate);
+        assertNull(pinStorage.get(duplicateUri.toString()));
+        verify(registry, times(1)).addDevice(any(RemoteDevice.class));
+        assertTrue(manager.getDeviceStatuses().stream().anyMatch(s -> {
+            String err = s.lastError();
+            return s.descriptorUri().equals(duplicateUri) && s.state() == DeviceStatusState.RETRYING && err != null
+                    && err.contains("already owned");
+        }));
+
+        manager.deactivate();
+    }
+
+    @Test
     void recordsConfigurationErrorOnInvalidConfig() {
         StaticUpnpDeviceManager manager = new StaticUpnpDeviceManager(
                 Map.of("devices", List.of("ftp://192.0.2.10/a.xml")), upnpService, networkAddressService, pinStorage,

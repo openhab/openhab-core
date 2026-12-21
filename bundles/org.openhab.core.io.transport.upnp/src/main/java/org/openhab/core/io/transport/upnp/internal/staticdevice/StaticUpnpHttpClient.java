@@ -31,7 +31,6 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executor;
 import java.util.concurrent.Flow.Subscription;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -64,19 +63,15 @@ public final class StaticUpnpHttpClient implements AutoCloseable {
     private final int readTimeoutMillis;
     private final int maxBytes;
 
-    public StaticUpnpHttpClient(StaticUpnpConfig config, @Nullable Executor executor) {
-        this(config.connectTimeout, config.readTimeout, config.maxDescriptorSize, executor);
+    public StaticUpnpHttpClient(StaticUpnpConfig config) {
+        this(config.connectTimeout, config.readTimeout, config.maxDescriptorSize);
     }
 
-    public StaticUpnpHttpClient(int connectTimeoutMillis, int readTimeoutMillis, int maxBytes,
-            @Nullable Executor executor) {
-        HttpClient.Builder builder = HttpClient.newBuilder() //
+    public StaticUpnpHttpClient(int connectTimeoutMillis, int readTimeoutMillis, int maxBytes) {
+        this.httpClient = HttpClient.newBuilder() //
                 .followRedirects(HttpClient.Redirect.NEVER) //
-                .connectTimeout(Duration.ofMillis(connectTimeoutMillis));
-        if (executor != null) {
-            builder.executor(executor);
-        }
-        this.httpClient = builder.build();
+                .connectTimeout(Duration.ofMillis(connectTimeoutMillis)) //
+                .build();
         this.readTimeoutMillis = readTimeoutMillis;
         this.maxBytes = maxBytes;
     }

@@ -293,7 +293,7 @@ public class UpnpConsoleCommandExtension extends AbstractConsoleCommandExtension
             if (manager != null) {
                 probed = manager.probe(uri);
             } else {
-                try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(StaticUpnpConfig.defaults(), null)) {
+                try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(StaticUpnpConfig.defaults())) {
                     probed = new StaticUpnpDeviceHydrator().probe(uri, client);
                 }
             }
@@ -302,7 +302,7 @@ public class UpnpConsoleCommandExtension extends AbstractConsoleCommandExtension
             console.println("Friendly Name: " + (probed.friendlyName().isEmpty() ? "-" : probed.friendlyName()));
             console.println("Services:      " + probed.serviceCount());
             console.println("Host Policy:   OK (all URLs stay on " + uri.getHost() + ")");
-            console.println("Config Entry:  " + safeUdn + "|" + uri);
+            console.println("Config Entry:  " + probed.udn() + "|" + uri);
         } catch (IOException e) {
             console.println("Probe failed for '" + uri + "': " + e.getMessage());
         }
@@ -370,8 +370,7 @@ public class UpnpConsoleCommandExtension extends AbstractConsoleCommandExtension
             if (manager != null) {
                 List<String> urls = manager.getDeviceStatuses().stream().map(s -> s.descriptorUri().toString())
                         .toList();
-                return new StringsCompleter(urls, false).complete(args, cursorArgumentIndex, cursorPosition,
-                        candidates);
+                return new StringsCompleter(urls, true).complete(args, cursorArgumentIndex, cursorPosition, candidates);
             }
         }
         return false;

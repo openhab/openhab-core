@@ -19,12 +19,13 @@ import java.net.URL;
 import java.net.UnknownHostException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -53,8 +54,6 @@ import org.osgi.service.component.annotations.ConfigurationPolicy;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Modified;
 import org.osgi.service.component.annotations.Reference;
-import org.osgi.service.component.annotations.ReferenceCardinality;
-import org.osgi.service.component.annotations.ReferencePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -107,7 +106,8 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
     private final StaticUpnpDeviceHydrator hydrator;
 
     private final Object lifecycleLock = new Object();
-    private final Map<URI, ManagedDevice> managedDevices = new ConcurrentHashMap<>();
+    private final Map<URI, ManagedDevice> managedDevices = new LinkedHashMap<>();
+    private final Map<String, URI> udnOwners = new HashMap<>();
 
     private volatile StaticUpnpConfig config = StaticUpnpConfig.defaults();
     private volatile @Nullable String configurationError;
@@ -118,8 +118,7 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
 
     @Activate
     public StaticUpnpDeviceManager(final @Nullable Map<String, Object> properties,
-            final @Reference(cardinality = ReferenceCardinality.MANDATORY, policy = ReferencePolicy.STATIC) UpnpService upnpService,
-            final @Reference NetworkAddressService networkAddressService,
+            final @Reference UpnpService upnpService, final @Reference NetworkAddressService networkAddressService,
             final @Reference StorageService storageService) {
         this(properties, upnpService, networkAddressService, storageService.getStorage(PIN_STORAGE_NAME),
                 ThreadPoolManager.getScheduledPool(POOL_NAME), new StaticUpnpDeviceHydrator());
@@ -186,9 +185,15 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
             shouldPrune = pruneOrphans;
 
             if (!newConfig.deviceEntries().isEmpty()) {
-                this.httpClient = new StaticUpnpHttpClient(newConfig, scheduler);
+                this.httpClient = new StaticUpnpHttpClient(newConfig);
                 long generation = this.configGeneration;
 
+                for (StaticUpnpDeviceEntry entry : newConfig.deviceEntries()) {
+                    String explicitUdn = entry.explicitUdn();
+                    if (explicitUdn != null) {
+                        udnOwners.put(explicitUdn, entry.descriptorUri());
+                    }
+                }
                 for (StaticUpnpDeviceEntry entry : newConfig.deviceEntries()) {
                     ManagedDevice managed = new ManagedDevice(entry, generation);
                     managedDevices.put(entry.descriptorUri(), managed);
@@ -282,7 +287,9 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
 
     @Nullable
     ManagedDevice getManagedDevice(URI descriptorUri) {
-        return managedDevices.get(descriptorUri);
+        synchronized (lifecycleLock) {
+            return managedDevices.get(descriptorUri);
+        }
     }
 
     long reconcileDevice(ManagedDevice managed) {
@@ -315,13 +322,24 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
 
         String sanitizedProbedUdn = StaticUpnpHttpClient.sanitizeForLog(probed.udn());
         String expectedUdn = resolveExpectedUdn(managed.entry);
+        if (expectedUdn != null && !expectedUdn.equals(probed.udn())) {
+            return recordPinMismatch(managed, startPinGen, expectedUdn, sanitizedProbedUdn, currentConfig);
+        }
+
+        URI owner = claimUdnOwner(managed, startPinGen, probed.udn());
+        if (owner == null) {
+            return currentConfig.refreshInterval;
+        }
+        if (!owner.equals(descriptorUri)) {
+            return recordFailure(managed, startPinGen,
+                    "UDN '" + sanitizedProbedUdn + "' is already owned by static UPnP entry '" + owner + "'");
+        }
+
         if (expectedUdn == null) {
             // TOFU: pin first observed root UDN for URL-only entries
             pinStorage.put(descriptorUri.toString(), probed.udn());
             expectedUdn = probed.udn();
             logger.info("Pinned UDN '{}' for static UPnP device at {}", sanitizedProbedUdn, descriptorUri);
-        } else if (!expectedUdn.equals(probed.udn())) {
-            return recordPinMismatch(managed, startPinGen, expectedUdn, sanitizedProbedUdn, currentConfig);
         }
 
         UDN udn = new UDN(expectedUdn);
@@ -329,7 +347,7 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
         Registry registry = upnpService.getRegistry();
         RemoteDevice existing = registry.getRemoteDevice(udn, true);
 
-        if (existing != null && localAddressMatches(existing, localAddress)) {
+        if (existing != null && existingMatches(existing, descriptorUri, localAddress)) {
             try {
                 URL descriptorUrl = descriptorUri.toURL();
                 RemoteDeviceIdentity identity = new RemoteDeviceIdentity(udn, currentConfig.registryTtl, descriptorUrl,
@@ -394,12 +412,27 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
         return currentConfig.maxRetryInterval;
     }
 
-    private static boolean localAddressMatches(RemoteDevice existing, @Nullable InetAddress localAddress) {
+    private @Nullable URI claimUdnOwner(ManagedDevice managed, long startPinGen, String udn) {
+        synchronized (lifecycleLock) {
+            if (!isCurrentLocked(managed) || managed.pinGeneration != startPinGen) {
+                return null;
+            }
+            URI existingOwner = udnOwners.putIfAbsent(udn, managed.entry.descriptorUri());
+            return existingOwner != null ? existingOwner : managed.entry.descriptorUri();
+        }
+    }
+
+    private static boolean existingMatches(RemoteDevice existing, URI descriptorUri,
+            @Nullable InetAddress localAddress) {
         RemoteDeviceIdentity identity = existing.getIdentity();
         if (identity == null) {
             return true;
         }
-        return Objects.equals(identity.getDiscoveredOnLocalAddress(), localAddress);
+        if (!Objects.equals(identity.getDiscoveredOnLocalAddress(), localAddress)) {
+            return false;
+        }
+        URL existingUrl = identity.getDescriptorURL();
+        return existingUrl == null || descriptorUri.toString().equals(existingUrl.toString());
     }
 
     private void recordSuccess(ManagedDevice managed, long startPinGen, String udn, boolean newlyRegistered) {
@@ -544,7 +577,7 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
      * Probes an arbitrary descriptor URL using hardened settings (used by {@code openhab:upnp probe}).
      */
     public StaticUpnpDeviceHydrator.ProbedDescriptor probe(URI descriptorUri) throws IOException {
-        try (StaticUpnpHttpClient probeClient = new StaticUpnpHttpClient(this.config, scheduler)) {
+        try (StaticUpnpHttpClient probeClient = new StaticUpnpHttpClient(this.config)) {
             return hydrator.probe(descriptorUri, probeClient);
         }
     }
@@ -566,6 +599,7 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
                         managed.consecutiveFailures = 0;
                         managed.state = DeviceStatusState.PENDING;
                         managed.lastError = null;
+                        udnOwners.entrySet().removeIf(e -> e.getValue().equals(uri));
                         scheduleDeviceLocked(managed, 0);
                     }
                 } catch (IllegalArgumentException ignored) {
@@ -591,6 +625,7 @@ public class StaticUpnpDeviceManager implements NetworkAddressChangeListener {
             }
         }
         managedDevices.clear();
+        udnOwners.clear();
         StaticUpnpHttpClient client = httpClient;
         httpClient = null;
         return client;

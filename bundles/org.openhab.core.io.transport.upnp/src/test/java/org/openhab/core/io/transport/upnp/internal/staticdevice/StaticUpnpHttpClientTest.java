@@ -22,6 +22,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.AfterEach;
@@ -101,7 +103,7 @@ class StaticUpnpHttpClientTest {
             }
         });
 
-        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 1000, 1024, null)) {
+        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 1000, 1024)) {
             IOException redirectEx = assertThrows(IOException.class,
                     () -> client.fetchXml(URI.create(baseUrl + "/redir"), "127.0.0.1"));
             String redirectMsg = redirectEx.getMessage();
@@ -116,32 +118,43 @@ class StaticUpnpHttpClientTest {
 
     @Test
     @Timeout(5)
-    void enforcesTotalDeadlineAgainstSlowDripResponses() {
+    void enforcesTotalDeadlineAgainstSlowDripResponses() throws Exception {
+        CountDownLatch releaseServer = new CountDownLatch(1);
         server.createContext("/slow", exchange -> {
             exchange.sendResponseHeaders(200, 0);
             try (OutputStream out = exchange.getResponseBody()) {
-                for (int i = 0; i < 10; i++) {
+                for (int i = 0; i < 20; i++) {
                     out.write('a');
                     out.flush();
-                    Thread.sleep(100);
+                    if (releaseServer.await(100, TimeUnit.MILLISECONDS)) {
+                        break;
+                    }
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         });
 
-        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 300, 65_536, null)) {
-            assertThrows(IOException.class, () -> client.fetchXml(URI.create(baseUrl + "/slow"), "127.0.0.1"));
+        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 300, 65_536)) {
+            IOException ex = assertThrows(IOException.class,
+                    () -> client.fetchXml(URI.create(baseUrl + "/slow"), "127.0.0.1"));
+            String msg = ex.getMessage();
+            assertTrue(msg != null && msg.contains("timeout"), "Expected timeout error, got: " + msg);
+        } finally {
+            releaseServer.countDown();
         }
     }
 
     @Test
     @Timeout(5)
-    void enforcesTotalDeadlineAgainstZeroByteStallAfterHeaders() {
+    void enforcesTotalDeadlineAgainstZeroByteStallAfterHeaders() throws Exception {
+        CountDownLatch headersSent = new CountDownLatch(1);
+        CountDownLatch releaseServer = new CountDownLatch(1);
         server.createContext("/stall", exchange -> {
             exchange.sendResponseHeaders(200, 100);
+            headersSent.countDown();
             try {
-                Thread.sleep(2_000);
+                releaseServer.await(5, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
@@ -149,8 +162,17 @@ class StaticUpnpHttpClientTest {
             }
         });
 
-        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 300, 65_536, null)) {
-            assertThrows(IOException.class, () -> client.fetchXml(URI.create(baseUrl + "/stall"), "127.0.0.1"));
+        try (StaticUpnpHttpClient client = new StaticUpnpHttpClient(1000, 300, 65_536)) {
+            long startNanos = System.nanoTime();
+            IOException ex = assertThrows(IOException.class,
+                    () -> client.fetchXml(URI.create(baseUrl + "/stall"), "127.0.0.1"));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            assertTrue(headersSent.await(1, TimeUnit.SECONDS), "Server should have sent headers before timeout");
+            assertTrue(elapsedMs < 2_000, "Expected total deadline failure well before 5s stall, took " + elapsedMs);
+            String msg = ex.getMessage();
+            assertTrue(msg != null && msg.contains("timeout"), "Expected timeout error, got: " + msg);
+        } finally {
+            releaseServer.countDown();
         }
     }
 }
