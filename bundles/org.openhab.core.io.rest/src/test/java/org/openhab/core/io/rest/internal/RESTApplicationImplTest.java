@@ -14,10 +14,13 @@ package org.openhab.core.io.rest.internal;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.EOFException;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Filter;
 import java.util.logging.Handler;
+import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
@@ -39,8 +42,10 @@ public class RESTApplicationImplTest {
             + RESTApplicationImpl.NO_PROVIDER_INTERFACE_MESSAGE
             + ". Due to constraint configuration problems the provider org.openhab.core.io.rest.internal.resources.RootResource will be ignored. ";
     private static final String OTHER_WARNING = "A provider com.example.ClientFilter registered in SERVER runtime is constrained (via @ConstrainedTo) to CLIENT runtime.";
+    private static final String WRITE_ERROR = "An I/O error has occurred while writing a response message entity to the container output stream.";
 
     private final Logger jerseyProvidersLogger = Logger.getLogger(RESTApplicationImpl.JERSEY_PROVIDERS_LOGGER);
+    private final Logger jerseyResponderLogger = Logger.getLogger(RESTApplicationImpl.JERSEY_RESPONDER_LOGGER);
     private final List<@Nullable String> published = new ArrayList<>();
     private final Handler handler = new Handler() {
         @Override
@@ -61,15 +66,19 @@ public class RESTApplicationImplTest {
 
     @BeforeEach
     public void setUp() {
-        jerseyProvidersLogger.setUseParentHandlers(false);
-        jerseyProvidersLogger.addHandler(handler);
+        for (Logger logger : List.of(jerseyProvidersLogger, jerseyResponderLogger)) {
+            logger.setUseParentHandlers(false);
+            logger.addHandler(handler);
+        }
     }
 
     @AfterEach
     public void tearDown() {
-        jerseyProvidersLogger.removeHandler(handler);
-        jerseyProvidersLogger.setUseParentHandlers(true);
-        jerseyProvidersLogger.setFilter(null);
+        for (Logger logger : List.of(jerseyProvidersLogger, jerseyResponderLogger)) {
+            logger.removeHandler(handler);
+            logger.setUseParentHandlers(true);
+            logger.setFilter(null);
+        }
     }
 
     @Test
@@ -113,5 +122,40 @@ public class RESTApplicationImplTest {
 
         assertSame(filterBefore, jerseyProvidersLogger.getFilter());
         assertEquals(List.of(IGNORED_RESOURCE_WARNING), published);
+    }
+
+    @Test
+    public void dropsWriteErrorWhenClientClosedConnection() {
+        new RESTApplicationImpl();
+
+        // Jersey wraps Jetty's EofException (an EOFException) in a MappableException
+        jerseyResponderLogger.log(Level.SEVERE, WRITE_ERROR,
+                new RuntimeException(new EOFException("java.io.IOException: Broken pipe")));
+        jerseyResponderLogger.log(Level.SEVERE, WRITE_ERROR, new EOFException("Closed"));
+
+        assertEquals(List.of(), published);
+    }
+
+    @Test
+    public void keepsOtherWriteErrors() {
+        new RESTApplicationImpl();
+
+        jerseyResponderLogger.log(Level.SEVERE, WRITE_ERROR, new RuntimeException(new IOException("disk full")));
+        jerseyResponderLogger.log(Level.SEVERE, "no exception");
+
+        assertEquals(List.of(WRITE_ERROR, "no exception"), published);
+    }
+
+    @Test
+    public void deactivationRestoresResponderFilter() {
+        Filter filterBefore = logRecord -> true;
+        jerseyResponderLogger.setFilter(filterBefore);
+        RESTApplicationImpl application = new RESTApplicationImpl();
+
+        application.deactivate();
+        jerseyResponderLogger.log(Level.SEVERE, WRITE_ERROR, new EOFException("Closed"));
+
+        assertSame(filterBefore, jerseyResponderLogger.getFilter());
+        assertEquals(List.of(WRITE_ERROR), published);
     }
 }

@@ -12,6 +12,7 @@
  */
 package org.openhab.core.io.rest.internal;
 
+import java.io.EOFException;
 import java.util.Map;
 import java.util.logging.Filter;
 import java.util.logging.Logger;
@@ -42,16 +43,25 @@ public class RESTApplicationImpl extends Application {
     // Name of org.glassfish.jersey.internal.inject.Providers, kept as a string to avoid a Jersey import.
     static final String JERSEY_PROVIDERS_LOGGER = "org.glassfish.jersey.internal.inject.Providers";
     static final String NO_PROVIDER_INTERFACE_MESSAGE = "does not implement any provider interfaces applicable in the SERVER runtime";
+    // Name of org.glassfish.jersey.server.ServerRuntime.Responder, kept as a string to avoid a Jersey import.
+    static final String JERSEY_RESPONDER_LOGGER = "org.glassfish.jersey.server.ServerRuntime$Responder";
 
-    // The LogManager holds loggers only weakly, this reference keeps the logger and with it the filter.
+    // The LogManager holds loggers only weakly, these references keep the loggers and with them the filters.
     private final Logger jerseyProvidersLogger = Logger.getLogger(JERSEY_PROVIDERS_LOGGER);
     private final @Nullable Filter originalFilter;
     private final Filter filter;
+    private final Logger jerseyResponderLogger = Logger.getLogger(JERSEY_RESPONDER_LOGGER);
+    private final @Nullable Filter originalResponderFilter;
+    private final Filter responderFilter;
 
     /**
      * Jersey warns that a provider "will be ignored" for every resource that the whiteboard registers as an instance,
      * which are all singleton resource services, and for two servlet integration classes that the whiteboard registers
      * itself. All of them work, so the warning is dropped.
+     * <p>
+     * Jersey also logs an error with the stack trace whenever writing a response fails after it has been committed.
+     * When the client has closed the connection, for example by reloading a page, Jetty reports an
+     * {@link EOFException}. Nothing is wrong on the server side then, so these errors are dropped as well.
      * <p>
      * Jersey logs through java.util.logging. A filter is used instead of a level, because Pax Logging overwrites the
      * java.util.logging levels whenever its configuration is applied.
@@ -72,12 +82,27 @@ public class RESTApplicationImpl extends Application {
             return originalFilter == null || originalFilter.isLoggable(logRecord);
         };
         jerseyProvidersLogger.setFilter(filter);
+
+        final Filter originalResponderFilter = jerseyResponderLogger.getFilter();
+        this.originalResponderFilter = originalResponderFilter;
+        responderFilter = logRecord -> {
+            for (Throwable cause = logRecord.getThrown(); cause != null; cause = cause.getCause()) {
+                if (cause instanceof EOFException) {
+                    return false;
+                }
+            }
+            return originalResponderFilter == null || originalResponderFilter.isLoggable(logRecord);
+        };
+        jerseyResponderLogger.setFilter(responderFilter);
     }
 
     @Deactivate
     protected void deactivate() {
         if (filter.equals(jerseyProvidersLogger.getFilter())) {
             jerseyProvidersLogger.setFilter(originalFilter);
+        }
+        if (responderFilter.equals(jerseyResponderLogger.getFilter())) {
+            jerseyResponderLogger.setFilter(originalResponderFilter);
         }
     }
 
