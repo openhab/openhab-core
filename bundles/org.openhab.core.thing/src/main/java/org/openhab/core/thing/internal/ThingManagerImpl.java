@@ -499,11 +499,11 @@ public class ThingManagerImpl implements ReadyTracker, ThingManager, ThingTracke
     private @Nullable ThingHandler replaceThing(Thing oldThing, Thing newThing) {
         final ThingHandler thingHandler = thingHandlers.get(newThing.getUID());
         if (oldThing != newThing) {
-            if (!oldThing.equals(things.remove(oldThing.getUID()))) {
+            // a single put keeps the UID tracked throughout, e.g. for a handler acknowledging a removal meanwhile
+            if (!oldThing.equals(things.put(newThing.getUID(), newThing))) {
                 logger.error("Thing '{}' is different from thing tracked by ThingManager. This is a bug.",
                         oldThing.getUID());
             }
-            things.put(newThing.getUID(), newThing);
         }
         return thingHandler;
     }
