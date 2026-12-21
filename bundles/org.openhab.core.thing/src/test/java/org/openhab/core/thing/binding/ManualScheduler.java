@@ -41,17 +41,32 @@ final class ManualScheduler extends AbstractExecutorService implements Scheduled
     private long nowNanos;
     private long sequence;
 
-    /** Advances the clock by the given duration and runs every task that becomes due, including tasks they schedule. */
-    synchronized void advance(Duration duration) {
-        long target = nowNanos + duration.toNanos();
+    /**
+     * Advances the clock by the given duration and runs every task that becomes due, including tasks they schedule.
+     * Tasks run on the calling thread, outside the scheduler's lock, so that a task that blocks does not prevent other
+     * threads from using the scheduler.
+     */
+    void advance(Duration duration) {
+        long target;
+        synchronized (this) {
+            target = nowNanos + duration.toNanos();
+        }
+        Task task;
+        while ((task = nextDueTask(target)) != null) {
+            task.run();
+        }
+    }
+
+    private synchronized @Nullable Task nextDueTask(long target) {
         while (!queue.isEmpty() && queue.peek().dueNanos <= target) {
             Task task = queue.remove();
             if (!task.isCancelled()) {
-                nowNanos = task.dueNanos;
-                task.run();
+                nowNanos = Math.max(nowNanos, task.dueNanos);
+                return task;
             }
         }
-        nowNanos = target;
+        nowNanos = Math.max(nowNanos, target);
+        return null;
     }
 
     /** Runs every task that is due now. */

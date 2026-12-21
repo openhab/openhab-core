@@ -50,7 +50,10 @@ class PollingBridgeHandlerTest {
 
     private final ManualScheduler scheduler = new ManualScheduler();
     private final List<ThingStatusInfo> statusUpdates = new ArrayList<>();
-    private @NonNullByDefault({}) TestBridgeHandler handler;
+    private final TestBridgeHandler handler = new TestBridgeHandler(BridgeBuilder
+            .create(new ThingTypeUID("test:bridge"), BRIDGE_UID)
+            .withConfiguration(new Configuration(Map.of(PollingBridgeHandler.CONFIG_REFRESH_INTERVAL, BigDecimal.TEN)))
+            .build(), scheduler);
 
     private static class TestBridgeHandler extends PollingBridgeHandler<String> {
         final List<String> published = new ArrayList<>();
@@ -88,11 +91,6 @@ class PollingBridgeHandlerTest {
 
     @BeforeEach
     void setUp() {
-        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID)
-                .withConfiguration(
-                        new Configuration(Map.of(PollingBridgeHandler.CONFIG_REFRESH_INTERVAL, BigDecimal.TEN)))
-                .build();
-        handler = new TestBridgeHandler(bridge, scheduler);
         ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
         doAnswer(invocation -> {
             Thing t = invocation.getArgument(0);

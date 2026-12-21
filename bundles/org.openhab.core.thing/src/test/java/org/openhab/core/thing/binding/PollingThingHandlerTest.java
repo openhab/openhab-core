@@ -92,9 +92,15 @@ class PollingThingHandlerTest {
         final List<String> failures = new CopyOnWriteArrayList<>();
         @Nullable
         RuntimeException onPollFailedException;
+        @Nullable
+        Runnable onPollFailedAction;
         boolean disposed;
         @Nullable
         RuntimeException updateChannelsFailure;
+        @Nullable
+        Error updateChannelsError;
+        @Nullable
+        Error onPollFailedError;
         @Nullable
         CountDownLatch publishedLatch;
 
@@ -118,9 +124,18 @@ class PollingThingHandlerTest {
         @Override
         protected void onPollFailed(Exception cause) {
             failures.add(cause.getClass().getSimpleName() + ":" + getThing().getStatus());
+            Runnable action = onPollFailedAction;
+            if (action != null) {
+                onPollFailedAction = null;
+                action.run();
+            }
             RuntimeException exception = onPollFailedException;
             if (exception != null) {
                 throw exception;
+            }
+            Error error = onPollFailedError;
+            if (error != null) {
+                throw error;
             }
         }
 
@@ -150,6 +165,10 @@ class PollingThingHandlerTest {
             RuntimeException failure = updateChannelsFailure;
             if (failure != null) {
                 throw failure;
+            }
+            Error error = updateChannelsError;
+            if (error != null) {
+                throw error;
             }
         }
 
@@ -837,6 +856,7 @@ class PollingThingHandlerTest {
         handler.initialize();
         scheduler.runDueTasks();
 
+        bridge.setStatusInfo(status(ThingStatus.OFFLINE));
         handler.bridgeStatusChanged(status(ThingStatus.OFFLINE));
         scheduler.advance(Duration.ofHours(1));
 
@@ -855,13 +875,38 @@ class PollingThingHandlerTest {
         handler.initialize();
         scheduler.runDueTasks();
 
+        bridge.setStatusInfo(status(ThingStatus.OFFLINE));
         handler.bridgeStatusChanged(status(ThingStatus.OFFLINE));
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
         handler.bridgeStatusChanged(status(ThingStatus.ONLINE));
         scheduler.advance(Duration.ofHours(1));
 
         assertEquals(1, handler.polls.get());
         assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, lastStatus().getStatusDetail());
         assertEquals("invalid credentials", lastStatus().getDescription());
+    }
+
+    @Test
+    void bridgeStatusChangeWhileAConfigurationErrorFromPollIsReportedDoesNotRestartPolling() {
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        TestHandler handler = handler(thing(BigDecimal.TEN, true), scheduler, bridge);
+        handler.results.add(() -> {
+            throw new ConfigurationException("invalid credentials");
+        });
+        handler.initialize();
+        onNextStatus = info -> {
+            bridge.setStatusInfo(status(ThingStatus.OFFLINE));
+            handler.bridgeStatusChanged(status(ThingStatus.OFFLINE));
+            bridge.setStatusInfo(status(ThingStatus.ONLINE));
+            handler.bridgeStatusChanged(status(ThingStatus.ONLINE));
+        };
+
+        scheduler.runDueTasks();
+        scheduler.advance(Duration.ofHours(1));
+
+        assertEquals(1, handler.polls.get());
+        assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, lastStatus().getStatusDetail());
     }
 
     @Test
@@ -903,6 +948,224 @@ class PollingThingHandlerTest {
         scheduler.runDueTasks();
         assertEquals(1, handler.polls.get());
         assertEquals(Duration.ofSeconds(20), scheduler.nextDelay());
+    }
+
+    @Test
+    void bridgeComingOnlineWhileTheThingInitializesIsNoticed() {
+        // The framework does not report bridge status changes to a Thing that is still INITIALIZING.
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        bridge.setStatusInfo(status(ThingStatus.OFFLINE));
+        TestHandler handler = handler(thing(BigDecimal.TEN, true), scheduler, bridge);
+        onNextStatus = info -> bridge.setStatusInfo(status(ThingStatus.ONLINE));
+
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertEquals(1, handler.polls.get());
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+    }
+
+    @Test
+    void lateBridgeOfflineNotificationDoesNotStopPollingAfterTheBridgeRecovered() {
+        // The framework dispatches bridge notifications as independent tasks, so they may run out of order.
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        TestHandler handler = handler(thing(BigDecimal.TEN, true), scheduler, bridge);
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        handler.bridgeStatusChanged(status(ThingStatus.ONLINE));
+        handler.bridgeStatusChanged(status(ThingStatus.OFFLINE));
+        scheduler.advance(Duration.ofSeconds(10));
+
+        assertEquals(2, handler.polls.get());
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void pollOfANewGenerationWaitsForAStalePollThatIgnoresInterruption() throws InterruptedException {
+        TestHandler handler = handler();
+        CountDownLatch stalePollStarted = new CountDownLatch(1);
+        CountDownLatch releaseStalePoll = new CountDownLatch(1);
+        handler.results.add(() -> {
+            stalePollStarted.countDown();
+            while (true) {
+                try {
+                    releaseStalePoll.await();
+                    return "stale";
+                } catch (InterruptedException e) {
+                    // simulates a client that does not react to interruption
+                }
+            }
+        });
+        handler.results.add(() -> "current");
+        handler.initialize();
+        Thread pollThread = new Thread(scheduler::runDueTasks, "stale-poll");
+        pollThread.setDaemon(true);
+        pollThread.start();
+        assertTrue(stalePollStarted.await(5, TimeUnit.SECONDS));
+
+        handler.dispose();
+        handler.initialize();
+        scheduler.runDueTasks();
+        assertEquals(1, handler.polls.get());
+
+        releaseStalePoll.countDown();
+        pollThread.join(5000);
+        scheduler.runDueTasks();
+        assertEquals(2, handler.polls.get());
+        assertEquals(List.of("current"), handler.published);
+    }
+
+    @Test
+    void failureOfAPollStoppedDuringOnPollFailedNeitherSetsTheStatusNorAffectsTheBackoff() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new IOException("unreachable");
+        });
+        handler.results.add(() -> {
+            throw new IOException("still unreachable");
+        });
+        handler.results.add(() -> "data");
+        handler.onPollFailedAction = () -> {
+            handler.dispose();
+            handler.initialize();
+        };
+
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertFalse(statusUpdates.stream().anyMatch(info -> "unreachable".equals(info.getDescription())));
+        assertEquals("still unreachable", lastStatus().getDescription());
+        assertEquals(INTERVAL, scheduler.nextDelay());
+    }
+
+    @Test
+    void pollStoppedWhileReportingOnlineDoesNotUpdateTheChannels() {
+        TestHandler handler = handler();
+        handler.results.add(() -> "data");
+        handler.initialize();
+        onNextStatus = info -> handler.dispose();
+
+        scheduler.runDueTasks();
+
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+        assertTrue(handler.published.isEmpty());
+        assertNull(scheduler.nextDelay());
+    }
+
+    @Test
+    void errorThrownByPollIsReportedAsADefectAndPollingContinues() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new NoClassDefFoundError("org/example/Missing");
+        });
+        handler.results.add(() -> "data");
+        handler.initialize();
+
+        scheduler.runDueTasks();
+
+        assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, lastStatus().getStatusDetail());
+        assertEquals("org/example/Missing", lastStatus().getDescription());
+        assertTrue(handler.failures.isEmpty());
+        assertEquals(INTERVAL, scheduler.nextDelay());
+
+        scheduler.advance(INTERVAL);
+        assertEquals(List.of("data"), handler.published);
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+    }
+
+    @Test
+    void outOfMemoryErrorIsPassedToTheSchedulerAndPollingContinues() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new OutOfMemoryError("test");
+        });
+        handler.results.add(() -> "data");
+        handler.initialize();
+
+        assertThrows(OutOfMemoryError.class, scheduler::runDueTasks);
+        assertEquals(INTERVAL, scheduler.nextDelay());
+
+        scheduler.advance(INTERVAL);
+        assertEquals(List.of("data"), handler.published);
+    }
+
+    @Test
+    void errorThrownByUpdateChannelsKeepsTheThingOnlineAndPollingContinues() {
+        TestHandler handler = handler();
+        handler.results.add(() -> "first");
+        handler.results.add(() -> "second");
+        handler.updateChannelsError = new NoClassDefFoundError("org/example/Missing");
+        handler.initialize();
+
+        scheduler.runDueTasks();
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+        assertEquals(INTERVAL, scheduler.nextDelay());
+
+        scheduler.advance(INTERVAL);
+        assertEquals(List.of("first", "second"), handler.published);
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+    }
+
+    @Test
+    void errorThrownByOnPollFailedDoesNotKeepAConfigurationErrorFromStoppingPolling() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new ConfigurationException("invalid credentials");
+        });
+        handler.onPollFailedError = new NoClassDefFoundError("org/example/Missing");
+        handler.initialize();
+
+        scheduler.runDueTasks();
+
+        assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, lastStatus().getStatusDetail());
+        assertNull(scheduler.nextDelay());
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void disposeFromAMethodSynchronizedOnTheHandlerDoesNotDeadlockWithAPollUpdatingTheStatus()
+            throws InterruptedException {
+        // as in a binding whose synchronized bridgeStatusChanged() or thingUpdated() calls dispose() and initialize()
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new IOException("unreachable");
+        });
+        handler.initialize();
+        CountDownLatch monitorHeld = new CountDownLatch(1);
+        CountDownLatch pollBlocked = new CountDownLatch(1);
+        Thread disposer = new Thread(() -> {
+            synchronized (handler) {
+                monitorHeld.countDown();
+                try {
+                    pollBlocked.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                handler.dispose();
+            }
+        }, "disposer");
+        disposer.setDaemon(true);
+        disposer.start();
+        assertTrue(monitorHeld.await(5, TimeUnit.SECONDS));
+        Thread pollThread = new Thread(scheduler::runDueTasks, "poll");
+        pollThread.setDaemon(true);
+        pollThread.start();
+        // the failed poll waits for the handler's monitor to update the status
+        while (pollThread.isAlive() && pollThread.getState() != Thread.State.BLOCKED) {
+            Thread.onSpinWait();
+        }
+        assertEquals(Thread.State.BLOCKED, pollThread.getState());
+        pollBlocked.countDown();
+
+        disposer.join(5000);
+        assertFalse(disposer.isAlive(), "dispose() deadlocked with the poll");
+        pollThread.join(5000);
+        assertFalse(pollThread.isAlive());
+        assertFalse(statusUpdates.stream().anyMatch(info -> "unreachable".equals(info.getDescription())));
     }
 
     @Test
@@ -1022,11 +1285,10 @@ class PollingThingHandlerTest {
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
-    void refreshIsNotLostWhenStalePollFinishesAfterReinitialization() throws InterruptedException {
+    void stalePollThatIgnoresInterruptionDelaysTheNextGenerationAndRefreshIsNotLost() throws InterruptedException {
         ScheduledExecutorService real = realScheduler(4);
         CountDownLatch stalePollStarted = new CountDownLatch(1);
         CountDownLatch releaseStalePoll = new CountDownLatch(1);
-        CountDownLatch stalePollFinished = new CountDownLatch(1);
         CountDownLatch currentPollStarted = new CountDownLatch(1);
         CountDownLatch releaseCurrentPoll = new CountDownLatch(1);
         CountDownLatch twoPublished = new CountDownLatch(2);
@@ -1035,6 +1297,7 @@ class PollingThingHandlerTest {
         TestHandler handler = handler(thing(BigDecimal.valueOf(3600), false), real, null);
         handler.publishedLatch = twoPublished;
         handler.results.add(() -> {
+            maxConcurrent.accumulateAndGet(concurrent.incrementAndGet(), Math::max);
             stalePollStarted.countDown();
             try {
                 while (true) {
@@ -1046,7 +1309,7 @@ class PollingThingHandlerTest {
                     }
                 }
             } finally {
-                stalePollFinished.countDown();
+                concurrent.decrementAndGet();
             }
         });
         handler.results.add(() -> {
@@ -1066,9 +1329,8 @@ class PollingThingHandlerTest {
         assertTrue(stalePollStarted.await(5, TimeUnit.SECONDS));
         handler.dispose();
         handler.initialize();
-        assertTrue(currentPollStarted.await(5, TimeUnit.SECONDS));
         releaseStalePoll.countDown();
-        assertTrue(stalePollFinished.await(5, TimeUnit.SECONDS));
+        assertTrue(currentPollStarted.await(5, TimeUnit.SECONDS));
 
         handler.handleCommand(new ChannelUID(THING_UID, "channel"), RefreshType.REFRESH);
         releaseCurrentPoll.countDown();

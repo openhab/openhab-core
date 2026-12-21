@@ -86,12 +86,13 @@ import org.openhab.core.thing.ThingStatusInfo;
  * </ul>
  * In unit tests with a mocked {@link ThingHandlerCallback}, either let the callback apply status updates to the Thing,
  * or set the Thing {@code INITIALIZING} before calling {@link #initialize()} as the framework does. Results are not
- * published while the Thing is {@code UNINITIALIZED} or {@code REMOVED}, because that means it is being disposed or
- * removed.
+ * published once the Thing is {@code UNINITIALIZED} or {@code REMOVED}, because that means it is being disposed or
+ * removed; a result that is already being published is not withdrawn.
  * <p>
  * Any other exception thrown by {@link #poll()} is treated as a defect: it is logged with its stack trace on the first
  * failure, the Thing goes {@code OFFLINE (COMMUNICATION_ERROR)} and polling continues as after a communication
- * failure.
+ * failure. The same applies to an {@link Error} such as {@link NoClassDefFoundError} thrown by {@link #poll()},
+ * except that {@link #onPollFailed(Exception)} is not called for it.
  * <p>
  * The base class sets the Thing status; a subclass should not set it itself. If the device can be reached but
  * reports an error, throw a {@link CommunicationException} from {@link #poll()}. Setting the status in
@@ -157,7 +158,8 @@ public abstract class PollingThingHandler<T> extends BaseThingHandler {
      * Stops polling and disposes the handler. Override {@link #disposePolling()} to release resources.
      * <p>
      * A poll that is still running is interrupted, and its result is discarded. This method does not wait for it to
-     * finish, so {@link #disposePolling()} may run while that poll is still returning.
+     * finish, so {@link #disposePolling()} may run while that poll is still returning. A result that was already being
+     * published when polling stopped may still be passed to {@link #updateChannels(Object)}.
      */
     @Override
     public final void dispose() {
@@ -204,8 +206,8 @@ public abstract class PollingThingHandler<T> extends BaseThingHandler {
 
     /**
      * Called by {@link #dispose()} after polling has been stopped, on the thread that disposes the handler. Release
-     * resources here. A poll that ignored the interruption may still be returning while this method runs; its result
-     * is discarded.
+     * resources here. A poll that ignored the interruption may still be returning while this method runs, and a result
+     * that was already being published may still be passed to {@link #updateChannels(Object)}.
      */
     protected void disposePolling() {
     }
@@ -263,8 +265,9 @@ public abstract class PollingThingHandler<T> extends BaseThingHandler {
 
     /**
      * Called on the polling scheduler when a poll has failed, before the Thing status is updated. Release a connection
-     * or discard cached data here, so that the next poll starts afresh. Not called for polls whose polling cycle has
-     * been stopped. An exception thrown by this method is logged and does not stop polling.
+     * or discard cached data here, so that the next poll starts afresh. Not called if polling had already been stopped
+     * when the poll failed; it may still be running when polling is stopped, also while {@link #disposePolling()}
+     * runs. An exception or error thrown by this method is logged and does not stop polling.
      *
      * @param cause the exception thrown by {@link #poll()}
      */
@@ -274,9 +277,9 @@ public abstract class PollingThingHandler<T> extends BaseThingHandler {
     /**
      * Publishes the data of a successful poll, typically with
      * {@link #updateState(String, org.openhab.core.types.State)}.
-     * Called on the polling scheduler after the Thing has been set {@code ONLINE}, only for polls whose polling cycle
-     * is
-     * still active.
+     * Called on the polling scheduler after the Thing has been set {@code ONLINE}, only if polling was still active at
+     * that moment; it may still be running when polling is stopped, also while {@link #disposePolling()} runs. An
+     * exception or error thrown by this method is logged; the Thing stays {@code ONLINE} and polling continues.
      *
      * @param data the data returned by {@link #poll()}
      */
