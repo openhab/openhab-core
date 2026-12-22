@@ -416,6 +416,8 @@ public class DateTimeTypeTest {
         DateTimeType dt = new DateTimeType(Instant.parse(instant));
         String actual = dt.toFullString(zoneId);
         assertThat(actual, is(equalTo(expected)));
+        // the full string can be parsed back
+        assertThat(new DateTimeType(actual).getInstant(), is(equalTo(dt.getInstant())));
     }
 
     private static Stream<Arguments> provideTestCasesForToFullStringWithZone() {
@@ -427,7 +429,15 @@ public class DateTimeTypeTest {
                 Arguments.of("2024-11-11T20:39:00.123456000Z", ZoneId.of("UTC"), "2024-11-11T20:39:00.123456+0000"), //
                 Arguments.of("2024-11-11T20:39:00.123456789Z", ZoneId.of("UTC"), "2024-11-11T20:39:00.123456789+0000"), //
                 Arguments.of("2024-11-11T20:39:00.123Z", ZoneId.of("Europe/Paris"), "2024-11-11T21:39:00.123+0100"), //
-                Arguments.of("2024-11-11T04:59:59.999Z", ZoneId.of("America/New_York"), "2024-11-10T23:59:59.999-0500") //
+                Arguments.of("2024-11-11T04:59:59.999Z", ZoneId.of("America/New_York"), "2024-11-10T23:59:59.999-0500"), //
+                // a year ending in 000 keeps its digits in a zone with a negative offset
+                Arguments.of("2000-01-01T12:00:00Z", ZoneId.of("America/New_York"), "2000-01-01T07:00:00.000-0500"), //
+                Arguments.of("2000-01-01T12:00:00.123456Z", ZoneId.of("America/New_York"),
+                        "2000-01-01T07:00:00.123456-0500"), //
+                Arguments.of("3000-01-01T12:00:00.000000001Z", ZoneId.of("-05:00"),
+                        "3000-01-01T07:00:00.000000001-0500"), //
+                // and, as before, with a positive offset
+                Arguments.of("2000-01-01T12:00:00Z", ZoneId.of("Europe/Paris"), "2000-01-01T13:00:00.000+0100") //
         );
     }
 }
