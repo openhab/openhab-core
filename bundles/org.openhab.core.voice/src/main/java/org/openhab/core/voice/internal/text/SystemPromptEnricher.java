@@ -73,6 +73,9 @@ public class SystemPromptEnricher {
      * If the prompt is limited to the semantic model and the {@link FindItemsLLMTool} is available, only the
      * locations, equipment and points get listed, and the LLM is told to search for anything else. Otherwise every
      * accessible item is listed and the {@link FindItemsLLMTool} is left out.
+     * <p>
+     * If item context is added, the LLM is also told not to infer the response language from it and to fall back to the
+     * language of the locale if the language of the user's request is unclear.
      *
      * @param baseSystemPrompt the base system prompt
      * @param tools the requested tools
@@ -94,15 +97,26 @@ public class SystemPromptEnricher {
             String hint = "Only items in the semantic model are listed. If the user refers to a device that is not "
                     + "listed, use the \"" + FindItemsLLMTool.ID
                     + "\" tool to search for it before saying it doesn't exist.";
-            itemsSection = itemsSection.isEmpty() ? hint : hint + "\n" + itemsSection;
+            itemsSection = itemsSection.isEmpty() ? hint : hint + "\n\n" + itemsSection;
         }
         if (itemsSection.isEmpty()) {
             return new EnrichedPrompt(baseSystemPrompt, offeredTools);
         }
+        itemsSection = itemsSection.trim() + "\n\n" + createLanguageGuidance(locale);
 
         return new EnrichedPrompt(baseSystemPrompt != null && !baseSystemPrompt.isBlank()
                 ? baseSystemPrompt.trim() + "\n\n" + itemsSection
                 : itemsSection, offeredTools);
+    }
+
+    /**
+     * Item names and labels are often in a different language than the user's request and can otherwise bias the LLM
+     * towards responding in their language.
+     */
+    private static String createLanguageGuidance(@Nullable Locale locale) {
+        String guidance = "Ignore the language of item names, labels and tool results when choosing the response language.";
+        String language = locale == null ? "" : locale.getDisplayLanguage(Locale.ENGLISH);
+        return language.isBlank() ? guidance : guidance + " If unclear, use " + language + ".";
     }
 
     private static boolean isFindItemsTool(LLMTool tool) {

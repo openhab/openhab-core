@@ -20,8 +20,10 @@ import static org.openhab.core.semantics.SemanticTags.REL_HAS_LOCATION;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -160,6 +162,22 @@ public class SystemPromptEnricherTest {
     }
 
     @Test
+    public void enrichAddsLanguageGuidanceWithLocaleLanguageAsFallback() {
+        String result = enrichWithGermanItem(Locale.of("en", "DE"));
+
+        assertTrue(result.contains("Küchenlicht"));
+        assertTrue(result.contains("Ignore the language of item names"));
+        assertTrue(result.endsWith("If unclear, use English."));
+        assertFalse(result.contains("German"));
+    }
+
+    @Test
+    public void enrichOmitsFallbackLanguageIfLocaleHasNone() {
+        assertTrue(enrichWithGermanItem(null).contains("when choosing the response language."));
+        assertTrue(enrichWithGermanItem(Locale.ROOT).endsWith("when choosing the response language."));
+    }
+
+    @Test
     public void enrichSystemPromptFiltersInaccessibleItems() {
         SwitchItem accessibleItem = new SwitchItem("AccessibleSwitch");
         SwitchItem inaccessibleItem = new SwitchItem("SecretSwitch");
@@ -258,6 +276,15 @@ public class SystemPromptEnricherTest {
 
         assertEquals(List.of(findItems, other),
                 enricher.enrich(null, List.of(findItems, other), Locale.ENGLISH).tools());
+    }
+
+    private String enrichWithGermanItem(@Nullable Locale locale) {
+        SwitchItem item = new SwitchItem("Kueche_Licht");
+        item.setLabel("Küchenlicht");
+        when(itemRegistry.getItems()).thenReturn(List.of(item));
+        when(itemPermissionResolver.isAccessible(item)).thenReturn(true);
+
+        return Objects.requireNonNull(enricher.enrich("Base prompt", List.of(), locale).systemPrompt());
     }
 
     private void hasLocation(Item item, Item location) {
