@@ -569,15 +569,23 @@ public class FeatureInstaller implements ConfigurationListener {
     }
 
     private void uninstallFeature(String name) {
+        Feature[] features;
         try {
-            Feature[] features = featuresService.listInstalledFeatures();
-            if (anyMatchingFeature(features, withName(name))) {
+            features = featuresService.listInstalledFeatures();
+        } catch (Exception e) {
+            logger.error("Failed retrieving features: {}", e.getMessage(), debugException(e));
+            configMapCache = null; // make sure we retry the uninstallation
+            return;
+        }
+        // no retry if uninstalling fails: Karaf refuses features that only another add-on depends on
+        if (anyMatchingFeature(features, withName(name))) {
+            try {
                 featuresService.uninstallFeature(name);
                 logger.debug("Uninstalled '{}'", name);
                 postUninstalledEvent(name);
+            } catch (Exception e) {
+                logger.debug("Failed uninstalling '{}': {}", name, e.getMessage());
             }
-        } catch (Exception e) {
-            logger.debug("Failed uninstalling '{}': {}", name, e.getMessage());
         }
     }
 

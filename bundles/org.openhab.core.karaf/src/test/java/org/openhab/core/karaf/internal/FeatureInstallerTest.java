@@ -100,6 +100,7 @@ public class FeatureInstallerTest {
     private volatile boolean failListingAfterFailedSingleInstall;
     private volatile boolean listingFails;
     private volatile boolean allListingFails;
+    private volatile boolean listingFailsAfterAllFeatures;
     private volatile @Nullable FeatureInstaller installer;
 
     @BeforeEach
@@ -117,6 +118,11 @@ public class FeatureInstallerTest {
             if (allListingFails) {
                 listingFailed.countDown();
                 throw new IOException("Error listing all features");
+            }
+            // all features are listed right before the installed ones are listed again for each uninstallation
+            if (listingFailsAfterAllFeatures) {
+                listingFailsAfterAllFeatures = false;
+                listingFails = true;
             }
             return allFeatures;
         });
@@ -379,6 +385,23 @@ public class FeatureInstallerTest {
         assertEquals(List.of(GOOD_1), uninstallRequests);
     }
 
+    @Test
+    public void uninstallationIsRetriedIfInstalledFeaturesCannotBeListedForIt() throws Exception {
+        installedFeatures.add(GOOD_1);
+        requiredFeatures.add(GOOD_1);
+        mockAddonsConfiguration("");
+        listingFailsAfterAllFeatures = true;
+
+        startInstaller("");
+        assertTrue(installedListingFailed.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        listingFails = false;
+        syncUntil(() -> !uninstallRequests.isEmpty());
+
+        // the failed pass and the retry both refresh the features
+        verify(featuresService, timeout(TIMEOUT_MS).atLeast(2)).refreshFeatures(any());
+        assertEquals(List.of(GOOD_1), uninstallRequests);
+    }
+
     private void mockAddonsConfiguration(String bindings) throws IOException {
         Configuration addonsConfig = mock(Configuration.class);
         when(addonsConfig.getProperties()).thenReturn(new Hashtable<>(Map.of("binding", bindings)));
@@ -396,6 +419,7 @@ public class FeatureInstallerTest {
             installer.syncConfiguration();
             Thread.sleep(50);
         }
+        assertTrue(condition.getAsBoolean(), "Configuration was not processed again");
     }
 
     @Test
