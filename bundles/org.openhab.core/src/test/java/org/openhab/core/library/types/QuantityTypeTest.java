@@ -22,6 +22,7 @@ import static org.openhab.core.library.unit.MetricPrefix.CENTI;
 
 import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.DecimalFormatSymbols;
 import java.time.Duration;
 import java.util.List;
@@ -919,5 +920,19 @@ public class QuantityTypeTest {
         assertThrows(IllegalArgumentException.class, () -> {
             temp3.compareTo(temp4);
         });
+    }
+
+    @Test
+    public void testImperialMassUnitsParsing() {
+        assertEquals(ImperialUnits.POUND, new QuantityType<>("1 lb").getUnit());
+        assertEquals(ImperialUnits.POUND, new QuantityType<>("1 lbs").getUnit());
+
+        QuantityType<?> sixteenOunces = new QuantityType<>("16 oz").toUnit(ImperialUnits.POUND);
+        assertNotNull(sixteenOunces);
+        assertEquals(0, BigDecimal.ONE.compareTo(sixteenOunces.toBigDecimal().setScale(6, RoundingMode.HALF_UP)));
+
+        QuantityType<?> pounds = new QuantityType<>("34374 kg").toUnit(ImperialUnits.POUND);
+        assertNotNull(pounds);
+        assertEquals(pounds, new QuantityType<>(pounds.toString()));
     }
 }
