@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 import org.apache.karaf.features.Feature;
 import org.apache.karaf.features.FeaturesService;
@@ -54,6 +55,7 @@ import org.osgi.service.cm.ConfigurationAdmin;
  * Tests for {@link FeatureInstaller}.
  *
  * @author Holger Friedrich - Initial contribution
+ * @author Christian Schreiner - Tests for add-ons installed as a dependency
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -83,6 +85,7 @@ public class FeatureInstallerTest {
     private @Mock @NonNullByDefault({}) Configuration fileInstallConfig;
 
     private final Set<String> installedFeatures = Collections.synchronizedSet(new HashSet<>());
+    private final Set<String> requiredFeatures = Collections.synchronizedSet(new HashSet<>());
     private final Set<String> brokenFeatures = Collections.synchronizedSet(new HashSet<>());
     private final List<Set<String>> installRequests = Collections.synchronizedList(new ArrayList<>());
 
@@ -144,12 +147,32 @@ public class FeatureInstallerTest {
             request.forEach(name -> newFeatures.addAll(DEPENDENCIES.getOrDefault(name, Set.of())));
             newFeatures.removeAll(installedFeatures);
             installedFeatures.addAll(newFeatures);
+            requiredFeatures.addAll(request);
             // like Karaf, whose state already lists the features when installing their configurations fails
             if (newFeatures.contains(BROKEN_CONFIG)) {
                 throw new IOException("Error installing configuration of " + BROKEN_CONFIG);
             }
             return null;
         }).when(featuresService).installFeatures(anySet(), any());
+        when(featuresService.listRequiredFeatures()).thenAnswer(invocation -> {
+            synchronized (requiredFeatures) {
+                return requiredFeatures.stream().map(FeatureInstallerTest::feature).toArray(Feature[]::new);
+            }
+        });
+        doAnswer(invocation -> {
+            String name = invocation.getArgument(0);
+            // like Karaf, only remove requested features, together with the dependencies no other one needs
+            synchronized (installedFeatures) {
+                if (!requiredFeatures.remove(name)) {
+                    throw new IllegalArgumentException("Feature named '" + name + "' is not installed");
+                }
+                installedFeatures.clear();
+                installedFeatures.addAll(requiredFeatures);
+                requiredFeatures
+                        .forEach(required -> installedFeatures.addAll(DEPENDENCIES.getOrDefault(required, Set.of())));
+            }
+            return null;
+        }).when(featuresService).uninstallFeature(anyString());
     }
 
     @AfterEach
@@ -311,6 +334,50 @@ public class FeatureInstallerTest {
 
         verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
         assertEquals(List.of(Set.of(GOOD_1, BROKEN, GOOD_2)), installRequests);
+    }
+
+    @Test
+    public void configuredDependencyStaysWhenTheAddonDependingOnItIsRemoved() throws Exception {
+        startInstaller("withdep");
+        awaitEvent(WITH_DEP, "installed");
+
+        // e.g. the user installs the add-on that was only installed as a dependency, and removes the other one later
+        modifyUntil("withdep,shared", () -> requiredFeatures.contains(SHARED));
+        modifyUntil("shared", () -> !requiredFeatures.contains(WITH_DEP));
+        awaitEvent(WITH_DEP, "uninstalled");
+
+        assertEquals(Set.of(SHARED), installedFeatures);
+        assertEquals(Set.of(SHARED), requiredFeatures);
+    }
+
+    @Test
+    public void installedAddonsAreNotInstalledAgain() throws Exception {
+        startInstaller("good1");
+        awaitEvent(GOOD_1, "installed");
+
+        modifyUntil("good1,good2", () -> installedFeatures.contains(GOOD_2));
+        awaitEvent(GOOD_2, "installed");
+
+        assertEquals(List.of(Set.of(GOOD_1), Set.of(GOOD_2)), installRequests);
+    }
+
+    /**
+     * The installer only takes a configuration that arrives while it finishes a pass with the next one, so the
+     * configuration is repeated until the condition is met.
+     */
+    private void modifyUntil(String bindings, BooleanSupplier condition) throws InterruptedException {
+        FeatureInstaller installer = Objects.requireNonNull(this.installer);
+        long deadline = System.currentTimeMillis() + TIMEOUT_MS;
+        do {
+            installer.modified(Map.of("binding", bindings));
+            Thread.sleep(50);
+        } while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline);
+        assertTrue(condition.getAsBoolean(), "Configuration '" + bindings + "' was not applied");
+    }
+
+    private void awaitEvent(String featureName, String type) {
+        String topic = "openhab/addons/" + featureName.substring(FeatureInstaller.PREFIX.length()) + "/" + type;
+        verify(eventPublisher, timeout(TIMEOUT_MS)).post(argThat(event -> topic.equals(event.getTopic())));
     }
 
     private void deactivateInstaller() throws InterruptedException {
