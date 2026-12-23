@@ -12,6 +12,9 @@
  */
 package org.openhab.core.thing.dto;
 
+import java.util.Map;
+import java.util.Set;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.thing.Channel;
@@ -47,18 +50,28 @@ public class ChannelDTOMapper {
     /**
      * Maps channel DTO into channel object.
      *
+     * A DTO without properties or default tags, as a REST client may send it, gets none.
+     *
      * @param channelDTO the channel DTO
      * @return the channel object
+     * @throws IllegalArgumentException if the DTO has no channel UID
      */
     public static Channel map(ChannelDTO channelDTO) {
-        ChannelUID channelUID = new ChannelUID(channelDTO.uid);
+        String uid = channelDTO.uid;
+        if (uid == null) {
+            throw new IllegalArgumentException("A channel must have a UID");
+        }
+        ChannelUID channelUID = new ChannelUID(uid);
         ChannelTypeUID channelTypeUID = channelDTO.channelTypeUID != null
                 ? new ChannelTypeUID(channelDTO.channelTypeUID)
                 : null;
+        Map<String, String> properties = channelDTO.properties;
+        Set<String> defaultTags = channelDTO.defaultTags;
         return ChannelBuilder.create(channelUID, channelDTO.itemType)
                 .withConfiguration(new Configuration(channelDTO.configuration)).withLabel(channelDTO.label)
-                .withDescription(channelDTO.description).withProperties(channelDTO.properties).withType(channelTypeUID)
-                .withDefaultTags(channelDTO.defaultTags).withKind(ChannelKind.parse(channelDTO.kind))
+                .withDescription(channelDTO.description).withProperties(properties != null ? properties : Map.of())
+                .withType(channelTypeUID).withDefaultTags(defaultTags != null ? defaultTags : Set.of())
+                .withKind(ChannelKind.parse(channelDTO.kind))
                 .withAutoUpdatePolicy(AutoUpdatePolicy.parse(channelDTO.autoUpdatePolicy)).build();
     }
 }
