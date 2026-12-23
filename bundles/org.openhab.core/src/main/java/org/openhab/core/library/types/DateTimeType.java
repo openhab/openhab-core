@@ -229,18 +229,17 @@ public class DateTimeType implements PrimitiveType, State, Command, Comparable<D
 
     public String toFullString(ZoneId zoneId) {
         String formatted = instant.atZone(zoneId).format(FORMATTER_TZ_RFC);
-        if (formatted.contains(".")) {
-            String sign = "";
-            if (formatted.contains("+")) {
-                sign = "+";
-            } else if (formatted.contains("-")) {
-                sign = "-";
+        int fractionStart = formatted.indexOf('.');
+        // the offset starts at the last sign: the date has '-' separators of its own
+        int offsetStart = Math.max(formatted.lastIndexOf('+'), formatted.lastIndexOf('-'));
+        if (fractionStart >= 0 && offsetStart > fractionStart) {
+            String dateTime = formatted.substring(0, offsetStart);
+            // the formatted string contains 9 fraction-of-second digits
+            // truncate at most 2 trailing groups of 000s
+            for (int group = 0; group < 2 && dateTime.endsWith("000"); group++) {
+                dateTime = dateTime.substring(0, dateTime.length() - 3);
             }
-            if (!sign.isEmpty()) {
-                // the formatted string contains 9 fraction-of-second digits
-                // truncate at most 2 trailing groups of 000s
-                return formatted.replace("000" + sign, sign).replace("000" + sign, sign);
-            }
+            return dateTime + formatted.substring(offsetStart);
         }
         return formatted;
     }
