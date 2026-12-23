@@ -6,6 +6,10 @@
 
 -resolve.effective: active
 
+# Write the resolved -runbundles sorted by name and version without start levels, so that a version change
+# only changes that one line instead of moving the bundle to the end of the list
+-runstartlevel: order=sortbynameversion, begin=-1
+
 -tester: biz.aQute.tester.junit-platform
 
 # Run all integration tests which are named xyzTest
