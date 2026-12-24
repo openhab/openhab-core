@@ -170,6 +170,11 @@
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.automation.rest/${project.version}</bundle>
 	</feature>
 
+	<feature name="openhab-core-energy" version="${project.version}">
+		<feature>openhab-core-base</feature>
+		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.energy/${project.version}</bundle>
+	</feature>
+
 	<feature name="openhab-core-io-bin2json" description="Binary to JSON converter" version="${project.version}">
 		<feature>openhab-core-base</feature>
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.bin2json/${project.version}</bundle>
