@@ -91,9 +91,8 @@ final class RuleExecutionSimulator {
             return ruleEngine.isOneShot(rule) ? simulateExecutionForOneShotRule(rule, from, until)
                     : simulateExecutionsForRecurringRule(rule, from, until);
         } catch (RuntimeException e) {
-            // Handlers fail in different ways if the configuration of their module is invalid, which is already
-            // reported
-            // by the status of the rule. This must not affect the simulation of other rules.
+            // An invalid module configuration is already reported by the status of the rule. It must not affect the
+            // simulation of other rules.
             logger.debug("Skipping simulation of invalid rule '{}': {}", rule.getUID(), e.getMessage());
             return List.of();
         }

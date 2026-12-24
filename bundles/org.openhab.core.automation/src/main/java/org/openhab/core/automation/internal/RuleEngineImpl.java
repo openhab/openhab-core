@@ -336,8 +336,9 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             public void removed(Rule rule) {
                 RuleEngineImpl.this.removeRule(rule.getUID());
                 // Rules are also reported as removed if only their provider disappears
-                if (managedRuleProvider.get(rule.getUID()) == null) {
-                    clearOneShotConsumed(rule.getUID());
+                if (consumedOneShotStorage.containsKey(rule.getUID())
+                        && managedRuleProvider.get(rule.getUID()) == null) {
+                    consumedOneShotStorage.remove(rule.getUID());
                 }
             }
 
@@ -977,10 +978,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         if (started && slTriggers.stream()
                 .anyMatch(t -> ((BigDecimal) t.getConfiguration().get(SystemTriggerHandler.CFG_STARTLEVEL))
                         .intValue() <= startLevel)) {
-            runAsync(rule.getUID(), true,
-                    Map.of(SystemTriggerHandler.OUT_STARTLEVEL, StartLevelService.STARTLEVEL_RULES, "event",
-                            SystemEventFactory.createStartlevelEvent(startLevel, "org.openhab.core.automation")),
-                    true);
+            runAtStartLevel(rule.getUID(), startLevel);
         }
 
         // During startup this is handled by executeRulesWithStartLevel()
@@ -1157,7 +1155,11 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
      */
     protected void runRule(String ruleUID, TriggerHandlerCallbackImpl.TriggerData td) {
         final WrappedRule rule = managedRules.get(ruleUID);
-        final boolean oneShot = rule != null && isOneShot(rule.unwrap());
+        if (rule == null) {
+            // the rule was removed since it was triggered
+            return;
+        }
+        final boolean oneShot = isOneShot(rule.unwrap());
         synchronized (this) {
             if (!td.getCallback().equals(thCallbacks.get(ruleUID))) {
                 // the rule was unregistered, and possibly registered again, since it was triggered
@@ -1173,7 +1175,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                 logger.error("Failed to execute rule ‘{}' with status '{}'", ruleUID, ruleStatus.name());
                 return;
             }
-            if (rule != null && oneShot && !consumeOneShot(rule)) {
+            if (oneShot && !consumeOneShot(rule)) {
                 return;
             }
             // change state to RUNNING
@@ -1184,14 +1186,12 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             clearContext(ruleUID);
 
             setTriggerOutputs(ruleUID, td);
-            if (rule != null) {
-                boolean isSatisfied = calculateConditions(rule);
-                if (isSatisfied) {
-                    executeActions(rule, true);
-                    logger.debug("The rule '{}' was executed.", ruleUID);
-                } else {
-                    logger.debug("The rule '{}' was NOT executed, since it has unsatisfied conditions.", ruleUID);
-                }
+            boolean isSatisfied = calculateConditions(rule);
+            if (isSatisfied) {
+                executeActions(rule, true);
+                logger.debug("The rule '{}' was executed.", ruleUID);
+            } else {
+                logger.debug("The rule '{}' was NOT executed, since it has unsatisfied conditions.", ruleUID);
             }
         } catch (Throwable t) {
             logger.error("Failed to execute rule '{}': {}", ruleUID, t.getMessage());
@@ -1204,12 +1204,17 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                 setStatus(ruleUID, new RuleStatusInfo(RuleStatus.IDLE, RuleStatusDetail.NONE, null, duration));
             }
         }
-        if (rule != null && oneShot) {
+        if (oneShot) {
             scheduleOneShotRemoval(ruleUID);
         }
     }
 
     private static boolean hasOneShotFlag(Rule rule) {
+        // This is checked whenever a rule is triggered, so avoid normalizing the configuration of all other rules
+        if (!rule.getConfiguration().containsKey(Rule.ONE_SHOT) && rule.getConfigurationDescriptions().stream()
+                .noneMatch(parameter -> Rule.ONE_SHOT.equals(parameter.getName()))) {
+            return false;
+        }
         return ConfigParser.valueAsOrElse(getNormalizedConfiguration(rule).get(Rule.ONE_SHOT), Boolean.class, false);
     }
 
@@ -1232,7 +1237,8 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
      * was given new triggers, e.g. a new point in time, since then.
      */
     private String describeTriggers(Rule rule) {
-        // The stored version of a rule contains neither resolved references nor default values
+        // The stored version of a rule contains neither resolved references nor default values, so resolve them in the
+        // same way as RuleRegistryImpl.resolveConfigurations() does for the active version
         Configuration ruleConfiguration = getNormalizedConfiguration(rule);
         List<Trigger> triggers = rule.getTriggers().stream().map(trigger -> {
             Configuration configuration = new Configuration(trigger.getConfiguration());
@@ -1271,11 +1277,12 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             logger.debug("One-shot rule '{}' was removed or replaced - not executing the old version", rule.getUID());
             return false;
         }
-        if (isOneShotConsumed(rule)) {
+        String triggers = describeTriggers(rule);
+        if (triggers.equals(consumedOneShotStorage.get(rule.getUID()))) {
             logger.debug("One-shot rule '{}' was already triggered - not executing it again", rule.getUID());
             return false;
         }
-        consumedOneShotStorage.put(rule.getUID(), describeTriggers(rule));
+        consumedOneShotStorage.put(rule.getUID(), triggers);
         return true;
     }
 
@@ -1300,15 +1307,18 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
     private void removeOneShotRule(String ruleUID) {
         try {
             WrappedRule current = managedRules.get(ruleUID);
+            if (current == null) {
+                return;
+            }
+            String triggers = describeTriggers(current.unwrap());
             // The rule is not consumed anymore if it was recreated or got new triggers in the meantime
-            if (current == null || !hasOneShotFlag(current.unwrap()) || !isOneShotConsumed(current.unwrap())) {
+            if (!hasOneShotFlag(current.unwrap()) || !triggers.equals(consumedOneShotStorage.get(ruleUID))) {
                 return;
             }
             if (current.getStatusInfo().getStatus() == RuleStatus.RUNNING) {
                 scheduleOneShotRemovalAfterExecution(ruleUID);
                 return;
             }
-            String triggers = describeTriggers(current.unwrap());
             Rule stored = managedRuleProvider.get(ruleUID);
             if (stored == null || !isSameOneShot(stored, triggers)) {
                 return;
@@ -1946,17 +1956,17 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         });
     }
 
+    private Future<Map<String, @Nullable Object>> runAtStartLevel(String ruleUID, int startLevel) {
+        return runAsync(ruleUID, true, Map.of(SystemTriggerHandler.OUT_STARTLEVEL, StartLevelService.STARTLEVEL_RULES,
+                "event", SystemEventFactory.createStartlevelEvent(startLevel, "org.openhab.core.automation")), true);
+    }
+
     private void executeRulesWithStartLevel() {
         getScheduledExecutor().submit(() -> {
             List<Future<Map<String, @Nullable Object>>> futures = ruleRegistry.stream() //
                     .filter(r -> Boolean.TRUE.equals(isEnabled(r.getUID()))) //
                     .filter(this::mustTrigger) //
-                    .map(r -> runAsync(
-                            r.getUID(), true, Map
-                                    .of(SystemTriggerHandler.OUT_STARTLEVEL, StartLevelService.STARTLEVEL_RULES,
-                                            "event", SystemEventFactory.createStartlevelEvent(
-                                                    StartLevelService.STARTLEVEL_RULES, "org.openhab.core.automation")),
-                            true))
+                    .map(r -> runAtStartLevel(r.getUID(), StartLevelService.STARTLEVEL_RULES)) //
                     .toList();
 
             // Wait for the rule executions to complete before announcing to be "started"

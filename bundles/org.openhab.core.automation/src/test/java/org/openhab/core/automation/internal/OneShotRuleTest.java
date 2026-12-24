@@ -184,6 +184,10 @@ public class OneShotRuleTest extends JavaTest {
         ruleListener.added(rule);
     }
 
+    private void updateRule(Rule rule) {
+        ruleListener.updated(Objects.requireNonNull(rules.put(rule.getUID(), rule)), rule);
+    }
+
     private void addFutureRule(boolean oneShot) {
         addRule(rule(oneShot, instantTrigger("trigger", in(Duration.ofHours(1)))));
         assertEquals(RuleStatus.IDLE, ruleEngine.getStatus(RULE_UID));
@@ -393,10 +397,10 @@ public class OneShotRuleTest extends JavaTest {
         addFutureRule(true);
         ruleEngine.setEnabled(RULE_UID, false);
         Rule missed = rule(true, instantTrigger("trigger", in(Duration.ofHours(-1))));
-        Rule old = rules.put(RULE_UID, missed);
-        ruleListener.updated(old, missed);
+        updateRule(missed);
 
-        verify(ruleRegistry, after(500).never()).remove(anyString());
+        waitForPendingRemovals();
+        verify(ruleRegistry, never()).remove(anyString());
 
         ruleEngine.setEnabled(RULE_UID, true);
         waitForRemoval();
@@ -413,8 +417,7 @@ public class OneShotRuleTest extends JavaTest {
         assertTrue(actionStarted.await(10, TimeUnit.SECONDS));
 
         Rule replacement = rule(true, instantTrigger("trigger", in(Duration.ofHours(2))));
-        Rule old = rules.put(RULE_UID, replacement);
-        ruleListener.updated(old, replacement);
+        updateRule(replacement);
         finishAction.countDown();
         execution.get(10, TimeUnit.SECONDS);
 
@@ -450,7 +453,6 @@ public class OneShotRuleTest extends JavaTest {
         ruleEngine.deactivate();
         assertNotNull(rules.get(RULE_UID));
         createEngine();
-        ruleEngine.addModuleHandlerFactory(moduleHandlerFactory);
         startEngine();
 
         waitForRemoval();
@@ -468,8 +470,7 @@ public class OneShotRuleTest extends JavaTest {
         assertTrue(actionStarted.await(10, TimeUnit.SECONDS));
 
         Rule renamed = RuleBuilder.create(rule(true, trigger)).withName("renamed").build();
-        Rule old = rules.put(RULE_UID, renamed);
-        ruleListener.updated(old, renamed);
+        updateRule(renamed);
 
         waitForRemoval();
         verify(actionHandler).execute(any());
@@ -669,8 +670,7 @@ public class OneShotRuleTest extends JavaTest {
         assertEquals(2, simulate());
 
         Rule oneShot = scheduled(RULE_UID, true, triggers);
-        Rule old = rules.put(RULE_UID, oneShot);
-        ruleListener.updated(old, oneShot);
+        updateRule(oneShot);
         assertEquals(1, simulate());
     }
 
