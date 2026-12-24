@@ -38,7 +38,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -110,6 +109,8 @@ import org.osgi.service.component.annotations.ReferencePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.gson.Gson;
+
 /**
  * This class is responsible to initialize and execute {@link Rule}s, when the {@link Rule}s are added in rule
  * engine. Each {@link Rule} has associated {@link RuleStatusInfo} object which shows its {@link RuleStatus} and
@@ -142,6 +143,8 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
 
     private static final String DISABLED_RULE_STORAGE = "automation_rules_disabled";
     private static final String CONSUMED_ONE_SHOT_STORAGE = "automation_rules_oneshot_consumed";
+
+    private static final Gson GSON = new Gson();
 
     private static final int RULE_INIT_DELAY = 500;
 
@@ -1246,15 +1249,21 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             return ModuleBuilder.createTrigger(trigger).withConfiguration(configuration).build();
         }).toList();
         ConfigurationNormalizer.normalizeModuleConfigurations(triggers, mtRegistry);
-        return triggers.stream().map(trigger -> {
-            Map<String, String> properties = new TreeMap<>();
+        return GSON.toJson(triggers.stream().map(trigger -> {
+            Map<String, Object> properties = new TreeMap<>();
             trigger.getConfiguration().getProperties()
-                    .forEach((key, value) -> properties.put(key,
-                            value instanceof Number
-                                    ? new BigDecimal(value.toString()).stripTrailingZeros().toPlainString()
-                                    : String.valueOf(value)));
-            return trigger.getId() + "|" + trigger.getTypeUID() + "|" + properties;
-        }).collect(Collectors.joining(";"));
+                    .forEach((key, value) -> properties.put(key, describeConfigurationValue(value)));
+            return List.of(trigger.getId(), trigger.getTypeUID(), properties);
+        }).toList());
+    }
+
+    private static Object describeConfigurationValue(@Nullable Object value) {
+        if (value instanceof Number) {
+            return new BigDecimal(value.toString()).stripTrailingZeros().toPlainString();
+        }
+        return value instanceof Collection<?> collection
+                ? collection.stream().map(RuleEngineImpl::describeConfigurationValue).toList()
+                : String.valueOf(value);
     }
 
     /**
@@ -1355,6 +1364,9 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         }
         if (thCallback != null) {
             thCallback.getScheduler().submit(() -> scheduleOneShotRemoval(ruleUID));
+        } else {
+            // e.g. a disabled rule, which cannot have running or queued executions
+            scheduleOneShotRemoval(ruleUID);
         }
     }
 

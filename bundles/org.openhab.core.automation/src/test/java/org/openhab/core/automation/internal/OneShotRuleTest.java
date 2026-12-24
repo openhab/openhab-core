@@ -510,6 +510,65 @@ public class OneShotRuleTest extends JavaTest {
     }
 
     @Test
+    public void consumedRuleThatIsDisabledIsRemovedAfterRestart() throws Exception {
+        startEngine();
+        Runnable execution = addRuleAndTrigger(instantTrigger("trigger", in(Duration.ofHours(1))));
+        ScheduledExecutorService executor = ruleEngine.getScheduledExecutor();
+        CountDownLatch deactivated = new CountDownLatch(1);
+        executor.submit(() -> deactivated.await(30, TimeUnit.SECONDS));
+        execution.run();
+        ruleEngine.setEnabled(RULE_UID, false);
+        ruleEngine.deactivate();
+        deactivated.countDown();
+        assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        assertNotNull(rules.get(RULE_UID));
+
+        createEngine();
+        startEngine();
+
+        waitForRemoval();
+        verify(actionHandler).execute(any());
+    }
+
+    @Test
+    public void disabledRuleThatWasNotTriggeredIsKeptAfterRestart() throws Exception {
+        startEngine();
+        addRule(rule(true, instantTrigger("trigger", in(Duration.ofHours(1)))));
+        ruleEngine.setEnabled(RULE_UID, false);
+        ruleEngine.deactivate();
+
+        createEngine();
+        startEngine();
+
+        waitForPendingRemovals();
+        verify(ruleRegistry, never()).remove(anyString());
+        assertNotNull(rules.get(RULE_UID));
+    }
+
+    @Test
+    public void triggersWithSimilarConfigurationAreDistinguished() {
+        Rule triggered = rule(true, otherTrigger("a, state=b", "c"));
+        Rule updated = rule(true, otherTrigger("a", "b, state=c"));
+        when(ruleRegistry.remove(RULE_UID)).thenReturn(null);
+        startEngine();
+        addRule(triggered);
+
+        ArgumentCaptor<ModuleHandlerCallback> callbackCaptor = ArgumentCaptor.forClass(ModuleHandlerCallback.class);
+        verify(otherTriggerHandler).setCallback(callbackCaptor.capture());
+        ((TriggerHandlerCallbackImpl) callbackCaptor.getValue()).triggered(triggered.getTriggers().getFirst(),
+                Map.of());
+
+        verify(actionHandler, timeout(10000)).execute(any());
+        assertTrue(ruleEngine.isOneShotConsumed(triggered));
+        assertFalse(ruleEngine.isOneShotConsumed(updated));
+    }
+
+    private static Trigger otherTrigger(String previousState, String state) {
+        return ModuleBuilder.createTrigger().withId("trigger").withTypeUID(OTHER_TRIGGER_TYPE)
+                .withConfiguration(new Configuration(Map.of("previousState", previousState, "state", state))).build();
+    }
+
+    @Test
     public void ruleRescheduledDuringRemovalIsKept() {
         Rule rescheduled = rule(true, instantTrigger("trigger", in(Duration.ofHours(2))));
         when(ruleRegistry.remove(RULE_UID)).thenReturn(rescheduled);
