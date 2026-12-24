@@ -81,11 +81,13 @@ public class EnergyConsoleCommandExtension extends AbstractConsoleCommandExtensi
             console.println("No energy participants are declared.");
             return;
         }
-        for (EnergyParticipant participant : participants) {
-            ParticipantDeclaration declaration = registry.getEffectiveDeclaration(participant.id());
-            console.println(String.format(Locale.ROOT, "%s (%s, Item %s, priority %d, source %s)", participant.id(),
-                    describe(participant), participant.itemName(), participant.priority(),
-                    declaration == null ? "unknown" : declaration.sourceId()));
+        for (EnergyParticipant listed : participants) {
+            ParticipantDeclaration declaration = registry.getEffectiveDeclaration(listed.id());
+            if (declaration != null) {
+                EnergyParticipant participant = declaration.participant();
+                console.println(String.format(Locale.ROOT, "%s (%s, Item %s, priority %d, source %s)", participant.id(),
+                        describe(participant), participant.itemName(), participant.priority(), declaration.sourceId()));
+            }
         }
     }
 

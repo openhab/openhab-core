@@ -616,7 +616,7 @@ public final class EnergyMetadataParser {
         if (value != Math.rint(value)) {
             throw new EnergyMetadataParseException(key + " must be a whole number, not " + value);
         }
-        if (Math.abs(value) > Integer.MAX_VALUE) {
+        if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
             throw new EnergyMetadataParseException(key + " is out of range: " + value);
         }
         return (int) Math.rint(value);
@@ -642,7 +642,7 @@ public final class EnergyMetadataParser {
     }
 
     /** Plain decimal notation with an optional exponent: no NaN, Infinity, hex floats or type suffixes. */
-    private static final Pattern PLAIN_NUMBER = Pattern.compile("[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?");
+    private static final Pattern PLAIN_NUMBER = Pattern.compile("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?");
 
     private static double toDouble(String text, String key) throws EnergyMetadataParseException {
         if (text.indexOf(',') >= 0) {

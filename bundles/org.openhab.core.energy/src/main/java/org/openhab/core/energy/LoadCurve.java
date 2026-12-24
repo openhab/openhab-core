@@ -76,7 +76,9 @@ public record LoadCurve(List<Double> samples) {
 
     /** Returns the mean fraction of rated power over the whole program. */
     public double meanFraction() {
-        return samples.stream().mapToDouble(Double::doubleValue).sum() / samples.size();
+        double sum = samples.stream().mapToDouble(Double::doubleValue).sum();
+        return Double.isInfinite(sum) ? samples.stream().mapToDouble(sample -> sample / samples.size()).sum()
+                : sum / samples.size();
     }
 
     /** Returns the highest fraction of rated power the program reaches. */

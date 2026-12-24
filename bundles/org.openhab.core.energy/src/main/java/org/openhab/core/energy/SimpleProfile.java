@@ -106,7 +106,7 @@ public record SimpleProfile(@Nullable QuantityType<Power> onThreshold, @Nullable
 
     /** Tests whether the booked figure is inferred from the on-threshold rather than declared. */
     public boolean ratingIsInferred() {
-        return ratedPower == null;
+        return ratedPower == null && onThreshold != null;
     }
 
     /** Tests whether this profile declares a protection whose elapsed time is measured from device state history. */

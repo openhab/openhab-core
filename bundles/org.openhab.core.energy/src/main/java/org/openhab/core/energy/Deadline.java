@@ -63,7 +63,10 @@ public sealed interface Deadline permits Deadline.At, Deadline.Daily {
         @Override
         public Instant resolve(ZonedDateTime reference) {
             ZonedDateTime today = reference.with(localTime);
-            return (today.isBefore(reference) ? today.plusDays(1) : today).toInstant();
+            if (!today.isBefore(reference)) {
+                return today.toInstant();
+            }
+            return ZonedDateTime.of(reference.toLocalDate().plusDays(1), localTime, reference.getZone()).toInstant();
         }
     }
 

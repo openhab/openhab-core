@@ -96,7 +96,7 @@ public record BatchProfile(QuantityType<Power> ratedPower, Duration runtime,
     /** Returns the total energy the program consumes, derived from rated power, runtime and the load curve. */
     public QuantityType<Energy> energy() {
         double watts = ModelChecks.toDouble(ratedPower, Units.WATT, "ratedPower");
-        double hours = runtime.toMillis() / 3_600_000.0;
+        double hours = (runtime.getSeconds() + runtime.getNano() / 1e9) / 3600.0;
         return new QuantityType<>(watts * hours * meanFraction(), Units.WATT_HOUR);
     }
 

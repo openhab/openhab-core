@@ -507,4 +507,9 @@ public class EnergyParticipantRegistryImplTest {
         assertThat(registry.getParticipant("heating"), is(HEATING));
         assertThat(registry.getParticipant("boiler"), is(BOILER));
     }
+
+    @Test
+    public void aSourceIdCannotHoldTheSeparatorOfADeclarationUid() {
+        assertThrows(IllegalArgumentException.class, () -> new TestSource("a::b", DeclarationOrigin.CONTRIBUTED));
+    }
 }

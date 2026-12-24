@@ -73,16 +73,22 @@ public final class ModelChecks {
         }
     }
 
+    /** A sign is only meaningful on a linear scale, which a unit such as dBm is not. */
+    private static double inSystemUnit(QuantityType<?> value) {
+        QuantityType<?> converted = value.toUnit(value.getUnit().getSystemUnit());
+        return converted != null ? converted.doubleValue() : value.doubleValue();
+    }
+
     /** Requires a quantity to be zero or greater. */
     public static void requireNotNegative(QuantityType<?> value, String name) {
-        if (value.doubleValue() < 0) {
+        if (inSystemUnit(value) < 0) {
             throw new IllegalArgumentException(name + " must not be negative but was " + value);
         }
     }
 
     /** Requires a quantity to be greater than zero. */
     public static void requirePositive(QuantityType<?> value, String name) {
-        if (value.doubleValue() <= 0) {
+        if (inSystemUnit(value) <= 0) {
             throw new IllegalArgumentException(name + " must be positive but was " + value);
         }
     }

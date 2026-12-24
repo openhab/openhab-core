@@ -32,6 +32,7 @@ import org.openhab.core.energy.spi.EnergyDeclarations;
 import org.openhab.core.energy.spi.EnergyParticipantSource;
 import org.openhab.core.energy.spi.ProgramSelector;
 import org.openhab.core.items.Metadata;
+import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataPredicates;
 import org.openhab.core.items.MetadataRegistry;
 import org.osgi.service.component.annotations.Activate;
@@ -107,7 +108,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
     protected void activate() {
         metadataRegistry.addRegistryChangeListener(this);
         metadataRegistry.stream().filter(MetadataPredicates.hasNamespace(EnergyMetadataParser.NAMESPACE))
-                .forEach(metadata -> apply(metadata, true));
+                .forEach(this::apply);
     }
 
     @Deactivate
@@ -177,7 +178,8 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
                         Long heard = heardByProgramItem.get(programItem);
                         String answer = selector == null ? null : selector.selectedProgram(programItem);
                         atomically(() -> {
-                            if (Objects.equals(heard, heardByProgramItem.get(programItem))) {
+                            if (Objects.equals(selector, programSelector)
+                                    && Objects.equals(heard, heardByProgramItem.get(programItem))) {
                                 selectProgram(programItem, answer);
                             }
                         });
@@ -192,8 +194,11 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
     private void follow(@Nullable String programItem) {
         ProgramSelector selector = programSelector;
         if (programItem != null) {
-            selectedByProgramItem.putIfAbsent(programItem,
-                    Optional.ofNullable(selector == null ? null : selector.selectedProgram(programItem)));
+            Optional<String> answer = Optional
+                    .ofNullable(selector == null ? null : selector.selectedProgram(programItem));
+            if (Objects.equals(selector, programSelector)) {
+                selectedByProgramItem.putIfAbsent(programItem, answer);
+            }
         }
     }
 
@@ -204,29 +209,26 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
 
     @Override
     public void added(Metadata element) {
-        apply(element, false);
+        apply(element);
     }
 
     @Override
     public void updated(Metadata oldElement, Metadata element) {
-        apply(element, false);
+        apply(element);
     }
 
     @Override
     public void removed(Metadata element) {
         if (EnergyMetadataParser.NAMESPACE.equals(element.getUID().getNamespace())) {
-            withdrawItem(element.getUID().getItemName());
+            withdrawItem(element.getUID());
         }
     }
 
     /**
-     * Reads one declaration and declares or blocks what it is about.
-     *
-     * @param metadata the declaration
-     * @param onlyIfCurrent whether to drop it when the registry no longer holds it, which is the case for one read
-     *            while starting that changed or went since; the event of that change brings the current state
+     * Reads one declaration and declares or blocks what it is about, unless the registry holds another one by now.
+     * Events can arrive late and out of order; the event of the newer state brings that state.
      */
-    private void apply(Metadata metadata, boolean onlyIfCurrent) {
+    private void apply(Metadata metadata) {
         if (!EnergyMetadataParser.NAMESPACE.equals(metadata.getUID().getNamespace())) {
             return;
         }
@@ -237,7 +239,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         } catch (EnergyMetadataParseException e) {
             String message = String.valueOf(e.getMessage());
             atomically(() -> {
-                if (onlyIfCurrent && !isCurrent(metadata)) {
+                if (!isCurrent(metadata)) {
                     return;
                 }
                 programmedByItemName.remove(itemName);
@@ -251,12 +253,16 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
             });
             return;
         }
+        ProgramSelector asked = programSelector;
         follow(parsed.programItem());
         atomically(() -> {
-            if (!onlyIfCurrent || isCurrent(metadata)) {
+            if (isCurrent(metadata)) {
                 accept(itemName, parsed);
             }
         });
+        if (!Objects.equals(asked, programSelector)) {
+            selectPrograms();
+        }
     }
 
     /** Whether the registry still holds a declaration that says what this one says. */
@@ -363,8 +369,12 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         return affected;
     }
 
-    private void withdrawItem(String itemName) {
+    private void withdrawItem(MetadataKey key) {
+        String itemName = key.getItemName();
         atomically(() -> {
+            if (metadataRegistry.get(key) != null) {
+                return;
+            }
             afterChanges(() -> configStatus.declarationWithdrawn(itemName));
             reportedByItemName.remove(itemName);
             programmedByItemName.remove(itemName);

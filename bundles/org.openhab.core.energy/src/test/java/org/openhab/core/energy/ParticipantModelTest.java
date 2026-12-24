@@ -30,6 +30,7 @@ import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.energy.util.ModelChecks;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.Units;
 
@@ -383,5 +384,44 @@ public class ParticipantModelTest {
     public void aControllableProfileRefusesANegativeMinimum() {
         assertThrows(IllegalArgumentException.class, () -> ControllableProfile.amperes(-6, 32));
         assertThrows(IllegalArgumentException.class, () -> ControllableProfile.watts(-1, 11000));
+    }
+
+    @Test
+    public void aBatchProgramShorterThanAMillisecondStillHasEnergy() {
+        assertThat(BatchProfile.flat(3600, Duration.ofNanos(500_000)).energy().doubleValue(), is(closeTo(5e-4, 1e-9)));
+    }
+
+    @Test
+    public void aDailyDeadlineInTheHourTheClockSkipsDoesNotMoveOnTheNextDay() {
+        ZoneId brussels = ZoneId.of("Europe/Brussels");
+        ZonedDateTime afterTheGap = ZonedDateTime.of(2023, 3, 26, 4, 0, 0, 0, brussels);
+
+        Instant deadline = Deadline.daily(LocalTime.of(2, 30)).resolve(afterTheGap);
+
+        assertThat(deadline, is(ZonedDateTime.of(2023, 3, 27, 2, 30, 0, 0, brussels).toInstant()));
+    }
+
+    @Test
+    public void theMeanOfVeryLargeSamplesStaysFinite() {
+        assertThat(LoadCurve.of(1e308, 1e308).meanFraction(), is(closeTo(1e308, 1e294)));
+    }
+
+    @Test
+    public void aRatingIsOnlyInferredWhenThereIsAThresholdToInferItFrom() {
+        assertThat(SimpleProfile.plain().ratingIsInferred(), is(false));
+        assertThat(SimpleProfile.switchingAt(1250).ratingIsInferred(), is(true));
+    }
+
+    @Test
+    public void aSignIsJudgedOnALinearScale() {
+        QuantityType<?> oneMilliwatt = new QuantityType<>(0, Units.DECIBEL_MILLIWATTS);
+        QuantityType<?> aTenthOfAMilliwatt = new QuantityType<>(-10, Units.DECIBEL_MILLIWATTS);
+
+        ModelChecks.requirePositive(oneMilliwatt, "ratedPower");
+        ModelChecks.requireNotNegative(aTenthOfAMilliwatt, "ratedPower");
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelChecks.requirePositive(new QuantityType<>(0, Units.WATT), "ratedPower"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelChecks.requireNotNegative(new QuantityType<>(-1, Units.KILOWATT_HOUR), "energy"));
     }
 }

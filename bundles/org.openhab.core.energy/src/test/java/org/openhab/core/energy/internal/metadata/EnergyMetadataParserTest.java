@@ -801,4 +801,28 @@ public class EnergyMetadataParserTest {
 
         assertThat(parsed.warnings(), contains(containsString("'eco_'")));
     }
+
+    @Test
+    public void thePriorityTakesTheWholeIntegerRange() throws EnergyMetadataParseException {
+        EnergyConsumer lowest = consumer("Boiler_Switch", Map.of("profile", "simple", "priority", Integer.MIN_VALUE));
+
+        assertThat(lowest.priority(), is(Integer.MIN_VALUE));
+        assertThrows(EnergyMetadataParseException.class,
+                () -> consumer("Boiler_Switch", Map.of("profile", "simple", "priority", Integer.MIN_VALUE - 1L)));
+        assertThrows(EnergyMetadataParseException.class,
+                () -> consumer("Boiler_Switch", Map.of("profile", "simple", "priority", Integer.MAX_VALUE + 1L)));
+    }
+
+    @Test
+    public void aPlainNumberMayEndInADotStartWithOneOrCarryAnExponent() throws EnergyMetadataParseException {
+        for (Map.Entry<String, Double> written : Map.of("2000.", 2000.0, ".5", 0.5, "2.5e3", 2500.0, "+40", 40.0)
+                .entrySet()) {
+            EnergyConsumer dishwasher = consumer("Dishwasher_Start",
+                    Map.of("profile", "batch", "ratedPower", written.getKey(), "runtime", "2 h"));
+
+            assertThat(((BatchProfile) dishwasher.profile()).ratedPower().doubleValue(), is(written.getValue()));
+        }
+        assertThrows(EnergyMetadataParseException.class, () -> consumer("Dishwasher_Start",
+                Map.of("profile", "batch", "ratedPower", "9".repeat(4000) + " parsecs", "runtime", "2 h")));
+    }
 }
