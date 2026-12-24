@@ -14,8 +14,10 @@ package org.openhab.core.automation.internal;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -28,7 +30,6 @@ import org.openhab.core.automation.Trigger;
 import org.openhab.core.automation.handler.ConditionHandler;
 import org.openhab.core.automation.handler.TimeBasedConditionHandler;
 import org.openhab.core.automation.handler.TimeBasedTriggerHandler;
-import org.openhab.core.automation.handler.TriggerHandler;
 import org.openhab.core.scheduler.SchedulerTemporalAdjuster;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,17 +87,57 @@ final class RuleExecutionSimulator {
      * @return List of expected {@link RuleExecution}.
      */
     private List<RuleExecution> simulateExecutionsForRule(Rule rule, ZonedDateTime from, ZonedDateTime until) {
-        final List<RuleExecution> executions = new ArrayList<>();
+        try {
+            return ruleEngine.isOneShot(rule) ? simulateExecutionForOneShotRule(rule, from, until)
+                    : simulateExecutionsForRecurringRule(rule, from, until);
+        } catch (RuntimeException e) {
+            // Handlers fail in different ways if the configuration of their module is invalid, which is already
+            // reported
+            // by the status of the rule. This must not affect the simulation of other rules.
+            logger.debug("Skipping simulation of invalid rule '{}': {}", rule.getUID(), e.getMessage());
+            return List.of();
+        }
+    }
 
+    /**
+     * Simulates the only execution of a one-shot rule. The rule is removed after it was triggered for the first time,
+     * even if its conditions are not satisfied.
+     */
+    private List<RuleExecution> simulateExecutionForOneShotRule(Rule rule, ZonedDateTime from, ZonedDateTime until) {
+        if (ruleEngine.isOneShotConsumed(rule)) {
+            return List.of();
+        }
+        ZonedDateTime now = ZonedDateTime.now(from.getZone());
+        ZonedDateTime start = from.isAfter(now) ? now : from;
+        return getTemporalAdjusters(rule).stream().map(adjuster -> nextExecution(adjuster, start)) //
+                .flatMap(Optional::stream) //
+                .min(Comparator.naturalOrder()) //
+                .filter(time -> !time.isBefore(from) && time.isBefore(until)) //
+                .filter(time -> checkConditions(rule, time)) //
+                .map(time -> new RuleExecution(Date.from(time.toInstant()), rule)) //
+                .stream().toList();
+    }
+
+    private static Optional<ZonedDateTime> nextExecution(SchedulerTemporalAdjuster adjuster, ZonedDateTime start) {
+        ZonedDateTime next = ZonedDateTime.from(adjuster.adjustInto(start));
+        return adjuster.isDone(next) ? Optional.empty() : Optional.of(next);
+    }
+
+    private List<SchedulerTemporalAdjuster> getTemporalAdjusters(Rule rule) {
+        final List<SchedulerTemporalAdjuster> adjusters = new ArrayList<>();
         for (Trigger trigger : rule.getTriggers()) {
-
-            TriggerHandler triggerHandler = (TriggerHandler) this.ruleEngine.getModuleHandler(trigger, rule.getUID());
-
             // Only triggers that are time-based will be considered within the simulation
-            if (triggerHandler instanceof TimeBasedTriggerHandler handler) {
-                SchedulerTemporalAdjuster temporalAdjuster = handler.getTemporalAdjuster();
-                executions.addAll(simulateExecutionsForCronBasedRule(rule, from, until, temporalAdjuster));
+            if (ruleEngine.getModuleHandler(trigger, rule.getUID()) instanceof TimeBasedTriggerHandler handler) {
+                adjusters.add(handler.getTemporalAdjuster());
             }
+        }
+        return adjusters;
+    }
+
+    private List<RuleExecution> simulateExecutionsForRecurringRule(Rule rule, ZonedDateTime from, ZonedDateTime until) {
+        final List<RuleExecution> executions = new ArrayList<>();
+        for (SchedulerTemporalAdjuster temporalAdjuster : getTemporalAdjusters(rule)) {
+            executions.addAll(simulateExecutionsForCronBasedRule(rule, from, until, temporalAdjuster));
         }
         logger.debug("Created {} rule simulations for rule {}.", executions.size(), rule.getName());
         return executions;
