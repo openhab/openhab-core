@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -477,16 +478,35 @@ public class OneShotRuleTest extends JavaTest {
     }
 
     @Test
-    public void recreatedRuleIsExecutedAgain() {
+    public void recreatedRuleIsExecutedAgain() throws Exception {
         startEngine();
         Rule rule = rule(true, instantTrigger("trigger", in(Duration.ofSeconds(-1))));
         addRule(rule);
         waitForRemoval();
+        // The rule disappears before its removal has completed, which would also clean up the recreated rule
+        waitForPendingRemovals();
 
         addRule(rule);
         waitForRemoval();
 
         verify(actionHandler, times(2)).execute(any());
+    }
+
+    @Test
+    public void pendingRemovalIsSkippedAfterDeactivation() throws Exception {
+        startEngine();
+        Runnable execution = addRuleAndTrigger(instantTrigger("trigger", in(Duration.ofHours(1))));
+        ScheduledExecutorService executor = ruleEngine.getScheduledExecutor();
+        CountDownLatch deactivated = new CountDownLatch(1);
+        executor.submit(() -> deactivated.await(30, TimeUnit.SECONDS));
+
+        execution.run();
+        ruleEngine.deactivate();
+        deactivated.countDown();
+
+        assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        verify(actionHandler).execute(any());
+        verify(ruleRegistry, never()).remove(anyString());
     }
 
     @Test

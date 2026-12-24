@@ -1305,6 +1305,12 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
     }
 
     private void removeOneShotRule(String ruleUID) {
+        synchronized (this) {
+            if (isDisposed) {
+                // The rule might have been recreated since then. If not, it is removed after the next activation.
+                return;
+            }
+        }
         try {
             WrappedRule current = managedRules.get(ruleUID);
             if (current == null) {
