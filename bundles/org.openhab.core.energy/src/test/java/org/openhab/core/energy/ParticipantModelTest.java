@@ -424,4 +424,17 @@ public class ParticipantModelTest {
         assertThrows(IllegalArgumentException.class,
                 () -> ModelChecks.requireNotNegative(new QuantityType<>(-1, Units.KILOWATT_HOUR), "energy"));
     }
+
+    @Test
+    public void aDailyDeadlineInTheHourTheClockRepeatsIsItsNextOccurrence() {
+        ZoneId berlin = ZoneId.of("Europe/Berlin");
+        ZonedDateTime betweenTheTwo = ZonedDateTime.ofInstant(Instant.parse("2026-10-25T00:45:00Z"), berlin);
+        ZonedDateTime afterBoth = ZonedDateTime.ofInstant(Instant.parse("2026-10-25T01:45:00Z"), berlin);
+        ZonedDateTime beforeBoth = ZonedDateTime.ofInstant(Instant.parse("2026-10-25T00:15:00Z"), berlin);
+        Deadline deadline = Deadline.daily(LocalTime.of(2, 30));
+
+        assertThat(deadline.resolve(beforeBoth), is(Instant.parse("2026-10-25T00:30:00Z")));
+        assertThat(deadline.resolve(betweenTheTwo), is(Instant.parse("2026-10-25T01:30:00Z")));
+        assertThat(deadline.resolve(afterBoth), is(Instant.parse("2026-10-26T01:30:00Z")));
+    }
 }

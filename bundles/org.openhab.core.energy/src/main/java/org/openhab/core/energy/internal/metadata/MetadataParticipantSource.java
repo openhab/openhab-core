@@ -62,6 +62,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
 
     /** How many changes each program Item was heard to make, which tells a current answer from an overtaken one. */
     private final Map<String, Long> heardByProgramItem = new ConcurrentHashMap<>();
+    private volatile boolean active;
     private volatile @Nullable ProgramSelector programSelector;
 
     /** The program each program Item was last known to name, so that no selector is asked while changes are made. */
@@ -106,6 +107,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
      */
     @Activate
     protected void activate() {
+        active = true;
         metadataRegistry.addRegistryChangeListener(this);
         metadataRegistry.stream().filter(MetadataPredicates.hasNamespace(EnergyMetadataParser.NAMESPACE))
                 .forEach(this::apply);
@@ -115,6 +117,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
     protected void deactivate() {
         metadataRegistry.removeRegistryChangeListener(this);
         atomically(() -> {
+            active = false;
             withdrawAll();
             Set<String> itemNames = new TreeSet<>(participantIdsByItemName.keySet());
             itemNames.addAll(blockedIdsByItemName.keySet());
@@ -157,6 +160,9 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
     /** Declares every participant whose program Item changed with the values of the program it now names. */
     private void selectProgram(String programItem, @Nullable String program) {
         atomically(() -> {
+            if (!active) {
+                return;
+            }
             selectedByProgramItem.put(programItem, Optional.ofNullable(program));
             programmedByItemName.forEach((itemName, parsed) -> {
                 if (programItem.equals(parsed.programItem())
@@ -188,17 +194,28 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
     }
 
     /**
-     * Asks which program an Item names, which also makes the selector follow the Item. A change heard of in the
-     * meantime is newer than the answer, so the answer only fills a gap.
+     * Asks which program an Item names, which also makes the selector follow the Item. What is remembered of an Item
+     * no declaration follows can be out of date, so the answer replaces it; for an Item that is followed, or one a
+     * change was heard of in the meantime, the answer only fills a gap.
      */
     private void follow(@Nullable String programItem) {
         ProgramSelector selector = programSelector;
         if (programItem != null) {
+            Long heard = heardByProgramItem.get(programItem);
             Optional<String> answer = Optional
                     .ofNullable(selector == null ? null : selector.selectedProgram(programItem));
-            if (Objects.equals(selector, programSelector)) {
-                selectedByProgramItem.putIfAbsent(programItem, answer);
-            }
+            atomically(() -> {
+                if (!active || !Objects.equals(selector, programSelector)) {
+                    return;
+                }
+                boolean followed = programmedByItemName.values().stream()
+                        .anyMatch(parsed -> programItem.equals(parsed.programItem()));
+                if (!followed && Objects.equals(heard, heardByProgramItem.get(programItem))) {
+                    selectedByProgramItem.put(programItem, answer);
+                } else {
+                    selectedByProgramItem.putIfAbsent(programItem, answer);
+                }
+            });
         }
     }
 
@@ -239,7 +256,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         } catch (EnergyMetadataParseException e) {
             String message = String.valueOf(e.getMessage());
             atomically(() -> {
-                if (!isCurrent(metadata)) {
+                if (!active || !isCurrent(metadata)) {
                     return;
                 }
                 programmedByItemName.remove(itemName);
@@ -256,7 +273,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         ProgramSelector asked = programSelector;
         follow(parsed.programItem());
         atomically(() -> {
-            if (isCurrent(metadata)) {
+            if (active && isCurrent(metadata)) {
                 accept(itemName, parsed);
             }
         });

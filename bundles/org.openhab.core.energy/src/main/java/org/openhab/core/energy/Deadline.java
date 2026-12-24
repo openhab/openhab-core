@@ -13,7 +13,9 @@
 package org.openhab.core.energy;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -62,6 +64,13 @@ public sealed interface Deadline permits Deadline.At, Deadline.Daily {
 
         @Override
         public Instant resolve(ZonedDateTime reference) {
+            LocalDateTime wanted = LocalDateTime.of(reference.toLocalDate(), localTime);
+            for (ZoneOffset offset : reference.getZone().getRules().getValidOffsets(wanted)) {
+                Instant occurrence = wanted.toInstant(offset);
+                if (!occurrence.isBefore(reference.toInstant())) {
+                    return occurrence;
+                }
+            }
             ZonedDateTime today = reference.with(localTime);
             if (!today.isBefore(reference)) {
                 return today.toInstant();

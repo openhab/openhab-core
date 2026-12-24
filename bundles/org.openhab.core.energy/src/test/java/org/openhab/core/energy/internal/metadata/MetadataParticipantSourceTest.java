@@ -760,4 +760,34 @@ public class MetadataParticipantSourceTest {
 
         assertThat(ratedWatts(source), is(900.0));
     }
+
+    @Test
+    public void aProgramRememberedForADeclarationThatWentIsNotUsedWhenItReturns() {
+        Metadata dishwasher = energy("Dishwasher_Start", "consumer", DISHWASHER);
+        programs.put("Dishwasher_Program", "eco");
+        MetadataParticipantSource source = start();
+        source.setProgramSelector(programSelector);
+        tellAdded(source, dishwasher);
+        assertThat(ratedWatts(source), is(900.0));
+
+        tellRemoved(source, dishwasher);
+        source.unsetProgramSelector(programSelector);
+        tellAdded(source, dishwasher);
+
+        assertThat(ratedWatts(source), is(2000.0));
+    }
+
+    @Test
+    public void aDeclarationThatArrivesAfterTheSourceStoppedChangesNothing() {
+        MetadataParticipantSource source = start();
+        source.deactivate();
+        Metadata wallbox = energy("Wallbox_Current", "consumer", WALLBOX);
+        Metadata broken = energy("Boiler_Switch", "consumer", Map.of("profile", "unicycle"));
+
+        tellAdded(source, wallbox);
+        tellAdded(source, broken);
+
+        assertThat(source.getAll(), is(empty()));
+        assertThat(configStatus.getRejections().keySet(), is(empty()));
+    }
 }
