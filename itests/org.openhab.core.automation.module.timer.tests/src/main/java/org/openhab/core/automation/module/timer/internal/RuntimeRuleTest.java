@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedList;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +43,7 @@ import org.openhab.core.automation.Trigger;
 import org.openhab.core.automation.internal.RuleEngineImpl;
 import org.openhab.core.automation.internal.module.factory.CoreModuleHandlerFactory;
 import org.openhab.core.automation.internal.module.handler.GenericCronTriggerHandler;
+import org.openhab.core.automation.internal.module.handler.InstantTriggerHandler;
 import org.openhab.core.automation.type.ModuleTypeRegistry;
 import org.openhab.core.automation.util.ModuleBuilder;
 import org.openhab.core.automation.util.RuleBuilder;
@@ -242,6 +245,56 @@ public class RuntimeRuleTest extends JavaOSGiTest {
 
         @Override
         public void removeProviderChangeListener(ProviderChangeListener<Item> listener) {
+        }
+    }
+
+    @Test
+    public void oneShotRuleIsRemovedAfterInstantTrigger() {
+        assertThat(getService(ModuleTypeRegistry.class).get(InstantTriggerHandler.MODULE_TYPE_ID), is(notNullValue()));
+
+        Configuration triggerConfig = new Configuration(
+                Map.of(InstantTriggerHandler.CFG_DATE_TIME, Instant.now().plusSeconds(3).toString()));
+        Trigger trigger = ModuleBuilder.createTrigger().withId("InstantTrigger")
+                .withTypeUID(InstantTriggerHandler.MODULE_TYPE_ID).withConfiguration(triggerConfig).build();
+        Configuration actionConfig = new Configuration(Map.of("itemName", "myLampItem", "command", "ON"));
+        Action action = ModuleBuilder.createAction().withId("SendCommand").withTypeUID("core.ItemCommandAction")
+                .withConfiguration(actionConfig).build();
+        Rule rule = RuleBuilder.create("oneShotRule").withTriggers(trigger).withActions(action)
+                .withConfiguration(new Configuration(Map.of(Rule.ONE_SHOT, true))).build();
+
+        List<Event> itemEvents = new CopyOnWriteArrayList<>();
+        registerService(new EventSubscriber() {
+            @Override
+            public void receive(Event event) {
+                if (event.getTopic().contains("myLampItem")) {
+                    itemEvents.add(event);
+                }
+            }
+
+            @Override
+            public Set<String> getSubscribedEventTypes() {
+                return Set.of(ItemCommandEvent.TYPE);
+            }
+        });
+
+        ruleRegistry.add(rule);
+
+        waitForAssert(() -> assertThat(itemEvents.size(), is(1)), 30000, 100);
+        waitForAssert(() -> assertThat(ruleRegistry.get(rule.getUID()), is(nullValue())));
+    }
+
+    @Test
+    public void addingMissedOneShotRuleSucceeds() {
+        for (int i = 0; i < 100; i++) {
+            Configuration triggerConfig = new Configuration(
+                    Map.of(InstantTriggerHandler.CFG_DATE_TIME, Instant.now().minusSeconds(3600).toString()));
+            Rule rule = RuleBuilder.create("missedRule" + i)
+                    .withTriggers(ModuleBuilder.createTrigger().withId("InstantTrigger")
+                            .withTypeUID(InstantTriggerHandler.MODULE_TYPE_ID).withConfiguration(triggerConfig).build())
+                    .withConfiguration(new Configuration(Map.of(Rule.ONE_SHOT, true))).build();
+
+            assertThat(ruleRegistry.add(rule).getUID(), is(rule.getUID()));
+            waitForAssert(() -> assertThat(ruleRegistry.get(rule.getUID()), is(nullValue())));
         }
     }
 }
