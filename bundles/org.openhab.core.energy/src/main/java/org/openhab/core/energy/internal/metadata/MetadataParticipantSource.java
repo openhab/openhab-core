@@ -265,8 +265,11 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
                 if (!message.equals(reportedByItemName.put(itemName, message))) {
                     logger.warn("Energy declaration on item '{}' skipped: {}", itemName, message);
                 }
-                afterChanges(
-                        () -> configStatus.declarationRejected(itemName, message + " - the device stays unmanaged"));
+                afterChanges(() -> {
+                    if (active) {
+                        configStatus.declarationRejected(itemName, message + " - the device stays unmanaged");
+                    }
+                });
             });
             return;
         }
@@ -366,7 +369,11 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         if (!said.equals(reportedByItemName.put(itemName, said))) {
             warnings.forEach(warning -> logger.warn("Energy declaration on item '{}': {}", itemName, warning));
         }
-        afterChanges(() -> configStatus.declarationAccepted(itemName, warnings));
+        afterChanges(() -> {
+            if (active) {
+                configStatus.declarationAccepted(itemName, warnings);
+            }
+        });
     }
 
     /** Notes the identities a refused declaration is about, and returns every identity this changes something for. */

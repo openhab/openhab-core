@@ -15,6 +15,8 @@ package org.openhab.core.energy.internal.metadata;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -789,5 +791,36 @@ public class MetadataParticipantSourceTest {
 
         assertThat(source.getAll(), is(empty()));
         assertThat(configStatus.getRejections().keySet(), is(empty()));
+    }
+
+    @Test
+    public void aReportThatWaitsWhileTheSourceStopsIsNotMade() {
+        ParticipantDeclarationStatus status = mock(ParticipantDeclarationStatus.class);
+        Metadata wallbox = energy("Wallbox_Current", "consumer", WALLBOX);
+        held.put(wallbox.getUID(), wallbox);
+        when(metadataRegistryMock.stream()).thenReturn(Stream.of());
+        when(metadataRegistryMock.get(any())).thenAnswer(invocation -> held.get(invocation.getArgument(0)));
+        MetadataParticipantSource source = new MetadataParticipantSource(metadataRegistryMock, status);
+        source.activate();
+        source.addProviderChangeListener(new ProviderChangeListener<>() {
+            @Override
+            public void added(Provider<ParticipantDeclaration> provider, ParticipantDeclaration element) {
+                source.deactivate();
+            }
+
+            @Override
+            public void removed(Provider<ParticipantDeclaration> provider, ParticipantDeclaration element) {
+            }
+
+            @Override
+            public void updated(Provider<ParticipantDeclaration> provider, ParticipantDeclaration oldElement,
+                    ParticipantDeclaration element) {
+            }
+        });
+
+        source.added(wallbox);
+
+        verify(status, never()).declarationAccepted(any(), any());
+        verify(status).declarationWithdrawn("Wallbox_Current");
     }
 }
