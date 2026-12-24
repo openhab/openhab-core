@@ -98,6 +98,8 @@ public class TimestampChangeProfile implements StateProfile {
             previousRelativeCommand = command;
             previousRelativeCommandTime = now;
             if (!repeated) {
+                // the value is no longer known after a relative command
+                previousState = null;
                 logger.debug("Received command from Handler, sending timestamp to callback");
                 callback.sendUpdate(new DateTimeType());
             }

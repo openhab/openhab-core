@@ -29,6 +29,8 @@ import org.openhab.core.library.types.DateTimeType;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.IncreaseDecreaseType;
 import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.StopMoveType;
+import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.test.java.JavaTest;
 import org.openhab.core.thing.profiles.ProfileCallback;
 import org.openhab.core.types.RefreshType;
@@ -160,11 +162,30 @@ public class TimestampProfileTest extends JavaTest {
         timestampProfile.onCommandFromHandler(IncreaseDecreaseType.DECREASE);
         verify(callback, times(5)).sendUpdate(any());
 
-        // and so does a state update in between
+        // and so does a state update in between, which counts as a change after a relative command
         nanos.addAndGet(step);
         timestampProfile.onStateUpdateFromHandler(new DecimalType(40));
+        verify(callback, times(6)).sendUpdate(any());
         nanos.addAndGet(step);
         timestampProfile.onCommandFromHandler(IncreaseDecreaseType.DECREASE);
-        verify(callback, times(6)).sendUpdate(any());
+        verify(callback, times(7)).sendUpdate(any());
+    }
+
+    @Test
+    public void testTimestampOnChangeSameValueAfterRelativeCommandFromHandler() {
+        ProfileCallback callback = mock(ProfileCallback.class);
+        AtomicLong nanos = new AtomicLong();
+        TimestampChangeProfile timestampProfile = new TimestampChangeProfile(callback, nanos::get);
+
+        timestampProfile.onCommandFromHandler(UpDownType.UP);
+        verify(callback, times(1)).sendUpdate(any());
+
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(5));
+        timestampProfile.onCommandFromHandler(StopMoveType.STOP);
+        verify(callback, times(2)).sendUpdate(any());
+
+        nanos.addAndGet(TimeUnit.MINUTES.toNanos(3));
+        timestampProfile.onCommandFromHandler(UpDownType.UP);
+        verify(callback, times(3)).sendUpdate(any());
     }
 }
