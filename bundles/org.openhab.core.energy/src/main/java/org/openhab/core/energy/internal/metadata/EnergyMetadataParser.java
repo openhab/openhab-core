@@ -56,10 +56,292 @@ import org.openhab.core.util.DurationUtils;
 /**
  * Turns one {@code energy} item-metadata entry into an {@link EnergyParticipant}.
  * <p>
- * A setpoint consumer ({@code profile="controllable"}) declares {@code min} and {@code max}, both watts or both a
- * current such as {@code "6 A"}, and may declare {@code belowMinimum}: {@code stop}, the default, stops the device
- * once the surplus offered to it has stayed below {@code min} for the engine's stop delay (solar only); {@code hold}
- * keeps it at {@code min} and draws the difference from the grid (minimum plus solar).
+ * The metadata value is {@code provider} or {@code consumer}, in any case.
+ * <p>
+ * Keys are case-sensitive. A key that is not in the table, or that belongs to another profile class than the
+ * declared one, is ignored with a warning. A value that cannot be read refuses the whole declaration.
+ * <p>
+ * A bare number, or a numeric metadata value, is watts wherever a power is read; the exceptions are
+ * {@code ackTolerance} on a {@code controllable} consumer, which takes the unit of its {@code min}, and
+ * {@code demand}, which refuses a bare number. A power may carry its own unit, as in {@code 2.4 kW}; {@code min},
+ * {@code max} and {@code ackTolerance} also take amperes. The decimal separator is a dot, a comma in a number is
+ * refused; only an ISO-8601 duration may write a fraction of a second with a comma, as in {@code PT0,5S}.
+ * <p>
+ * A duration always carries a unit, either ISO-8601 or as in {@code 1h 30m}; a bare number is refused. A flag is
+ * {@code true} or {@code false} in any case, nothing else.
+ * <p>
+ * The keys:
+ *
+ * <table>
+ * <caption>Keys of an {@code energy} declaration</caption>
+ * <tr>
+ * <th>Key</th>
+ * <th>Applies to</th>
+ * <th>Value</th>
+ * <th>Default</th>
+ * <th>Rules</th>
+ * </tr>
+ * <tr>
+ * <td>{@code id}</td>
+ * <td>provider, consumer</td>
+ * <td>text</td>
+ * <td>the Item name</td>
+ * <td>The stable participant id.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code priority}</td>
+ * <td>provider, consumer</td>
+ * <td>whole number</td>
+ * <td>{@code 100}</td>
+ * <td>Lower is better, on one scale for providers and consumers.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code sink}</td>
+ * <td>provider, consumer</td>
+ * <td>text</td>
+ * <td>none</td>
+ * <td>The id of the sink that carries commands to the participant.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code ackWindow}</td>
+ * <td>provider, consumer</td>
+ * <td>duration, above zero</td>
+ * <td>none</td>
+ * <td>The time within which a command is to be acknowledged.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code ackTolerance}</td>
+ * <td>provider, consumer</td>
+ * <td>power or current, not negative</td>
+ * <td>none, an exact match is required</td>
+ * <td>The largest difference between a reported and a commanded value that counts as an acknowledgement. On a
+ * {@code controllable} consumer a bare number takes the unit of {@code min}, and a tolerance in another
+ * dimension than {@code min} is refused. Everywhere else a bare number is watts, and a power or a current is
+ * accepted whatever the setpoint.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code maxAge}</td>
+ * <td>provider, consumer</td>
+ * <td>duration, above zero</td>
+ * <td>none</td>
+ * <td>The age beyond which a reading is out of date.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code meter}</td>
+ * <td>provider, consumer</td>
+ * <td>Item name</td>
+ * <td>none</td>
+ * <td>A cumulative energy counter. Provider: what a grid imported, a PV produced, a battery charged. Consumer:
+ * what it has used.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code role}</td>
+ * <td>provider</td>
+ * <td>{@code grid}, {@code pv} ({@code solar}), {@code battery} ({@code storage}), {@code wind},
+ * {@code generator} ({@code genset}, {@code chp}), {@code producer} ({@code other})</td>
+ * <td>required</td>
+ * <td>Any case.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code control}</td>
+ * <td>provider</td>
+ * <td>Item name</td>
+ * <td>none, the provider takes no setpoint</td>
+ * <td>The Item that accepts a setpoint. Needs {@code min} and {@code max}.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code min}, {@code max}</td>
+ * <td>provider</td>
+ * <td>power or current</td>
+ * <td>none</td>
+ * <td>Both are needed with {@code control}, and both in the same dimension, {@code min} not above {@code max}.
+ * Without {@code control} they take no effect on a setpoint and a warning says so, but they are still read and
+ * checked the same way, so a bad pair refuses the declaration.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code soc}</td>
+ * <td>provider</td>
+ * <td>Item name</td>
+ * <td>none</td>
+ * <td>The Item holding the state of charge.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code invert}</td>
+ * <td>provider</td>
+ * <td>{@code true} or {@code false}</td>
+ * <td>{@code false}</td>
+ * <td>The device counts the other way round to grid positive = export, PV positive = producing, battery positive
+ * = charging, as a battery that reports charging as negative.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code returnMeter}</td>
+ * <td>provider</td>
+ * <td>Item name</td>
+ * <td>none</td>
+ * <td>The opposite cumulative counter: what a grid exported, a battery discharged. Ignored with a warning for
+ * {@code pv}, {@code wind}, {@code generator} and {@code producer}.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code phase1}, {@code phase2}, {@code phase3}</td>
+ * <td>provider</td>
+ * <td>Item name</td>
+ * <td>none</td>
+ * <td>The reading Item of that phase.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code profile}</td>
+ * <td>consumer</td>
+ * <td>{@code simple}, {@code controllable}, {@code mode} ({@code modecontrollable}), {@code batch}</td>
+ * <td>required</td>
+ * <td>Any case. It decides which of the profile keys below are known.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code measure}</td>
+ * <td>consumer</td>
+ * <td>Item name</td>
+ * <td>none</td>
+ * <td>The Item reporting measured power.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code ready}</td>
+ * <td>consumer</td>
+ * <td>Item name</td>
+ * <td>none</td>
+ * <td>The Item holding the readiness interlock.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code handsOff}</td>
+ * <td>consumer</td>
+ * <td>{@code true} or {@code false}</td>
+ * <td>{@code false}</td>
+ * <td>The consumer is not to be controlled; its values may still be read.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code phases}</td>
+ * <td>consumer</td>
+ * <td>comma-separated whole numbers from 1 to 3</td>
+ * <td>none</td>
+ * <td>The phases the consumer draws on.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code demand}</td>
+ * <td>consumer</td>
+ * <td>energy with a unit, as in {@code 4 kWh}, not negative</td>
+ * <td>none</td>
+ * <td>A bare number is refused. Needs {@code deadline}, and the other way round.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code deadline}</td>
+ * <td>consumer</td>
+ * <td>time of day, as in {@code 07:00} or {@code 07:00:30}, with a two-digit hour</td>
+ * <td>none</td>
+ * <td>Repeats every day. Needs {@code demand}.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code consecutive}</td>
+ * <td>consumer</td>
+ * <td>{@code true} or {@code false}</td>
+ * <td>{@code false}</td>
+ * <td>Read only together with {@code demand}: the demand must be served in contiguous slots.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code chargeMode}</td>
+ * <td>consumer</td>
+ * <td>{@code auto}, {@code off}, {@code surplus}, {@code minsurplus}, {@code fast}</td>
+ * <td>{@code auto}</td>
+ * <td>Any case. {@code auto} applies to every consumer. {@code off}, {@code surplus} and {@code fast} apply
+ * to {@code controllable} and {@code simple} consumers, {@code minsurplus} to {@code controllable} consumers
+ * only. Where a mode does not apply it is read as {@code auto} with a warning.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code modeItem}</td>
+ * <td>consumer</td>
+ * <td>Item name</td>
+ * <td>none</td>
+ * <td>The String Item that holds the mode at runtime. Only for {@code controllable} and {@code simple}
+ * consumers; for the others it is ignored with a warning.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code level}</td>
+ * <td>simple consumer</td>
+ * <td>{@code blocked}, {@code normal}, {@code encouraged}, {@code overcapacity}</td>
+ * <td>{@code blocked}, which is any level</td>
+ * <td>The lowest site level at which the consumer may run. Any case. On another profile it is ignored with a
+ * warning.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code onThreshold}</td>
+ * <td>simple consumer</td>
+ * <td>power, not negative</td>
+ * <td>none</td>
+ * <td>The surplus above which the device may be switched on.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code ratedPower}</td>
+ * <td>simple or batch consumer</td>
+ * <td>power</td>
+ * <td>none for {@code simple}, required for {@code batch}</td>
+ * <td>Not negative for {@code simple}, above zero for {@code batch}.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code minOn}, {@code maxOn}, {@code minOff}, {@code maxOff}</td>
+ * <td>simple consumer</td>
+ * <td>duration, zero or more</td>
+ * <td>none</td>
+ * <td>The shortest and longest time the device is to stay on, and to stay off. A minimum may not exceed its
+ * maximum.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code min}, {@code max}</td>
+ * <td>controllable consumer</td>
+ * <td>power or current</td>
+ * <td>required</td>
+ * <td>Both in the same dimension, {@code min} not negative and not above {@code max}.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code belowMinimum}</td>
+ * <td>controllable consumer</td>
+ * <td>{@code stop}, {@code hold}</td>
+ * <td>{@code stop}</td>
+ * <td>What the owner wants while the surplus offered to the device stays below {@code min}. {@code stop}: solar
+ * only, the device is not to run; {@code hold}: the device is to keep {@code min}, the difference drawn from the
+ * grid. Any case.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code modes}</td>
+ * <td>mode consumer</td>
+ * <td>comma-separated names, at least two, none twice</td>
+ * <td>required</td>
+ * <td>The modes the device accepts, most restricted first. Case counts: {@code Normal} and {@code normal} are
+ * two modes.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code modeDraws}</td>
+ * <td>mode consumer</td>
+ * <td>comma-separated {@code name=power} pairs, as in {@code normal=800, forced=2400}</td>
+ * <td>none</td>
+ * <td>Each name must be one of {@code modes}, written the same way, case included. A draw is not
+ * negative. A name given twice keeps its last draw.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code runtime}</td>
+ * <td>batch consumer</td>
+ * <td>duration, above zero</td>
+ * <td>required</td>
+ * <td>The wall-clock length of the program.</td>
+ * </tr>
+ * <tr>
+ * <td>{@code shape}</td>
+ * <td>batch consumer</td>
+ * <td>comma-separated numbers</td>
+ * <td>none, the program draws {@code ratedPower} throughout</td>
+ * <td>The draw as fractions of {@code ratedPower}, evenly spaced across {@code runtime}, none negative and not
+ * all zero. {@code ratedPower} times the highest fraction must be a finite number of watts.</td>
+ * </tr>
+ * </table>
+ * <p>
+ * The rules say what a value declares. This bundle only reads the values into the participant model and acts on none
+ * of them.
  *
  * @author Stamate Viorel - Initial contribution
  */
@@ -185,7 +467,8 @@ public final class EnergyMetadataParser {
                     "a provider with a control item needs " + KEY_MIN + " and " + KEY_MAX);
         }
         if (controlItemName == null && (minPower != null || maxPower != null)) {
-            warnings.add(KEY_MIN + " and " + KEY_MAX + " do nothing without a " + KEY_CONTROL + " item");
+            warnings.add(
+                    KEY_MIN + " and " + KEY_MAX + " take no effect on a setpoint without a " + KEY_CONTROL + " item");
         }
         String returnMeterItemName = text(configuration, KEY_RETURN_METER);
         if (returnMeterItemName != null && role.isProduction()) {
@@ -242,6 +525,7 @@ public final class EnergyMetadataParser {
                 duration(configuration, KEY_MAX_AGE), text(configuration, KEY_METER), chargeMode, modeItem);
     }
 
+    /** Reads the charge mode, which only some profile classes apply. */
     private static ChargeMode chargeMode(PowerProfile.Kind kind, Map<String, Object> configuration,
             List<String> warnings) throws EnergyMetadataParseException {
         String declared = text(configuration, KEY_CHARGE_MODE);
@@ -564,6 +848,7 @@ public final class EnergyMetadataParser {
         return quantity == null ? null : asPower(quantity, key);
     }
 
+    /** Reads an energy, which must carry its own unit: a bare number is refused. */
     private static @Nullable QuantityType<Energy> energy(Map<String, Object> configuration, String key)
             throws EnergyMetadataParseException {
         String text = text(configuration, key);

@@ -41,27 +41,31 @@ public sealed interface EnergyParticipant permits EnergyProvider, EnergyConsumer
 
     /**
      * Returns the priority of this participant on the one site-wide scale, where a numerically lower value is the
-     * better priority - served first when available power cannot serve everyone, and winning when two decisions
-     * conflict.
+     * better priority.
      */
     int priority();
 
-    /** Returns the actuation sink this participant's decisions are written through, overriding the site-wide one. */
+    /** Returns the id of the sink that carries commands to this participant, or {@code null} if it declares none. */
     @Nullable
     String sinkId();
 
     /**
-     * Returns how long a command to this participant may go unacknowledged before it lapses and the engine resumes
-     * control of it, overriding the engine's own default for this participant alone.
+     * Returns the time within which this participant is declared to acknowledge a command, or {@code null} if it
+     * declares no window.
      */
     @Nullable
     Duration ackWindow();
 
-    /** Returns how far a reported value may sit from the commanded one and still acknowledge it. */
+    /**
+     * Returns the largest difference between a reported and a commanded value that is declared to count as an
+     * acknowledgement, or {@code null} when only an exact match counts.
+     */
     @Nullable
     QuantityType<?> ackTolerance();
 
-    /** Returns how old a reading from this participant may be before the engine treats it as stale. */
+    /**
+     * Returns the age beyond which a reading from this participant is declared out of date, or {@code null} if none.
+     */
     @Nullable
     Duration maxReadingAge();
 }

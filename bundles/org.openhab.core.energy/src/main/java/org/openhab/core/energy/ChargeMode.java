@@ -19,9 +19,7 @@ import java.util.Optional;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
- * How eagerly the engine runs a consumer, chosen by the user and switchable at runtime through an Item. The electrical
- * limits of the site apply in every mode: a mode widens or narrows what the planner asks for, never what the fuse
- * allows.
+ * How the user wants a consumer to be run, declared once or switchable at runtime through an Item.
  *
  * @author Stamate Viorel - Initial contribution
  * @since 5.4.0
@@ -29,19 +27,19 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 @NonNullByDefault
 public enum ChargeMode {
 
-    /** The planner decides: surplus, declared demand and deadline, as for a consumer that declares no mode. */
+    /** No preference: the same as declaring no mode, so the profile, demand and deadline stand on their own. */
     AUTO,
 
-    /** Never run the consumer; a running one is stopped. */
+    /** The consumer is not to run. */
     OFF,
 
-    /** Run on spare solar only: below the minimum the consumer stops, whatever the profile says. */
+    /** Run on spare solar only: below the minimum the consumer is not to run, whatever the profile says. */
     SURPLUS,
 
-    /** Always run at the minimum and add spare solar on top: the consumer never pauses. */
+    /** Run at the minimum at least and add spare solar on top: the consumer is not to pause. */
     MINSURPLUS,
 
-    /** Run at the maximum the electrical limits allow, whatever the surplus. */
+    /** Run at the maximum, whatever the surplus. */
     FAST;
 
     /**

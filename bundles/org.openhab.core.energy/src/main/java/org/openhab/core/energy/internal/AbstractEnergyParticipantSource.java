@@ -69,7 +69,7 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
     private boolean announcing;
 
     /**
-     * Creates a source registering at the OSGi default {@code service.ranking} of zero.
+     * Creates a source that states a ranking of zero.
      *
      * @param sourceId the stable id of the source
      * @param origin the origin every declaration of this source carries

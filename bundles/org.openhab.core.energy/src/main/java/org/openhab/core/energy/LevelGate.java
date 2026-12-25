@@ -17,7 +17,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 /**
  * The "run at level &ge; N" coupling between a Simple consumer and the shared site {@link EnergyLevel} signal.
  *
- * @param minimumLevel the lowest site level at which the engine may run the consumer
+ * @param minimumLevel the lowest site level at which the consumer may run
  *
  * @author Stamate Viorel - Initial contribution
  * @since 5.4.0
@@ -27,13 +27,13 @@ public record LevelGate(EnergyLevel minimumLevel) {
 
     private static final LevelGate ALWAYS = new LevelGate(EnergyLevel.BLOCKED);
 
-    /** Returns the gate that permits engine-initiated operation at any site level. */
+    /** Returns the gate that permits operation at any site level. */
     public static LevelGate always() {
         return ALWAYS;
     }
 
     /**
-     * Returns the gate that permits engine-initiated operation from the given level upwards.
+     * Returns the gate that permits operation from the given level upwards.
      *
      * @param minimumLevel the lowest site level at which the consumer may run
      */
@@ -41,7 +41,7 @@ public record LevelGate(EnergyLevel minimumLevel) {
         return new LevelGate(minimumLevel);
     }
 
-    /** Tests whether this gate permits engine-initiated operation at the given site level. */
+    /** Tests whether this gate permits operation at the given site level. */
     public boolean permits(EnergyLevel currentLevel) {
         return currentLevel.atLeast(minimumLevel);
     }

@@ -48,8 +48,8 @@ public interface EnergyParticipantSource extends Provider<ParticipantDeclaration
 
     /**
      * Returns the ranking this source states for its declarations, which breaks ties between two contributed statements
-     * about one participant. The registry does not read the {@code service.ranking} of the registration, so keep the
-     * two equal.
+     * about one participant. The registry orders by this ranking and does not read the OSGi {@code service.ranking}
+     * property of the registration, so keep the two equal.
      */
     default int getServiceRanking() {
         return 0;

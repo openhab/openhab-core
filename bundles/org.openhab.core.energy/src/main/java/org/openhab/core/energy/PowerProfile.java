@@ -19,7 +19,7 @@ import java.util.Optional;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
- * The control surface of an {@link EnergyConsumer}: how the engine is allowed to steer it.
+ * The control surface of an {@link EnergyConsumer}: how it can be controlled.
  *
  * @author Stamate Viorel - Initial contribution
  * @since 5.4.0

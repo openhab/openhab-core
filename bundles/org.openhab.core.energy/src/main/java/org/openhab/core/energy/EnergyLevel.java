@@ -24,16 +24,16 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 @NonNullByDefault
 public enum EnergyLevel {
 
-    /** The most restrictive level: the most expensive slots of the price schedule. */
+    /** The most restrictive level: energy is at its most expensive or scarcest. */
     BLOCKED(0),
 
-    /** The neutral level: neither expensive nor cheap, and no live surplus. */
+    /** The neutral level: energy is neither expensive nor cheap, and there is no surplus. */
     NORMAL(1),
 
-    /** The "low price" level: cheap slots of the price schedule, or a moderate live surplus. */
+    /** The "low price" level: energy is cheap, or there is a moderate surplus. */
     ENCOURAGED(2),
 
-    /** The most permissive level: the cheapest slots of the price schedule, or a large live surplus. */
+    /** The most permissive level: energy is at its cheapest, or there is a large surplus. */
     OVERCAPACITY(3);
 
     private final int code;

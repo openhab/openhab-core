@@ -30,7 +30,8 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 public sealed interface Deadline permits Deadline.At, Deadline.Daily {
 
     /**
-     * Resolves this deadline to the next absolute instant at or after the given reference moment.
+     * Resolves this deadline to an absolute instant. A daily deadline resolves to its next occurrence at or after the
+     * reference moment; a one-off deadline resolves to its fixed instant, which may lie before the reference.
      *
      * @param reference the moment to resolve against, carrying the site's time zone
      * @return the absolute deadline instant

@@ -23,8 +23,8 @@ import org.openhab.core.energy.EnergyParticipant;
  * @param sourceId the id of the {@link EnergyParticipantSource} that made this statement
  * @param participant the declared participant
  * @param origin whether the statement is a user's own or a contribution made on their behalf
- * @param serviceRanking the {@code service.ranking} of the declaring source, breaking ties between two contributed
- *            statements about one participant
+ * @param serviceRanking the ranking the declaring source states ({@link EnergyParticipantSource#getServiceRanking()}),
+ *            breaking ties between two contributed statements about one participant
  *
  * @author Stamate Viorel - Initial contribution
  * @since 5.4.0
@@ -46,7 +46,7 @@ public record ParticipantDeclaration(String sourceId, EnergyParticipant particip
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException("sourceId must not be blank");
         }
-        // A colon at the end of a source id would let two different pairs of ids give the same UID.
+        // With no colon in a source id, the first "::" of a UID always ends the source id.
         if (trimmed.indexOf(':') >= 0) {
             throw new IllegalArgumentException("sourceId must not contain ':' but was " + trimmed);
         }
@@ -54,7 +54,7 @@ public record ParticipantDeclaration(String sourceId, EnergyParticipant particip
     }
 
     /**
-     * Creates a declaration by a source that registers at the default {@code service.ranking} of zero.
+     * Creates a declaration by a source that states a ranking of zero.
      *
      * @param sourceId the id of the source that made this statement
      * @param participant the declared participant

@@ -53,8 +53,9 @@ public class EnergyParticipantRegistryImpl extends
     private final Logger logger = LoggerFactory.getLogger(EnergyParticipantRegistryImpl.class);
 
     /**
-     * The fixed precedence chain: the more authoritative origin first, then the higher {@code service.ranking}, then
-     * the source id so that the order is total and stateless.
+     * The fixed precedence chain: the more authoritative origin first, then the higher ranking the source states
+     * ({@link EnergyParticipantSource#getServiceRanking()}), then the source id so that the order is total and
+     * stateless. The OSGi {@code service.ranking} property is not read.
      */
     private static final Comparator<ParticipantDeclaration> BY_AUTHORITY = Comparator
             .comparingInt((ParticipantDeclaration declaration) -> declaration.origin().rank()).reversed()

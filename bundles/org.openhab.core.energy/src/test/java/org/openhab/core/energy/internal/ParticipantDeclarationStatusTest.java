@@ -58,7 +58,7 @@ public class ParticipantDeclarationStatusTest {
     }
 
     @Test
-    public void bothMessagesNameTheItemAndTheReasonAndARefusalSaysTheDeviceIsUnmanaged() throws IOException {
+    public void bothMessagesNameTheItemAndTheReasonAndARefusalSaysTheDeclarationIsNotUsed() throws IOException {
         Properties messages = new Properties();
         try (InputStream in = Objects.requireNonNull(
                 ParticipantDeclarationStatusTest.class.getResourceAsStream("/OH-INF/i18n/energy.properties"))) {
@@ -74,7 +74,7 @@ public class ParticipantDeclarationStatusTest {
                 Locale.ENGLISH).format(arguments);
 
         assertThat(refused, allOf(containsString("Item Boiler_Switch"), containsString("unknown profile 'unicycle'"),
-                containsString("stays unmanaged")));
+                containsString("is not used")));
         assertThat(warned, allOf(containsString("Item Boiler_Switch"), containsString("unknown profile 'unicycle'")));
     }
 }

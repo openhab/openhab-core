@@ -34,24 +34,26 @@ import org.openhab.core.library.unit.Units;
  * components may grow. Of the optional components only {@code ackWindow} and {@code ackTolerance} need the
  * constructor.
  *
- * @param id the stable participant id, defaulting to the name of the Item carrying the declaration
+ * @param id the stable participant id
  * @param itemName the Item holding the live power reading
  * @param role the role this provider plays
  * @param controlItemName the Item accepting a setpoint, or {@code null} if the provider is not controllable
- * @param minPower the lowest setpoint the provider accepts, or {@code null} if the provider is not controllable
- * @param maxPower the highest setpoint the provider accepts, or {@code null} if the provider is not controllable
+ * @param minPower the lowest setpoint the provider accepts, or {@code null} if none is declared; without a control Item
+ *            it is still checked, and it takes no effect on a setpoint
+ * @param maxPower the highest setpoint the provider accepts, or {@code null} if none is declared; without a control
+ *            Item it is still checked, and it takes no effect on a setpoint
  * @param socItemName the Item holding the state of charge, or {@code null} if the provider has no storage
  * @param priority the priority of this provider on the consumer scale, lower is better
  * @param invert whether the device counts its readings and setpoints the opposite way round to the signs above
  * @param phaseItemNames the reading Item per phase index, empty when the provider reads only an aggregate
- * @param sinkId the actuation sink this provider's setpoints are written through, or {@code null} for the site-wide one
- * @param ackWindow how long a setpoint sent to this provider may go unacknowledged before it lapses, or {@code null} to
- *            use the engine's default
- * @param ackTolerance how far the reported value may sit from the commanded one and still acknowledge it, not
- *            negative, or {@code null} to require an exact match; its dimension is not checked
- * @param maxReadingAge how old this provider's reading may be before it counts as stale, or {@code null} when it
- *            declares no age; {@code UNDEF}, {@code NULL} and unreadable states
- *            count as stale either way
+ * @param sinkId the id of the sink that carries setpoints to this provider, or {@code null} if none is declared
+ * @param ackWindow the time within which this provider is declared to acknowledge a setpoint, or {@code null} if none
+ *            is declared
+ * @param ackTolerance the largest difference between a reported and a commanded value that is declared to count as an
+ *            acknowledgement, not negative, or {@code null} when only an exact match counts; its dimension is not
+ *            checked
+ * @param maxReadingAge the age beyond which this provider's reading is declared out of date, or {@code null} if none
+ *            is declared
  * @param meterItemName the Item holding a cumulative energy counter, or {@code null}: what a grid imported, a PV
  *            produced, a battery charged
  * @param returnMeterItemName the Item holding the opposite cumulative counter, or {@code null}: what a grid exported,
@@ -214,7 +216,7 @@ public record EnergyProvider(String id, String itemName, ProviderRole role, @Nul
                 invert, readings, sinkId, ackWindow, ackTolerance, maxReadingAge, meterItemName, returnMeterItemName);
     }
 
-    /** Returns a copy whose setpoints are written through the named actuation sink rather than the site-wide one. */
+    /** Returns a copy whose setpoints are carried by the named sink. */
     public EnergyProvider withSink(String declaredSinkId) {
         return new EnergyProvider(id, itemName, role, controlItemName, minPower, maxPower, socItemName, priority,
                 invert, phaseItemNames, declaredSinkId, ackWindow, ackTolerance, maxReadingAge, meterItemName,
@@ -222,7 +224,7 @@ public record EnergyProvider(String id, String itemName, ProviderRole role, @Nul
     }
 
     /**
-     * Returns a copy whose reading counts as stale once it is older than the declared age.
+     * Returns a copy declaring the age beyond which a reading is out of date.
      *
      * @throws IllegalArgumentException if the age is not positive
      */
@@ -233,9 +235,8 @@ public record EnergyProvider(String id, String itemName, ProviderRole role, @Nul
     }
 
     /**
-     * Returns a copy declaring the cumulative energy counters the history is taken from instead of the integrated
-     * power: what a grid imported, a producer produced, a battery charged, and what a grid exported or a battery
-     * discharged.
+     * Returns a copy declaring the cumulative energy counters: what a grid imported, a producer produced, a battery
+     * charged, and what a grid exported or a battery discharged.
      *
      * @param meter the Item of the first counter, or {@code null} for none
      * @param returnMeter the Item of the opposite counter, or {@code null} for none
@@ -245,12 +246,12 @@ public record EnergyProvider(String id, String itemName, ProviderRole role, @Nul
                 invert, phaseItemNames, sinkId, ackWindow, ackTolerance, maxReadingAge, meter, returnMeter);
     }
 
-    /** Tests whether the engine may write a setpoint to this provider. */
+    /** Tests whether this provider accepts a setpoint, which it does when it declares a control Item. */
     public boolean isControllable() {
         return controlItemName != null;
     }
 
-    /** Tests whether this provider reports a state of charge. */
+    /** Tests whether this provider declares an Item that holds the state of charge. */
     public boolean hasStateOfCharge() {
         return socItemName != null;
     }

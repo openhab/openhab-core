@@ -26,13 +26,13 @@ import org.openhab.core.library.unit.Units;
 /**
  * A consumer that takes a continuous setpoint between a minimum and a maximum - an EV charger being the archetype.
  * <p>
- * What happens when the surplus offered to it falls below its minimum is the owner's choice, {@link BelowMinimum}:
- * the device is either stopped or held at its minimum and the difference drawn
- * from the grid.
+ * The owner declares with {@link BelowMinimum} what is wanted while the surplus offered to the device is below its
+ * minimum: that the device is stopped, or that it is held at its minimum and the
+ * difference drawn from the grid.
  *
  * @param min the lowest setpoint the device accepts while running, in watts or amperes
  * @param max the highest setpoint the device accepts, in the same dimension as {@code min}
- * @param belowMinimum what is done while the surplus offered to the device stays below {@code min}
+ * @param belowMinimum what the owner wants while the surplus offered to the device stays below {@code min}
  *
  * @author Stamate Viorel - Initial contribution
  * @since 5.4.0
@@ -42,19 +42,19 @@ public record ControllableProfile(QuantityType<?> min, QuantityType<?> max,
         BelowMinimum belowMinimum) implements PowerProfile {
 
     /**
-     * What a setpoint consumer does while the surplus offered to it stays below its minimum.
+     * What the owner of a setpoint consumer wants while the surplus offered to it stays below its minimum.
      *
      * @author Stamate Viorel - Initial contribution
      */
     public enum BelowMinimum {
 
         /**
-         * Solar only: the device is stopped, and started again once the surplus covers its minimum.
+         * Solar only: the device is not to run on less than a surplus that covers its minimum.
          */
         STOP,
 
         /**
-         * Minimum plus solar: the minimum is a floor, and the device keeps running on grid power below it.
+         * Minimum plus solar: the minimum is a floor, and below it the device is to keep running on grid power.
          */
         HOLD;
 
@@ -109,7 +109,7 @@ public record ControllableProfile(QuantityType<?> min, QuantityType<?> max,
     /**
      * Returns a copy of this profile with another choice below the minimum.
      *
-     * @param choice what is done while the surplus stays below the minimum
+     * @param choice what the owner wants while the surplus stays below the minimum
      * @return the copy
      */
     public ControllableProfile withBelowMinimum(BelowMinimum choice) {
@@ -117,7 +117,7 @@ public record ControllableProfile(QuantityType<?> min, QuantityType<?> max,
     }
 
     /**
-     * Tests whether the device is stopped, rather than held at its minimum, while the surplus is short.
+     * Tests whether the owner wants the device stopped, rather than held at its minimum, while the surplus is short.
      *
      * @return {@code true} for {@link BelowMinimum#STOP}
      */

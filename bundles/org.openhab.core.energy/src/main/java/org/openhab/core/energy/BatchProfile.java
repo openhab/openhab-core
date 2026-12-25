@@ -86,8 +86,7 @@ public record BatchProfile(QuantityType<Power> ratedPower, Duration runtime,
     }
 
     /**
-     * Returns the power figure the electrical-limit floor books while admitting this program: rated power scaled by the
-     * curve's peak, which is the worst moment the site has to carry.
+     * Returns the highest power the program draws: rated power scaled by the curve's peak.
      */
     public QuantityType<Power> admissionPower() {
         return new QuantityType<>(ModelChecks.toDouble(ratedPower, Units.WATT, "ratedPower") * peakFraction(),

@@ -251,7 +251,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         List<String> warnings = new ArrayList<>(parsed.warnings());
         if (blocker != null) {
             warnings.add("id '" + parsed.participant().id() + "' is claimed by item '" + blocker
-                    + "' too, whose declaration cannot be read and goes first; the device stays unmanaged");
+                    + "' too, whose declaration cannot be read and goes first; this declaration is not used");
         }
         if (!owner.equals(itemName)) {
             warnings.add("id '" + parsed.participant().id() + "' is declared by item '" + owner
