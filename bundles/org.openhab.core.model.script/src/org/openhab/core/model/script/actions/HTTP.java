@@ -14,10 +14,13 @@ package org.openhab.core.model.script.actions;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Properties;
 
+import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.http.HttpMethod;
 import org.openhab.core.io.net.http.HttpUtil;
 import org.openhab.core.items.Item;
@@ -367,7 +370,8 @@ public class HTTP {
         try {
             return HttpUtil.executeUrl(method, url, timeout);
         } catch (IOException e) {
-            logger.error("Fatal transport error: {}", e.getMessage());
+            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
+                    e.getMessage());
         }
         return null;
     }
@@ -380,7 +384,8 @@ public class HTTP {
             }
             return HttpUtil.executeUrl(method, url, headerProperties, null, null, timeout);
         } catch (IOException e) {
-            logger.error("Fatal transport error: {}", e.getMessage());
+            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
+                    e.getMessage());
         }
         return null;
     }
@@ -392,7 +397,8 @@ public class HTTP {
                     : null;
             return HttpUtil.executeUrl(method, url, contentStream, contentType, timeout);
         } catch (IOException e) {
-            logger.error("Fatal transport error: {}", e.getMessage());
+            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
+                    e.getMessage());
         }
         return null;
     }
@@ -409,8 +415,57 @@ public class HTTP {
                     : null;
             return HttpUtil.executeUrl(method, url, headerProperties, contentStream, contentType, timeout);
         } catch (IOException e) {
-            logger.error("Fatal transport error: {}", e.getMessage());
+            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
+                    e.getMessage());
         }
         return null;
+    }
+
+    static String urlForLogging(@Nullable String url) {
+        if (url == null) {
+            return "[null URL]";
+        }
+        try {
+            URI uri = new URI(url);
+            if (uri.getHost() == null) {
+                return "[URL has no valid host: " + sanitizeRawUrl(uri.toString()) + "]";
+            }
+            String authority = uri.getRawAuthority();
+            if (uri.getRawUserInfo() != null) {
+                authority = "***@" + authority.substring(authority.lastIndexOf('@') + 1);
+            }
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme() + ":";
+            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+            return new URI(scheme + "//" + authority + path).toString();
+        } catch (URISyntaxException e) {
+            return "[malformed URL: " + sanitizeRawUrl(url) + " (" + e.getReason() + ")]";
+        }
+    }
+
+    private static String sanitizeRawUrl(String url) {
+        int end = url.length();
+        int queryStart = url.indexOf('?');
+        int fragmentStart = url.indexOf('#');
+        if (queryStart >= 0) {
+            end = Math.min(end, queryStart);
+        }
+        if (fragmentStart >= 0) {
+            end = Math.min(end, fragmentStart);
+        }
+        String safeUrl = url.substring(0, end);
+
+        int schemeSeparator = safeUrl.indexOf("://");
+        int authorityStart = schemeSeparator >= 0 ? schemeSeparator + 3 : safeUrl.startsWith("//") ? 2 : -1;
+        if (authorityStart >= 0) {
+            int authorityEnd = safeUrl.indexOf('/', authorityStart);
+            if (authorityEnd < 0) {
+                authorityEnd = safeUrl.length();
+            }
+            int userInfoEnd = safeUrl.lastIndexOf('@', authorityEnd);
+            if (userInfoEnd >= authorityStart) {
+                safeUrl = safeUrl.substring(0, authorityStart) + "***@" + safeUrl.substring(userInfoEnd + 1);
+            }
+        }
+        return safeUrl.replaceAll("[\\p{Cntrl}]", "?");
     }
 }
