@@ -142,7 +142,7 @@ public class BundleInfoReader {
         Path modulePath = ohinfPath.resolve("automation").resolve("moduletypes");
         if (Files.exists(modulePath)) {
             try (Stream<Path> files = Files.walk(modulePath)) {
-                List<JsonObject> moduleTypes = files.filter(isJsonFile).flatMap(this::readJsonElementsFromFile)
+                List<JsonObject> moduleTypes = files.filter(isJsonFile).flatMap(this::readModuleTypesFromFile)
                         .map(JsonElement::getAsJsonObject).toList();
                 if (!moduleTypes.isEmpty()) {
                     bundleInfo.setModuleTypesJson(moduleTypes);
@@ -155,7 +155,7 @@ public class BundleInfoReader {
         Path template = ohinfPath.resolve("automation").resolve("templates");
         if (Files.exists(template)) {
             try (Stream<Path> files = Files.walk(template)) {
-                List<JsonObject> ruleTemplates = files.filter(isJsonFile).flatMap(this::readJsonElementsFromFile)
+                List<JsonObject> ruleTemplates = files.filter(isJsonFile).flatMap(this::readRuleTemplatesFromFile)
                         .map(JsonElement::getAsJsonObject).toList();
                 if (!ruleTemplates.isEmpty()) {
                     bundleInfo.setRuleTemplateJson(ruleTemplates);
@@ -164,16 +164,41 @@ public class BundleInfoReader {
         }
     }
 
-    private Stream<JsonElement> readJsonElementsFromFile(Path path) {
-        try {
-            JsonElement element = JsonParser.parseString(Files.readString(path));
-            if (element.isJsonObject()) {
-                return element.getAsJsonObject().entrySet().stream().map(Map.Entry::getValue)
-                        .filter(JsonElement::isJsonArray)
-                        .flatMap(a -> StreamSupport.stream(a.getAsJsonArray().spliterator(), false));
-            }
-        } catch (IOException ignored) {
+    private Stream<JsonElement> readModuleTypesFromFile(Path path) {
+        JsonElement element = readJsonFile(path);
+        if (element.isJsonObject()) {
+            return element.getAsJsonObject().entrySet().stream().map(Map.Entry::getValue)
+                    .filter(JsonElement::isJsonArray).flatMap(this::streamArray);
         }
-        return Stream.of(JsonNull.INSTANCE);
+        log.warn("Expected a JSON object with module types in: " + path);
+        return Stream.of();
+    }
+
+    /**
+     * Rule template files contain either a single template or an array of templates.
+     */
+    private Stream<JsonElement> readRuleTemplatesFromFile(Path path) {
+        JsonElement element = readJsonFile(path);
+        if (element.isJsonArray()) {
+            return streamArray(element);
+        } else if (element.isJsonObject()) {
+            return Stream.of(element);
+        }
+        log.warn("Expected a JSON object or array with rule templates in: " + path);
+        return Stream.of();
+    }
+
+    private Stream<JsonElement> streamArray(JsonElement array) {
+        return StreamSupport.stream(array.getAsJsonArray().spliterator(), false);
+    }
+
+    private JsonElement readJsonFile(Path path) {
+        log.info("Reading: " + path);
+        try {
+            return JsonParser.parseString(Files.readString(path));
+        } catch (IOException e) {
+            log.warn("Exception while reading JSON from: " + path, e);
+            return JsonNull.INSTANCE;
+        }
     }
 }

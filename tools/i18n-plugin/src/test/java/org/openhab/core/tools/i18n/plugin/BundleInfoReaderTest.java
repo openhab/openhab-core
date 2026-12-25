@@ -16,11 +16,14 @@ import static org.hamcrest.CoreMatchers.*;
 import static org.hamcrest.MatcherAssert.assertThat;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.apache.maven.plugin.logging.SystemStreamLog;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.openhab.core.addon.internal.xml.AddonInfoXmlResult;
 
 /**
@@ -81,5 +84,30 @@ public class BundleInfoReaderTest {
         assertThat(bundleInfo.getThingTypesXml().size(), is(0));
         assertThat(bundleInfo.getModuleTypesJson().size(), is(0));
         assertThat(bundleInfo.getRuleTemplateJson().size(), is(0));
+    }
+
+    @Test
+    public void readRuleTemplateArray(@TempDir Path ohinfPath) throws IOException {
+        assertThat(readRuleTemplateUids(ohinfPath, """
+                [
+                    { "uid": "template1", "tags": ["tag"], "triggers": [{ "id": "1" }] },
+                    { "uid": "template2" }
+                ]
+                """), is(List.of("template1", "template2")));
+    }
+
+    @Test
+    public void readSingleRuleTemplate(@TempDir Path ohinfPath) throws IOException {
+        assertThat(readRuleTemplateUids(ohinfPath, """
+                { "uid": "template1", "tags": ["tag"], "triggers": [{ "id": "1" }] }
+                """), is(List.of("template1")));
+    }
+
+    private List<String> readRuleTemplateUids(Path ohinfPath, String json) throws IOException {
+        Path templates = Files.createDirectories(ohinfPath.resolve("automation").resolve("templates"));
+        Files.writeString(templates.resolve("templates.json"), json);
+
+        BundleInfo bundleInfo = new BundleInfoReader(new SystemStreamLog()).readBundleInfo(ohinfPath);
+        return bundleInfo.getRuleTemplateJson().stream().map(template -> template.get("uid").getAsString()).toList();
     }
 }
