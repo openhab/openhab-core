@@ -26,6 +26,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.voice.dialog.DialogContext;
+import org.openhab.core.voice.dialog.DialogListener;
 import org.openhab.core.voice.dialog.trigger.DTErrorEvent;
 import org.openhab.core.voice.dialog.trigger.DTEvent;
 import org.openhab.core.voice.dialog.trigger.DTException;
@@ -146,7 +147,7 @@ public class DialogProcessor {
     private final InterpretationService interpretationService;
     private final SpeechSynthesizer speechSynthesizer;
     private final VoiceI18nProvider i18nProvider;
-    private final DialogEventListener eventListener;
+    private final DialogCoordinator coordinator;
     private final ScheduledExecutorService scheduler;
     private final Executor dialogExecutor;
 
@@ -268,7 +269,7 @@ public class DialogProcessor {
                             logger.debug("Recognition session was cancelled before interpretation, discarding result");
                             return;
                         }
-                        eventListener.onBeforeDialogInterpretation(dialogContext);
+                        coordinator.onBeforeDialogInterpretation(dialogContext);
 
                         String answer;
                         boolean interpreted = true;
@@ -286,7 +287,7 @@ public class DialogProcessor {
                             return;
                         }
                         // so background talk doesn't keep the follow-up going
-                        if (interpreted && triggerStarted && eventListener.shouldListenForFollowUp(dialogContext)
+                        if (interpreted && triggerStarted && coordinator.shouldListenForFollowUp(dialogContext)
                                 && hasFollowUpLeft(followUps)) {
                             sayThenListenForFollowUp(this, answer);
                             followUp = true;
@@ -321,7 +322,7 @@ public class DialogProcessor {
                         audioDriver.stopRecognition(this);
                         feedbackService.setListening(false);
                         // a follow-up normally ends by hearing nothing, so stay quiet
-                        if (!isFollowUp() && eventListener.shouldSpeakRecognitionErrors(dialogContext)
+                        if (!isFollowUp() && coordinator.shouldSpeakRecognitionErrors(dialogContext)
                                 && transitionSession(this, DialogState.SPEAKING)) {
                             say(message);
                         }
@@ -345,15 +346,15 @@ public class DialogProcessor {
 
     public DialogProcessor(DialogContext context, DialogAudioDriver audioDriver, DialogFeedbackService feedbackService,
             InterpretationService interpretationService, SpeechSynthesizer speechSynthesizer,
-            VoiceI18nProvider i18nProvider, DialogEventListener eventListener) {
-        this(context, audioDriver, feedbackService, interpretationService, speechSynthesizer, i18nProvider,
-                eventListener, ThreadPoolManager.getScheduledPool(ThreadPoolManager.THREAD_POOL_NAME_COMMON),
+            VoiceI18nProvider i18nProvider, DialogCoordinator coordinator) {
+        this(context, audioDriver, feedbackService, interpretationService, speechSynthesizer, i18nProvider, coordinator,
+                ThreadPoolManager.getScheduledPool(ThreadPoolManager.THREAD_POOL_NAME_COMMON),
                 ThreadPoolManager.getPool("voice-dialog"));
     }
 
     DialogProcessor(DialogContext context, DialogAudioDriver audioDriver, DialogFeedbackService feedbackService,
             InterpretationService interpretationService, SpeechSynthesizer speechSynthesizer,
-            VoiceI18nProvider i18nProvider, DialogEventListener eventListener, ScheduledExecutorService scheduler,
+            VoiceI18nProvider i18nProvider, DialogCoordinator coordinator, ScheduledExecutorService scheduler,
             Executor dialogExecutor) {
         this.scheduler = scheduler;
         this.dialogExecutor = dialogExecutor;
@@ -363,7 +364,7 @@ public class DialogProcessor {
         this.interpretationService = interpretationService;
         this.speechSynthesizer = speechSynthesizer;
         this.i18nProvider = i18nProvider;
-        this.eventListener = eventListener;
+        this.coordinator = coordinator;
     }
 
     /**
@@ -427,11 +428,11 @@ public class DialogProcessor {
                 return;
             }
         }
-        if (!eventListener.onAcquireGroup(dialogContext)) {
+        if (!coordinator.onAcquireGroup(dialogContext)) {
             logger.warn("Ignoring dialog start event, dialog group '{}' running", dialogContext.dialogGroup());
             // the client that sent the trigger is waiting for a reply
             if (!stopped && state == DialogState.WAITING_FOR_TRIGGER) {
-                audioDriver.notifyTriggerIdle();
+                notifyIdle();
             }
             return;
         }
@@ -514,7 +515,7 @@ public class DialogProcessor {
         } finally {
             releaseGroup();
             if (requested) {
-                eventListener.onDialogStopped(dialogContext);
+                coordinator.onDialogStopped(dialogContext);
             }
         }
     }
@@ -547,6 +548,9 @@ public class DialogProcessor {
         }
     }
 
+    /**
+     * Finishes the current dialog turn, unless the session is no longer current.
+     */
     private void finishDialog(RecognitionSession session) {
         boolean notifyStopped = false;
         synchronized (stateLock) {
@@ -564,10 +568,18 @@ public class DialogProcessor {
         }
         releaseGroup();
         if (notifyStopped) {
-            eventListener.onDialogStopped(dialogContext);
+            coordinator.onDialogStopped(dialogContext);
+            notifyIdle();
         } else if (state == DialogState.WAITING_FOR_TRIGGER) {
             // after releasing the group, so a trigger sent in response can start a new interaction
-            audioDriver.notifyTriggerIdle();
+            notifyIdle();
+        }
+    }
+
+    private void notifyIdle() {
+        DialogListener listener = dialogContext.listener();
+        if (listener != null) {
+            listener.onIdle();
         }
     }
 
@@ -576,7 +588,7 @@ public class DialogProcessor {
      */
     private void releaseGroup() {
         if (groupAcquired.compareAndSet(true, false)) {
-            eventListener.onReleaseGroup(dialogContext);
+            coordinator.onReleaseGroup(dialogContext);
         }
     }
 
@@ -615,7 +627,7 @@ public class DialogProcessor {
     }
 
     private boolean hasFollowUpLeft(int followUps) {
-        int limit = eventListener.getFollowUpLimit(dialogContext);
+        int limit = coordinator.getFollowUpLimit(dialogContext);
         // 0 means no limit
         return limit <= 0 || followUps < limit;
     }
@@ -740,7 +752,20 @@ public class DialogProcessor {
                 && Objects.equals(dialogContext.listeningItem(), dialogProcessor.dialogContext.listeningItem());
     }
 
-    public interface DialogEventListener {
+    /**
+     * Connects a {@link DialogProcessor} to what it shares with other dialogs.
+     * <p>
+     * A processor runs a single dialog and knows nothing about the others. It asks the coordinator for the dialog
+     * group, so
+     * that only one dialog in a group is active at a time, and for the current voice settings. It also tells the
+     * coordinator
+     * when it starts interpreting and when the dialog has stopped.
+     * <p>
+     * One coordinator serves all dialogs, so its methods can be called from several threads at the same time.
+     * Clients that want to listen for state changes and events to their dialog should use {@link DialogListener}
+     * instead.
+     */
+    public interface DialogCoordinator {
         /**
          * Attempts to acquire the dialog group for the dialog interaction.
          *

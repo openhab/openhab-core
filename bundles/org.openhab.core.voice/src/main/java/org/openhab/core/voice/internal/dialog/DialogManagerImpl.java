@@ -76,7 +76,7 @@ import org.slf4j.LoggerFactory;
  */
 @Component(service = DialogManager.class, configurationPid = VoiceConfigurationConstants.CONFIGURATION_PID)
 @NonNullByDefault
-public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogEventListener {
+public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogCoordinator {
 
     private final Logger logger = LoggerFactory.getLogger(DialogManagerImpl.class);
 
