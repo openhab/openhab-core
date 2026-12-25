@@ -21,7 +21,9 @@ import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -94,6 +96,16 @@ public class ConfigParserTest extends JavaTest {
     @SuppressWarnings("unused")
     private static Stream<TestParameter<?>> valueAsTest() {
         return TEST_PARAMETERS.stream();
+    }
+
+    @BeforeEach
+    public void setup() {
+        setupInterceptedLogger(ConfigParser.class, LogLevel.TRACE);
+    }
+
+    @AfterEach
+    public void tearDown() {
+        stopInterceptedLogger(ConfigParser.class);
     }
 
     @ParameterizedTest
@@ -203,8 +215,6 @@ public class ConfigParserTest extends JavaTest {
 
     @Test
     public void configurationAsClassDoesNotLogValueTest() {
-        setupInterceptedLogger(ConfigParser.class, LogLevel.TRACE);
-
         ConfigParser.configurationAs(Map.of("password", "secret"), TestClass.class);
 
         assertLogMessage(ConfigParser.class, LogLevel.TRACE,
@@ -213,8 +223,6 @@ public class ConfigParserTest extends JavaTest {
 
     @Test
     public void configurationAsRecordDoesNotLogValueTest() {
-        setupInterceptedLogger(ConfigParser.class, LogLevel.TRACE);
-
         ConfigParser.configurationAs(Map.of("first", "secret"), TestRecord.class);
 
         assertLogMessage(ConfigParser.class, LogLevel.TRACE,
@@ -223,8 +231,6 @@ public class ConfigParserTest extends JavaTest {
 
     @Test
     public void valueAsDoesNotLogUnparsableValueTest() {
-        setupInterceptedLogger(ConfigParser.class, LogLevel.WARN);
-
         Assertions.assertNull(ConfigParser.valueAs("secret", Integer.class));
 
         assertLogMessage(ConfigParser.class, LogLevel.WARN,
@@ -233,8 +239,6 @@ public class ConfigParserTest extends JavaTest {
 
     @Test
     public void valueAsDoesNotLogUnsupportedValueTest() {
-        setupInterceptedLogger(ConfigParser.class, LogLevel.WARN);
-
         Assertions.assertNull(ConfigParser.valueAs(1234, String.class));
 
         assertLogMessage(ConfigParser.class, LogLevel.WARN,
@@ -243,8 +247,6 @@ public class ConfigParserTest extends JavaTest {
 
     @Test
     public void unparsableListElementIsLoggedWithFieldNameTest() {
-        setupInterceptedLogger(ConfigParser.class, LogLevel.WARN);
-
         TestClass result = Objects
                 .requireNonNull(ConfigParser.configurationAs(Map.of("codes", List.of("1", "secret")), TestClass.class));
 
