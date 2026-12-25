@@ -495,7 +495,7 @@ Import-Package: \
         <plugin>
           <groupId>org.openhab.core.tools</groupId>
           <artifactId>i18n-maven-plugin</artifactId>
-          <version>5.2.3</version>
+          <version>5.3.0</version>
         </plugin>
 
         <plugin>

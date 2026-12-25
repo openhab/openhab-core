@@ -47,6 +47,8 @@
   </modules>
 
   <properties>
+    <!-- Points to a non-existing directory, so the i18n plugin skips the test resources in OH-INF -->
+    <i18n.ohinf.dir>${project.build.directory}/i18n-skip</i18n.ohinf.dir>
     <maven.deploy.skip>true</maven.deploy.skip>
     <maven.javadoc.skip>true</maven.javadoc.skip>
     <m2e.jdt.annotationpath>target/dependency</m2e.jdt.annotationpath>
