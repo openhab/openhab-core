@@ -145,22 +145,12 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         try {
             parsed = EnergyMetadataParser.parse(itemName, metadata.getValue(), metadata.getConfiguration());
         } catch (EnergyMetadataParseException e) {
-            String message = String.valueOf(e.getMessage());
-            atomically(() -> {
-                if (!active || !isCurrent(metadata)) {
-                    return;
-                }
-                parsedByItemName.remove(itemName);
-                claimsOfRefused(itemName, metadata).forEach(this::settle);
-                if (!message.equals(reportedByItemName.put(itemName, message))) {
-                    logger.warn("Energy declaration on item '{}' skipped: {}", itemName, message);
-                }
-                afterChanges(() -> {
-                    if (active) {
-                        configStatus.declarationRejected(itemName, message + " - the device stays unmanaged");
-                    }
-                });
-            });
+            refuse(itemName, metadata, String.valueOf(e.getMessage()));
+            return;
+        } catch (RuntimeException e) {
+            // Anything else the parser throws is a defect, but it refuses this one declaration only.
+            logger.debug("Reading the energy declaration on item '{}' failed", itemName, e);
+            refuse(itemName, metadata, "the declaration cannot be read: " + e);
             return;
         }
         atomically(() -> {
@@ -170,7 +160,29 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         });
     }
 
-    /** Whether the registry still holds a declaration that says what this one says. */
+    private void refuse(String itemName, Metadata metadata, String message) {
+        atomically(() -> {
+            if (!active || !isCurrent(metadata)) {
+                return;
+            }
+            parsedByItemName.remove(itemName);
+            claimsOfRefused(itemName, metadata).forEach(this::settle);
+            if (!message.equals(reportedByItemName.put(itemName, message))) {
+                logger.warn("Energy declaration on item '{}' skipped: {}", itemName, message);
+            }
+            afterChanges(() -> {
+                if (active) {
+                    configStatus.declarationRejected(itemName, message);
+                }
+            });
+        });
+    }
+
+    /**
+     * Whether the registry still holds a declaration that says what this one says. Called while this source's lock is
+     * held, it takes the registry's read lock; the registry calls its listeners only after releasing its own lock, so
+     * the two are never taken in the other order.
+     */
     private boolean isCurrent(Metadata metadata) {
         Metadata current = metadataRegistry.get(metadata.getUID());
         return current != null && current.getValue().equals(metadata.getValue())
@@ -259,7 +271,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
     /** Notes the identities a refused declaration is about, and returns every identity this changes something for. */
     private Set<String> claimsOfRefused(String itemName, Metadata metadata) {
         Set<String> identities = new TreeSet<>();
-        identities.add(EnergyMetadataParser.participantId(itemName, metadata.getConfiguration()));
+        identities.add(claimedId(itemName, metadata));
         // The id the Item had while it could be read stays claimed for this one edit only, as after a restart.
         String previousId = participantIdsByItemName.remove(itemName);
         if (previousId != null) {
@@ -271,6 +283,15 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
             affected.addAll(refusedBefore);
         }
         return affected;
+    }
+
+    /** The id a refused declaration claims, or the Item name when even the id cannot be read. */
+    private static String claimedId(String itemName, Metadata metadata) {
+        try {
+            return EnergyMetadataParser.participantId(itemName, metadata.getConfiguration());
+        } catch (RuntimeException e) {
+            return itemName;
+        }
     }
 
     private void withdrawItem(MetadataKey key) {

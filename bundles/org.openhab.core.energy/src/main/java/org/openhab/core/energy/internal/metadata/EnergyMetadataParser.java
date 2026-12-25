@@ -237,8 +237,9 @@ public final class EnergyMetadataParser {
         return new EnergyConsumer(id(itemName, configuration), itemName, profile, parseDemand(configuration),
                 priority(configuration), text(configuration, KEY_MEASURE), text(configuration, KEY_READY), handsOff,
                 phases(configuration), text(configuration, KEY_SINK), duration(configuration, KEY_ACK_WINDOW),
-                bound(configuration, KEY_ACK_TOLERANCE), duration(configuration, KEY_MAX_AGE),
-                text(configuration, KEY_METER), chargeMode, modeItem);
+                ackTolerance(configuration,
+                        profile instanceof ControllableProfile controllable ? controllable.min() : null),
+                duration(configuration, KEY_MAX_AGE), text(configuration, KEY_METER), chargeMode, modeItem);
     }
 
     private static ChargeMode chargeMode(PowerProfile.Kind kind, Map<String, Object> configuration,
@@ -607,6 +608,20 @@ public final class EnergyMetadataParser {
             throw new EnergyMetadataParseException(key + " must be a power or a current, not '" + quantity + "'");
         }
         return new QuantityType<>(watts.doubleValue(), Units.WATT);
+    }
+
+    /**
+     * Reads the acknowledgement tolerance of a consumer. A bare number is in the unit of the setpoint bound, amperes
+     * for a current setpoint; without a setpoint bound it is watts, as every other bare quantity.
+     */
+    private static @Nullable QuantityType<?> ackTolerance(Map<String, Object> configuration,
+            @Nullable QuantityType<?> setpoint) throws EnergyMetadataParseException {
+        QuantityType<?> tolerance = bound(configuration, KEY_ACK_TOLERANCE);
+        String text = text(configuration, KEY_ACK_TOLERANCE);
+        if (tolerance != null && setpoint != null && text != null && PLAIN_NUMBER.matcher(text).matches()) {
+            return new QuantityType<>(tolerance.doubleValue(), setpoint.getUnit());
+        }
+        return tolerance;
     }
 
     private static @Nullable QuantityType<?> quantity(Map<String, Object> configuration, String key)

@@ -25,6 +25,9 @@ import org.openhab.core.library.types.QuantityType;
 
 /**
  * A load the engine may steer, expressed through one of the four {@link PowerProfile} classes.
+ * <p>
+ * The factories and copy methods cover the usual shapes; prefer them to the canonical constructor, whose list of
+ * components may grow. Of the optional components only {@code maxReadingAge} needs the constructor.
  *
  * @param id the stable participant id, defaulting to the name of the Item carrying the declaration
  * @param itemName the Item the engine steers
@@ -38,8 +41,9 @@ import org.openhab.core.library.types.QuantityType;
  * @param sinkId the actuation sink this consumer's decisions are written through, or {@code null} for the site-wide one
  * @param ackWindow how long a command to this consumer may go unacknowledged before it lapses, or {@code null} to use
  *            the engine's default
- * @param ackTolerance how far the reported value may sit from the commanded one and still acknowledge it - an absolute
- *            quantity in the control Item's own dimension - or {@code null} to require an exact match
+ * @param ackTolerance how far the reported value may sit from the commanded one and still acknowledge it, not
+ *            negative, or {@code null} to require an exact match; its dimension is checked only against the bounds of
+ *            a {@link ControllableProfile}
  * @param maxReadingAge how old a reading from this consumer may be before it counts as stale, or {@code null} when it
  *            declares no age; {@code UNDEF}, {@code NULL} and unreadable states
  *            count as stale either way
@@ -68,7 +72,8 @@ public record EnergyConsumer(String id, String itemName, PowerProfile profile, @
      * Validates the consumer and takes an immutable, numerically ordered copy of the phase set.
      *
      * @throws IllegalArgumentException if an identifier or Item name is blank, a phase is not 1, 2 or 3, a declared
-     *             duration is not positive, or the tolerance band is negative
+     *             duration is not positive, or the tolerance band is negative or, for a Controllable profile, not in
+     *             the dimension of its bounds
      */
     public EnergyConsumer {
         id = ModelChecks.requireText(id, "id");
@@ -88,6 +93,9 @@ public record EnergyConsumer(String id, String itemName, PowerProfile profile, @
         phases = Collections.unmodifiableSet(new TreeSet<>(ModelChecks.requirePhases(phases)));
         ackWindow = ModelChecks.requirePositiveOrNull(ackWindow, "ackWindow");
         ackTolerance = ModelChecks.requireNonNegativeOrNull(ackTolerance, "ackTolerance");
+        if (ackTolerance != null && profile instanceof ControllableProfile controllable) {
+            ModelChecks.requireCompatible(ackTolerance, controllable.min().getUnit(), "ackTolerance");
+        }
         maxReadingAge = ModelChecks.requirePositiveOrNull(maxReadingAge, "maxReadingAge");
         String meter = meterItemName;
         if (meter != null) {
@@ -199,7 +207,8 @@ public record EnergyConsumer(String id, String itemName, PowerProfile profile, @
     /**
      * Returns a copy that accepts a reported value within the declared band as an acknowledgement.
      *
-     * @throws IllegalArgumentException if the band is negative
+     * @throws IllegalArgumentException if the band is negative, or not in the dimension of a Controllable profile's
+     *             bounds
      */
     public EnergyConsumer withAckTolerance(QuantityType<?> declaredTolerance) {
         return new EnergyConsumer(id, itemName, profile, demand, priority, measureItemName, readyItemName, handsOff,

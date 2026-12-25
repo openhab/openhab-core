@@ -73,7 +73,8 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
      *
      * @param sourceId the stable id of the source
      * @param origin the origin every declaration of this source carries
-     * @throws IllegalArgumentException if the source id is blank or contains the separator of a declaration UID
+     * @throws IllegalArgumentException if the source id is blank or contains a colon, the character of the separator in
+     *             a declaration UID
      */
     protected AbstractEnergyParticipantSource(String sourceId, DeclarationOrigin origin) {
         this(sourceId, origin, 0);
@@ -84,18 +85,19 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
      *
      * @param sourceId the stable id of the source
      * @param origin the origin every declaration of this source carries
-     * @param serviceRanking the {@code service.ranking} this source registers at, which breaks ties between two
-     *            contributed statements about one participant
-     * @throws IllegalArgumentException if the source id is blank or contains the separator of a declaration UID
+     * @param serviceRanking the ranking this source states for its declarations, which breaks ties between two
+     *            contributed statements about one participant; keep it equal to the {@code service.ranking} it
+     *            registers at
+     * @throws IllegalArgumentException if the source id is blank or contains a colon, the character of the separator in
+     *             a declaration UID
      */
     protected AbstractEnergyParticipantSource(String sourceId, DeclarationOrigin origin, int serviceRanking) {
         String trimmed = sourceId.trim();
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException("sourceId must not be blank");
         }
-        if (trimmed.contains(ParticipantDeclaration.UID_SEPARATOR)) {
-            throw new IllegalArgumentException(
-                    "sourceId must not contain '" + ParticipantDeclaration.UID_SEPARATOR + "' but was " + trimmed);
+        if (trimmed.indexOf(':') >= 0) {
+            throw new IllegalArgumentException("sourceId must not contain ':' but was " + trimmed);
         }
         this.sourceId = trimmed;
         this.origin = origin;

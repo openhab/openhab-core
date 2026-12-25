@@ -164,7 +164,8 @@ public class EnergyParticipantRegistryImpl extends
         if (provider instanceof EnergyParticipantSource source) {
             synchronized (sources) {
                 if (sources.stream().anyMatch(known -> known.getSourceId().equals(source.getSourceId()))) {
-                    logger.warn("Energy participant source id '{}' is in use already, {} is ignored",
+                    logger.warn(
+                            "Energy participant source id '{}' is in use already, {} is ignored until it registers again",
                             source.getSourceId(), source.getClass().getName());
                     return;
                 }
@@ -203,7 +204,8 @@ public class EnergyParticipantRegistryImpl extends
         for (EnergyParticipantSource source : sources) {
             Set<String> blocked = source.getBlockedParticipants();
             if (!blocked.isEmpty()) {
-                blocks.put(source.getSourceId(), blocked);
+                // Copied: a source that hands out its live set would otherwise never differ from the cached blocks.
+                blocks.put(source.getSourceId(), Set.copyOf(blocked));
             }
         }
         return blocks;

@@ -38,11 +38,20 @@ public record BatchProfile(QuantityType<Power> ratedPower, Duration runtime,
     /**
      * Validates the profile.
      *
-     * @throws IllegalArgumentException if the rated power is not a positive power or the runtime is not positive
+     * @throws IllegalArgumentException if the rated power is not a positive power, the runtime is not positive, or the
+     *             rated power scaled by the load curve's peak is too large for a finite number of watts
      */
     public BatchProfile {
         ModelChecks.requireCompatible(ratedPower, Units.WATT, "ratedPower");
         ModelChecks.requirePositive(ratedPower, "ratedPower");
+        LoadCurve curve = loadCurve;
+        // The mean never exceeds the peak, so this also keeps meanPower() finite.
+        double peakWatts = ModelChecks.toDouble(ratedPower, Units.WATT, "ratedPower")
+                * (curve == null ? 1.0 : curve.peakFraction());
+        if (!Double.isFinite(peakWatts)) {
+            throw new IllegalArgumentException(
+                    "ratedPower " + ratedPower + " scaled by the load curve's peak is not a finite power");
+        }
         if (runtime.isNegative() || runtime.isZero()) {
             throw new IllegalArgumentException("runtime must be positive but was " + runtime);
         }

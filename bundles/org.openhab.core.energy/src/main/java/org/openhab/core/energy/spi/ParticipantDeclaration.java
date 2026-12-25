@@ -17,7 +17,8 @@ import org.openhab.core.common.registry.Identifiable;
 import org.openhab.core.energy.EnergyParticipant;
 
 /**
- * One statement, by one source, that a given {@link EnergyParticipant} exists.
+ * One statement, by one source, that a given {@link EnergyParticipant} exists. The source id, origin and ranking must
+ * be those of the declaring source: the registry ranks the declarations about one participant by these values.
  *
  * @param sourceId the id of the {@link EnergyParticipantSource} that made this statement
  * @param participant the declared participant
@@ -38,12 +39,16 @@ public record ParticipantDeclaration(String sourceId, EnergyParticipant particip
     /**
      * Validates the declaration.
      *
-     * @throws IllegalArgumentException if the source id is blank
+     * @throws IllegalArgumentException if the source id is blank or contains a colon
      */
     public ParticipantDeclaration {
         String trimmed = sourceId.trim();
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException("sourceId must not be blank");
+        }
+        // A colon at the end of a source id would let two different pairs of ids give the same UID.
+        if (trimmed.indexOf(':') >= 0) {
+            throw new IllegalArgumentException("sourceId must not contain ':' but was " + trimmed);
         }
         sourceId = trimmed;
     }
@@ -54,7 +59,7 @@ public record ParticipantDeclaration(String sourceId, EnergyParticipant particip
      * @param sourceId the id of the source that made this statement
      * @param participant the declared participant
      * @param origin whether the statement is a user's own or a contribution made on their behalf
-     * @throws IllegalArgumentException if the source id is blank
+     * @throws IllegalArgumentException if the source id is blank or contains a colon
      */
     public ParticipantDeclaration(String sourceId, EnergyParticipant participant, DeclarationOrigin origin) {
         this(sourceId, participant, origin, 0);

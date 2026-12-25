@@ -24,7 +24,10 @@ import org.openhab.core.energy.EnergyParticipant;
  * (natural {@link String} order) is the effective one; the others are kept and take over when it withdraws.
  * <p>
  * A contribution stays until it is withdrawn: it is not bound to the bundle of the caller. An add-on calls
- * {@link #withdrawAll(String)} when it stops.
+ * {@link #withdrawAll(String)} when it stops. The contributor id must be unique per caller, since any caller can
+ * replace or withdraw the statements made under an id; an add-on uses its bundle's symbolic name. An add-on whose
+ * declarations must go with its bundle registers its own {@link EnergyParticipantSource} service instead, which the
+ * registry drops when the service goes.
  *
  * @author Stamate Viorel - Initial contribution
  * @since 5.4.0
@@ -37,8 +40,9 @@ public interface EnergyParticipantContributor {
      *
      * @param contributorId identifies the contributing script or add-on
      * @param participant the participant to contribute
-     * @return {@code true} if this contributor's statement is the effective one, {@code false} if another contributor's
-     *         statement takes precedence - in which case this one is still recorded
+     * @return {@code true} if this contributor's statement goes first among the contributors, {@code false} if another
+     *         contributor's statement takes precedence - in which case this one is still recorded; an {@code energy}
+     *         metadata declaration of the same id still wins in the registry
      * @throws IllegalArgumentException if the contributor id is blank, which is programmer error rather than a runtime
      *             condition
      */

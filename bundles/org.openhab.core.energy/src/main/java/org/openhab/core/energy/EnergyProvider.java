@@ -29,6 +29,10 @@ import org.openhab.core.library.unit.Units;
  * <p>
  * Readings are signed grid positive = export, PV positive = producing, battery positive = charging. A setpoint takes
  * the same sign as the reading. A controllable provider must declare a {@code [minPower, maxPower]} clamp.
+ * <p>
+ * The factories and copy methods cover the usual shapes; prefer them to the canonical constructor, whose list of
+ * components may grow. Of the optional components only {@code ackWindow} and {@code ackTolerance} need the
+ * constructor.
  *
  * @param id the stable participant id, defaulting to the name of the Item carrying the declaration
  * @param itemName the Item holding the live power reading
@@ -43,8 +47,8 @@ import org.openhab.core.library.unit.Units;
  * @param sinkId the actuation sink this provider's setpoints are written through, or {@code null} for the site-wide one
  * @param ackWindow how long a setpoint sent to this provider may go unacknowledged before it lapses, or {@code null} to
  *            use the engine's default
- * @param ackTolerance how far the reported value may sit from the commanded one and still acknowledge it - an absolute
- *            quantity in the control Item's own dimension - or {@code null} to require an exact match
+ * @param ackTolerance how far the reported value may sit from the commanded one and still acknowledge it, not
+ *            negative, or {@code null} to require an exact match; its dimension is not checked
  * @param maxReadingAge how old this provider's reading may be before it counts as stale, or {@code null} when it
  *            declares no age; {@code UNDEF}, {@code NULL} and unreadable states
  *            count as stale either way
@@ -68,8 +72,7 @@ public record EnergyProvider(String id, String itemName, ProviderRole role, @Nul
      *
      * @throws IllegalArgumentException if an identifier or Item name is blank, a controllable provider declares no
      *             complete clamp, the clamp bounds are not both powers or both currents, the minimum exceeds the
-     *             maximum, or a
-     *             phase index is not 1, 2 or 3
+     *             maximum, the tolerance band is negative, or a phase index is not 1, 2 or 3
      */
     public EnergyProvider {
         id = ModelChecks.requireText(id, "id");
@@ -156,6 +159,33 @@ public record EnergyProvider(String id, String itemName, ProviderRole role, @Nul
         return new EnergyProvider(id, itemName, role, controlItemName, new QuantityType<>(minWatts, Units.WATT),
                 new QuantityType<>(maxWatts, Units.WATT), socItemName, DEFAULT_PRIORITY, false, Map.of(), null, null,
                 null, null, null, null);
+    }
+
+    /**
+     * Returns a copy that accepts setpoints through the given Item within the given clamp.
+     *
+     * @param declaredControlItemName the Item accepting a setpoint
+     * @param declaredMin the lowest setpoint, a power or a current
+     * @param declaredMax the highest setpoint, in the same dimension as the lowest
+     * @throws IllegalArgumentException if the Item name is blank, the bounds are not both powers or both currents, or
+     *             the minimum exceeds the maximum
+     */
+    public EnergyProvider withControl(String declaredControlItemName, QuantityType<?> declaredMin,
+            QuantityType<?> declaredMax) {
+        return new EnergyProvider(id, itemName, role, declaredControlItemName, declaredMin, declaredMax, socItemName,
+                priority, invert, phaseItemNames, sinkId, ackWindow, ackTolerance, maxReadingAge, meterItemName,
+                returnMeterItemName);
+    }
+
+    /**
+     * Returns a copy declaring the Item that holds the state of charge.
+     *
+     * @throws IllegalArgumentException if the Item name is blank
+     */
+    public EnergyProvider withStateOfCharge(String declaredSocItemName) {
+        return new EnergyProvider(id, itemName, role, controlItemName, minPower, maxPower, declaredSocItemName,
+                priority, invert, phaseItemNames, sinkId, ackWindow, ackTolerance, maxReadingAge, meterItemName,
+                returnMeterItemName);
     }
 
     /** Returns a copy carrying a priority on the consumer scale. */

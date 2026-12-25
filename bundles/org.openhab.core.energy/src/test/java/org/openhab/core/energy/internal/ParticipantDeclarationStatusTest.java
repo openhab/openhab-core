@@ -13,16 +13,25 @@
 package org.openhab.core.energy.internal;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.text.MessageFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Properties;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 
 /**
- * Tests that the declaration status announces a change only when something changed.
+ * Tests that the declaration status announces a change only when something changed, and that its messages name the
+ * Item and the reason.
  *
  * @author Stamate Viorel - Initial contribution
  */
@@ -46,5 +55,26 @@ public class ParticipantDeclarationStatusTest {
         assertThat(announcements.get(), is(3));
         status.declarationAccepted("Boiler_Switch", List.of());
         assertThat(announcements.get(), is(3));
+    }
+
+    @Test
+    public void bothMessagesNameTheItemAndTheReasonAndARefusalSaysTheDeviceIsUnmanaged() throws IOException {
+        Properties messages = new Properties();
+        try (InputStream in = Objects.requireNonNull(
+                ParticipantDeclarationStatusTest.class.getResourceAsStream("/OH-INF/i18n/energy.properties"))) {
+            messages.load(in);
+        }
+        Object[] arguments = { "Boiler_Switch", "unknown profile 'unicycle'" };
+
+        String refused = new MessageFormat(
+                Objects.requireNonNull(messages.getProperty("config-status.error.malformed-declaration")),
+                Locale.ENGLISH).format(arguments);
+        String warned = new MessageFormat(
+                Objects.requireNonNull(messages.getProperty("config-status.warning.declaration-warning")),
+                Locale.ENGLISH).format(arguments);
+
+        assertThat(refused, allOf(containsString("Item Boiler_Switch"), containsString("unknown profile 'unicycle'"),
+                containsString("stays unmanaged")));
+        assertThat(warned, allOf(containsString("Item Boiler_Switch"), containsString("unknown profile 'unicycle'")));
     }
 }
