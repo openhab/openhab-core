@@ -223,6 +223,38 @@ public class UnitsTest {
     }
 
     @Test
+    public void testNauticalMile2Kilometre() {
+        Quantity<Length> nauticalMile = Quantities.getQuantity(BigDecimal.TEN, Units.NAUTICAL_MILE);
+
+        Quantity<Length> kilometre = nauticalMile.to(MetricPrefix.KILO(SIUnits.METRE));
+        assertThat(kilometre.getUnit(), is(MetricPrefix.KILO(SIUnits.METRE)));
+        assertThat(kilometre.getValue().doubleValue(), is(closeTo(18.52, DEFAULT_ERROR)));
+    }
+
+    @Test
+    public void testKilometre2NauticalMile() {
+        Quantity<Length> kilometre = Quantities.getQuantity(new BigDecimal("1.852"), MetricPrefix.KILO(SIUnits.METRE));
+
+        Quantity<Length> nauticalMile = kilometre.to(Units.NAUTICAL_MILE);
+        assertThat(nauticalMile.getUnit(), is(Units.NAUTICAL_MILE));
+        assertThat(nauticalMile.getValue().doubleValue(), is(closeTo(1.000, DEFAULT_ERROR)));
+    }
+
+    @Test
+    public void testNauticalMileUnitSymbol() {
+        assertThat(Units.NAUTICAL_MILE.getSymbol(), is("nmi"));
+        assertThat(Units.NAUTICAL_MILE.toString(), is("nmi"));
+    }
+
+    @Test
+    public void testNauticalMileParsing() {
+        QuantityType<?> distance = new QuantityType<>("16.7 nmi");
+
+        assertThat(distance.getUnit(), is(Units.NAUTICAL_MILE));
+        assertThat(distance.doubleValue(), is(closeTo(16.7, DEFAULT_ERROR)));
+    }
+
+    @Test
     public void testVarUnitSymbol() {
         assertThat(Units.VAR.getSymbol(), is("var"));
         assertThat(Units.VAR.toString(), is("var"));
