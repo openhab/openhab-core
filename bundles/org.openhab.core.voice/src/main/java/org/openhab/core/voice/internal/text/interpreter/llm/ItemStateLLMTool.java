@@ -135,19 +135,20 @@ public class ItemStateLLMTool implements LLMTool {
             throw new LLMToolException("No items found.");
         }
 
+        // the caller already knows the name of a single requested Item, whereas it needs the names of Group members
+        boolean stateOnly = itemNamesObj instanceof String && items.size() == 1;
+
         StringBuilder sb = new StringBuilder();
         for (Item item : items) {
-            if (stateFilter != null) {
-                State state = item.getState();
-                if (stateFilter.equals(state.toString())) {
-                    sb.append(item.getName()).append(": ")
-                            .append(LLMToolUtil.formatItemState(item, state, locale, timeZoneProvider.getTimeZone()))
-                            .append("\n");
-                }
-            } else {
-                sb.append(item.getName()).append(": ")
-                        .append(LLMToolUtil.formatItemState(item, locale, timeZoneProvider.getTimeZone())).append("\n");
+            State state = item.getState();
+            if (stateFilter != null && !stateFilter.equals(state.toString())) {
+                continue;
             }
+            String formattedState = LLMToolUtil.formatItemState(item, state, locale, timeZoneProvider.getTimeZone());
+            if (stateOnly) {
+                return formattedState;
+            }
+            sb.append(item.getName()).append(": ").append(formattedState).append("\n");
         }
 
         return sb.toString();
