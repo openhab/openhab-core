@@ -51,7 +51,10 @@ public class LinkEventOSGiTest extends JavaOSGiTest {
 
         @Override
         public void receive(Event event) {
-            lastReceivedEvent = event;
+            // events of links that other tests added or removed may still be delivered
+            if (event.getTopic().startsWith("openhab/links/item-a:b:c:d/")) {
+                lastReceivedEvent = event;
+            }
         }
 
         public @Nullable Event getLastReceivedEvent() {
@@ -63,6 +66,8 @@ public class LinkEventOSGiTest extends JavaOSGiTest {
     public void setup() {
         registerVolatileStorageService();
         itemChannelLinkRegistry = getService(ItemChannelLinkRegistry.class);
+        // the registry is re-activated for each test and adds its providers asynchronously
+        itemChannelLinkRegistry.waitForCompletedAsyncActivationTasks();
         eventSubscriber = new ItemChannelLinkEventSubscriber();
         registerService(eventSubscriber);
     }
