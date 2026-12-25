@@ -24,7 +24,6 @@ import java.util.concurrent.ConcurrentSkipListMap;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.energy.EnergyParticipant;
-import org.openhab.core.energy.spi.AbstractEnergyParticipantSource;
 import org.openhab.core.energy.spi.DeclarationOrigin;
 import org.openhab.core.energy.spi.EnergyParticipantContributor;
 import org.openhab.core.energy.spi.EnergyParticipantSource;
@@ -124,13 +123,16 @@ public class ProgrammaticParticipantSource extends AbstractEnergyParticipantSour
         return contributions;
     }
 
-    public @Nullable String getContributor(String participantId) {
+    /** Returns the contributor whose statement about a participant is the effective one. */
+    @Nullable
+    String getContributor(String participantId) {
         NavigableMap<String, EnergyParticipant> statements = statementsByParticipantId.get(participantId);
         Map.Entry<String, EnergyParticipant> first = statements == null ? null : statements.firstEntry();
         return first == null ? null : first.getKey();
     }
 
-    public List<String> getContributors(String participantId) {
+    /** Returns every contributor that has made a statement about a participant, effective one first. */
+    List<String> getContributors(String participantId) {
         NavigableMap<String, EnergyParticipant> statements = statementsByParticipantId.get(participantId);
         return statements == null ? List.of() : List.copyOf(statements.keySet());
     }

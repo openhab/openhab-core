@@ -20,7 +20,6 @@ import java.util.TreeMap;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.energy.util.ModelChecks;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.Units;
 
@@ -193,28 +192,6 @@ public record EnergyProvider(String id, String itemName, ProviderRole role, @Nul
     }
 
     /**
-     * Returns a copy whose setpoints lapse after the declared window rather than after the engine's default.
-     *
-     * @throws IllegalArgumentException if the window is not positive
-     */
-    public EnergyProvider withAckWindow(Duration declaredWindow) {
-        return new EnergyProvider(id, itemName, role, controlItemName, minPower, maxPower, socItemName, priority,
-                invert, phaseItemNames, sinkId, declaredWindow, ackTolerance, maxReadingAge, meterItemName,
-                returnMeterItemName);
-    }
-
-    /**
-     * Returns a copy that accepts a reported value within the declared band as an acknowledgement.
-     *
-     * @throws IllegalArgumentException if the band is negative
-     */
-    public EnergyProvider withAckTolerance(QuantityType<?> declaredTolerance) {
-        return new EnergyProvider(id, itemName, role, controlItemName, minPower, maxPower, socItemName, priority,
-                invert, phaseItemNames, sinkId, ackWindow, declaredTolerance, maxReadingAge, meterItemName,
-                returnMeterItemName);
-    }
-
-    /**
      * Returns a copy whose reading counts as stale once it is older than the declared age.
      *
      * @throws IllegalArgumentException if the age is not positive
@@ -262,12 +239,6 @@ public record EnergyProvider(String id, String itemName, ProviderRole role, @Nul
     public boolean isPowerClamped() {
         QuantityType<?> minimum = minPower;
         return minimum != null && minimum.getUnit().isCompatible(Units.WATT);
-    }
-
-    /** Tests whether the clamp is expressed as electric currents. */
-    public boolean isCurrentClamped() {
-        QuantityType<?> minimum = minPower;
-        return minimum != null && minimum.getUnit().isCompatible(Units.AMPERE);
     }
 
     /** Tests whether this provider declares a reading Item per phase. */

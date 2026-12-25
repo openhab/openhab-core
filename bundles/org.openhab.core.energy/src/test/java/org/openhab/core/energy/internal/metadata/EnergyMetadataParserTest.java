@@ -611,7 +611,6 @@ public class EnergyMetadataParserTest {
         EnergyProvider battery = provider("Battery_Power",
                 Map.of("role", "battery", "control", "Battery_Setpoint", "min", "-16 A", "max", "16 A"));
 
-        assertThat(battery.isCurrentClamped(), is(true));
         assertThat(Objects.requireNonNull(battery.maxPower()).getUnit(), is(Units.AMPERE));
         assertThrows(EnergyMetadataParseException.class, () -> parse("Battery_Power", "provider",
                 Map.of("role", "battery", "control", "Battery_Setpoint", "min", "-16 A", "max", "3 kW")));

@@ -20,7 +20,6 @@ import javax.measure.quantity.ElectricCurrent;
 import javax.measure.quantity.Power;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.core.energy.util.ModelChecks;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.Units;
 

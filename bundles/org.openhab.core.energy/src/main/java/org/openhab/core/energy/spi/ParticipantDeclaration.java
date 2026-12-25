@@ -60,20 +60,9 @@ public record ParticipantDeclaration(String sourceId, EnergyParticipant particip
         this(sourceId, participant, origin, 0);
     }
 
-    /**
-     * Builds the registry key of a declaration without having to construct one.
-     *
-     * @param sourceId the id of the declaring source
-     * @param participantId the declared participant id
-     * @return the registry key
-     */
-    public static String uid(String sourceId, String participantId) {
-        return sourceId + UID_SEPARATOR + participantId;
-    }
-
     @Override
     public String getUID() {
-        return uid(sourceId, participant.id());
+        return sourceId + UID_SEPARATOR + participant.id();
     }
 
     /** Returns the id of the declared participant. */

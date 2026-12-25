@@ -30,7 +30,6 @@ import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
-import org.openhab.core.energy.util.ModelChecks;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.Units;
 
@@ -230,14 +229,13 @@ public class ParticipantModelTest {
     }
 
     @Test
-    public void batchProfileEnergyFollowsTheLoadCurve() {
+    public void batchProfileMeanPowerFollowsTheLoadCurve() {
         BatchProfile flat = BatchProfile.flat(2000, Duration.ofHours(2));
-        assertThat(flat.energy().doubleValue(), closeTo(4000, 0.001));
+        assertThat(flat.meanPower().doubleValue(), closeTo(2000, 0.001));
         LoadCurve curve = LoadCurve.of(0.1, 1.0, 0.2);
         BatchProfile shaped = new BatchProfile(new QuantityType<>(2000, Units.WATT), Duration.ofHours(3), curve);
         assertThat(shaped.meanFraction(), closeTo(0.4333333, 0.0000001));
-        assertThat(shaped.energy().doubleValue(), closeTo(2600, 0.001));
-        assertThat(curve.sampleInterval(shaped.runtime()), is(Duration.ofHours(1)));
+        assertThat(shaped.meanPower().doubleValue(), closeTo(866.6667, 0.001));
         assertThat(curve.peakFraction(), closeTo(1.0, 0.0000001));
         assertThat(shaped.peakFraction(), closeTo(1.0, 0.0000001));
         assertThat(flat.peakFraction(), closeTo(1.0, 0.0000001));
@@ -308,13 +306,12 @@ public class ParticipantModelTest {
         EnergyProvider amps = new EnergyProvider("battery", "Battery_Power", ProviderRole.BATTERY, "Battery_Setpoint",
                 new QuantityType<>("-16 A"), new QuantityType<>("16 A"), null, 100, false, Map.of(), null, null, null,
                 null, null, null);
-        assertThat(amps.isCurrentClamped(), is(true));
+        assertThat(Objects.requireNonNull(amps.maxPower()).getUnit(), is(Units.AMPERE));
         assertThat(amps.isPowerClamped(), is(false));
 
         EnergyProvider watts = EnergyProvider.controllable("battery", "Battery_Power", ProviderRole.BATTERY,
                 "Battery_Setpoint", -3000, 3000, null);
         assertThat(watts.isPowerClamped(), is(true));
-        assertThat(watts.isCurrentClamped(), is(false));
 
         assertThrows(IllegalArgumentException.class,
                 () -> new EnergyProvider("battery", "Battery_Power", ProviderRole.BATTERY, "Battery_Setpoint",
@@ -387,11 +384,6 @@ public class ParticipantModelTest {
     }
 
     @Test
-    public void aBatchProgramShorterThanAMillisecondStillHasEnergy() {
-        assertThat(BatchProfile.flat(3600, Duration.ofNanos(500_000)).energy().doubleValue(), is(closeTo(5e-4, 1e-9)));
-    }
-
-    @Test
     public void aDailyDeadlineInTheHourTheClockSkipsDoesNotMoveOnTheNextDay() {
         ZoneId brussels = ZoneId.of("Europe/Brussels");
         ZonedDateTime afterTheGap = ZonedDateTime.of(2023, 3, 26, 4, 0, 0, 0, brussels);
@@ -436,5 +428,38 @@ public class ParticipantModelTest {
         assertThat(deadline.resolve(beforeBoth), is(Instant.parse("2026-10-25T00:30:00Z")));
         assertThat(deadline.resolve(betweenTheTwo), is(Instant.parse("2026-10-25T01:30:00Z")));
         assertThat(deadline.resolve(afterBoth), is(Instant.parse("2026-10-26T01:30:00Z")));
+    }
+
+    @Test
+    public void everyCopyMethodSetsItsComponentAndKeepsTheRest() {
+        Demand demand = Demand.of(new QuantityType<>(4, Units.KILOWATT_HOUR), Deadline.daily(LocalTime.of(7, 0)));
+        EnergyConsumer wallbox = EnergyConsumer.of("Wallbox_Current", ControllableProfile.amperes(6, 16))
+                .withDemand(demand).withMeter("Wallbox_Energy").withReadiness("Wallbox_Plugged")
+                .withChargeMode(ChargeMode.SURPLUS, "Wallbox_Mode").withAckWindow(Duration.ofSeconds(30));
+
+        assertThat(wallbox.demand(), is(demand));
+        assertThat(wallbox.meterItemName(), is("Wallbox_Energy"));
+        assertThat(wallbox.readyItemName(), is("Wallbox_Plugged"));
+        assertThat(wallbox.chargeMode(), is(ChargeMode.SURPLUS));
+        assertThat(wallbox.modeItemName(), is("Wallbox_Mode"));
+        assertThat(wallbox.ackWindow(), is(Duration.ofSeconds(30)));
+        assertThat(wallbox.withChargeMode(ChargeMode.FAST, null).modeItemName(), is(nullValue()));
+        assertThrows(IllegalArgumentException.class, () -> wallbox.withAckWindow(Duration.ZERO));
+
+        EnergyProvider grid = EnergyProvider.of("grid", "Grid_Power", ProviderRole.GRID)
+                .withMaxReadingAge(Duration.ofMinutes(2)).withMeters("Grid_Import", "Grid_Export");
+
+        assertThat(grid.maxReadingAge(), is(Duration.ofMinutes(2)));
+        assertThat(grid.meterItemName(), is("Grid_Import"));
+        assertThat(grid.returnMeterItemName(), is("Grid_Export"));
+        assertThat(grid.withMeters(null, null).meterItemName(), is(nullValue()));
+        assertThrows(IllegalArgumentException.class, () -> grid.withMaxReadingAge(Duration.ofSeconds(-1)));
+
+        ControllableProfile held = ControllableProfile.amperes(6, 16)
+                .withBelowMinimum(ControllableProfile.BelowMinimum.HOLD);
+
+        assertThat(held.stopsBelowMinimum(), is(false));
+        assertThat(held.min(), is(new QuantityType<>(6, Units.AMPERE)));
+        assertThat(held.withBelowMinimum(ControllableProfile.BelowMinimum.STOP).stopsBelowMinimum(), is(true));
     }
 }

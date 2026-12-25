@@ -12,7 +12,6 @@
  */
 package org.openhab.core.energy;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -84,14 +83,5 @@ public record LoadCurve(List<Double> samples) {
     /** Returns the highest fraction of rated power the program reaches. */
     public double peakFraction() {
         return samples.stream().mapToDouble(Double::doubleValue).max().orElse(0);
-    }
-
-    /**
-     * Returns the wall-clock duration each sample covers, given the total program runtime.
-     *
-     * @param runtime the total program runtime
-     */
-    public Duration sampleInterval(Duration runtime) {
-        return runtime.dividedBy(samples.size());
     }
 }

@@ -12,9 +12,7 @@
  */
 package org.openhab.core.energy.spi;
 
-import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.common.registry.Provider;
@@ -42,14 +40,6 @@ public interface EnergyParticipantSource extends Provider<ParticipantDeclaration
      */
     default Set<String> getBlockedParticipants() {
         return Set.of();
-    }
-
-    /**
-     * Returns the blocked participant identities, each with the name of the Item that carries the unreadable
-     * declaration. Defaults to the identity itself for a source that cannot tell.
-     */
-    default Map<String, String> getBlockedItems() {
-        return getBlockedParticipants().stream().collect(Collectors.toMap(id -> id, id -> id));
     }
 
     /**

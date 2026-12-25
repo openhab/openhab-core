@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.energy.spi;
+package org.openhab.core.energy.internal;
 
 import java.util.ArrayDeque;
 import java.util.Collection;
@@ -25,9 +25,11 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.common.registry.AbstractProvider;
 import org.openhab.core.energy.EnergyParticipant;
+import org.openhab.core.energy.spi.DeclarationOrigin;
+import org.openhab.core.energy.spi.EnergyParticipantSource;
+import org.openhab.core.energy.spi.ParticipantDeclaration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +37,6 @@ import org.slf4j.LoggerFactory;
  * Base class for {@link EnergyParticipantSource} implementations.
  *
  * @author Stamate Viorel - Initial contribution
- * @since 5.4.0
  */
 @NonNullByDefault
 public abstract class AbstractEnergyParticipantSource extends AbstractProvider<ParticipantDeclaration>
@@ -123,7 +124,10 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
         return Set.copyOf(identities);
     }
 
-    @Override
+    /**
+     * Returns the participant identities this source blocks, each with the name of the Item that carries the
+     * unreadable declaration. The result is a snapshot that does not change afterwards.
+     */
     public Map<String, String> getBlockedItems() {
         return Map.copyOf(blocked);
     }
@@ -131,15 +135,6 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
     @Override
     public Collection<ParticipantDeclaration> getAll() {
         return List.copyOf(declarations.values());
-    }
-
-    /**
-     * Returns this source's declaration of a participant.
-     *
-     * @param participantId the participant id
-     */
-    public @Nullable ParticipantDeclaration getDeclaration(String participantId) {
-        return declarations.get(participantId);
     }
 
     /**

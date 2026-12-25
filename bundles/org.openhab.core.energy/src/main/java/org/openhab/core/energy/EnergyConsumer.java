@@ -21,7 +21,6 @@ import java.util.TreeSet;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.energy.util.ModelChecks;
 import org.openhab.core.library.types.QuantityType;
 
 /**
@@ -207,16 +206,6 @@ public record EnergyConsumer(String id, String itemName, PowerProfile profile, @
                 phases, sinkId, ackWindow, declaredTolerance, maxReadingAge, meterItemName, chargeMode, modeItemName);
     }
 
-    /**
-     * Returns a copy whose readings count as stale once they are older than the declared age.
-     *
-     * @throws IllegalArgumentException if the age is not positive
-     */
-    public EnergyConsumer withMaxReadingAge(Duration declaredAge) {
-        return new EnergyConsumer(id, itemName, profile, demand, priority, measureItemName, readyItemName, handsOff,
-                phases, sinkId, ackWindow, ackTolerance, declaredAge, meterItemName, chargeMode, modeItemName);
-    }
-
     /** Returns the level gate of this consumer. */
     public Optional<LevelGate> levelGate() {
         return profile instanceof SimpleProfile simple ? Optional.of(simple.levelGate()) : Optional.empty();
@@ -259,13 +248,5 @@ public record EnergyConsumer(String id, String itemName, PowerProfile profile, @
     /** Tests whether this consumer declares the phases it draws on. */
     public boolean declaresPhases() {
         return !phases.isEmpty();
-    }
-
-    /**
-     * Tests whether this consumer declares a device protection whose elapsed time is measured from the steered Item's
-     * own state history.
-     */
-    public boolean declaresProtections() {
-        return profile instanceof SimpleProfile simple && simple.declaresProtections();
     }
 }

@@ -14,12 +14,10 @@ package org.openhab.core.energy;
 
 import java.time.Duration;
 
-import javax.measure.quantity.Energy;
 import javax.measure.quantity.Power;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.energy.util.ModelChecks;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.Units;
 
@@ -91,13 +89,6 @@ public record BatchProfile(QuantityType<Power> ratedPower, Duration runtime,
     public QuantityType<Power> meanPower() {
         return new QuantityType<>(ModelChecks.toDouble(ratedPower, Units.WATT, "ratedPower") * meanFraction(),
                 Units.WATT);
-    }
-
-    /** Returns the total energy the program consumes, derived from rated power, runtime and the load curve. */
-    public QuantityType<Energy> energy() {
-        double watts = ModelChecks.toDouble(ratedPower, Units.WATT, "ratedPower");
-        double hours = (runtime.getSeconds() + runtime.getNano() / 1e9) / 3600.0;
-        return new QuantityType<>(watts * hours * meanFraction(), Units.WATT_HOUR);
     }
 
     @Override

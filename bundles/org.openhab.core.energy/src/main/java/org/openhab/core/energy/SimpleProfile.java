@@ -19,7 +19,6 @@ import javax.measure.quantity.Power;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.energy.util.ModelChecks;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.Units;
 
@@ -107,11 +106,6 @@ public record SimpleProfile(@Nullable QuantityType<Power> onThreshold, @Nullable
     /** Tests whether the booked figure is inferred from the on-threshold rather than declared. */
     public boolean ratingIsInferred() {
         return ratedPower == null && onThreshold != null;
-    }
-
-    /** Tests whether this profile declares a protection whose elapsed time is measured from device state history. */
-    public boolean declaresProtections() {
-        return minOn != null || maxOn != null || minOff != null || maxOff != null;
     }
 
     @Override
