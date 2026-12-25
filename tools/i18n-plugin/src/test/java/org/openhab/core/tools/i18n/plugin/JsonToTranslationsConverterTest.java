@@ -18,11 +18,14 @@ import static org.hamcrest.MatcherAssert.assertThat;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.stream.Collectors;
 
 import org.apache.maven.plugin.logging.SystemStreamLog;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+
+import com.google.gson.JsonParser;
 
 /**
  * Tests {@link JsonToTranslationsConverter}.
@@ -49,5 +52,17 @@ public class JsonToTranslationsConverterTest {
         assertThat(lines, containsString(
                 "module-type.acme.WeatherBadTrigger.config.minimumLevel.description = The minimum level that results in a trigger"));
         assertThat(lines, containsString("module-type.acme.WeatherBadTrigger.output.level.label = Level"));
+    }
+
+    @Test
+    public void convertRuleTemplateWithNullLabel() {
+        BundleInfo bundleInfo = new BundleInfo();
+        bundleInfo.setRuleTemplateJson(List.of(JsonParser.parseString("""
+                { "uid": "template1", "label": null, "description": "Example" }
+                """).getAsJsonObject()));
+
+        Translations translations = new JsonToTranslationsConverter().convert(bundleInfo);
+
+        assertThat(translations.keysStream().toList(), is(List.of("rule-template.template1.description")));
     }
 }
