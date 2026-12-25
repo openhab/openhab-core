@@ -190,7 +190,8 @@ public class ProxyServletServiceOSGiTest extends JavaOSGiTest {
             assertNotNull(config);
             assertEquals("camera.local", config.properties.get(ALLOWED_HOSTS));
         }, 10000, 100);
-        assertEquals("target:/from-sitemap", fetchViaProxy());
+        // the new configuration is visible shortly before the component is re-created, its servlet is missing meanwhile
+        waitForAssert(() -> assertEquals("target:/from-sitemap", fetchViaProxy()), 10000, 100);
     }
 
     @Test
