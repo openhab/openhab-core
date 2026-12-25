@@ -83,7 +83,7 @@ public class DialogProcessorTest {
     private final DialogAudioDriver audioDriver = mock(DialogAudioDriver.class);
     private final DialogFeedbackService feedbackService = mock(DialogFeedbackService.class);
     private final VoiceI18nProvider i18nProvider = mock(VoiceI18nProvider.class);
-    private final DialogProcessor.DialogEventListener eventListener = mock(DialogProcessor.DialogEventListener.class);
+    private final DialogProcessor.DialogCoordinator eventListener = mock(DialogProcessor.DialogCoordinator.class);
     private final ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
 
     @BeforeEach
