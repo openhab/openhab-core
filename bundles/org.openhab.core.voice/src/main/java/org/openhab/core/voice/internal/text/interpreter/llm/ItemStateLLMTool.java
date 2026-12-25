@@ -12,15 +12,22 @@
  */
 package org.openhab.core.voice.internal.text.interpreter.llm;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.TimeZoneProvider;
+import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.types.State;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
@@ -65,23 +72,86 @@ public class ItemStateLLMTool implements LLMTool {
 
     @Override
     public String getShortDescription(@Nullable Locale locale) {
-        return "Returns current state of Item.";
+        return "Returns current state of Item(s).";
     }
 
     @Override
     public String getDescription(@Nullable Locale locale) {
-        return getShortDescription(locale);
+        return """
+                Returns the current state of Item(s).
+                Item states can be retrieved by:
+                - Item name(s)
+                - Group name: returns members' states
+                Optionally, returned Item states can be filtered by a specified state.
+                """;
     }
 
     @Override
     public List<LLMToolParam> getParamDescriptions(@Nullable Locale locale) {
-        return List.of(new LLMToolParam("itemName", LLMToolParamType.STRING, "Item name", List.of(), true));
+        return List.of(
+                new LLMToolParam("itemNames", LLMToolParamType.STRING, "Comma-separated list of Item names", List.of(),
+                        false),
+                new LLMToolParam("groupName", LLMToolParamType.STRING, "Name of Group Item whose members to return",
+                        List.of(), false),
+                new LLMToolParam("stateFilter", LLMToolParamType.STRING,
+                        "Filter returned Items by this state, e.g. \"ON\", \"OPEN\"", List.of(), false));
     }
 
     @Override
     public String call(Map<String, Object> params, @Nullable Locale locale) throws LLMToolException {
-        Item item = LLMToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, params).item();
+        Object itemNamesObj = params.get("itemNames");
+        Object groupNameObj = params.get("groupName");
+        if (!(itemNamesObj instanceof String) && !(groupNameObj instanceof String)) {
+            throw new LLMToolException("Parameter 'itemNames' or 'groupName' must be specified.");
+        }
+        if (itemNamesObj instanceof String && groupNameObj instanceof String) {
+            throw new LLMToolException("Either parameter 'itemNames' or 'groupName' must be specified, but not both.");
+        }
 
-        return LLMToolUtil.formatItemState(item, locale, timeZoneProvider.getTimeZone());
+        String stateFilter = null;
+        if (params.get("stateFilter") instanceof String stateFilterStr) {
+            stateFilter = stateFilterStr;
+        }
+
+        List<Item> items = new ArrayList<>();
+
+        if (itemNamesObj instanceof String itemNamesStr) {
+            Set<String> itemNames = Arrays.stream(itemNamesStr.split(",")) //
+                    .map(String::trim) //
+                    .map(LLMToolUtil::removeDotPrefix) //
+                    .collect(Collectors.toCollection(LinkedHashSet::new)); // Use LinkedHashSet to retain order
+            for (String itemName : itemNames) {
+                items.add(LLMToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, itemName).item());
+            }
+        } else if (groupNameObj instanceof String groupNameStr) {
+            Item group = LLMToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, groupNameStr).item();
+            if (!(group instanceof GroupItem groupItem)) {
+                throw new LLMToolException("Parameter 'groupName' must name a Group Item.");
+            }
+            items.addAll(groupItem.getMembers().stream().filter(itemPermissionResolver::isAccessible).toList());
+        }
+
+        if (items.isEmpty()) {
+            throw new LLMToolException("No items found.");
+        }
+
+        // the caller already knows the name of a single requested Item, whereas it needs the names of Group members
+        boolean stateOnly = itemNamesObj instanceof String && items.size() == 1;
+
+        StringBuilder sb = new StringBuilder();
+        for (Item item : items) {
+            State state = item.getState();
+            if (stateFilter != null && !stateFilter.equals(state.toString())) {
+                continue;
+            }
+            String formattedState = LLMToolUtil.formatItemState(item, state, locale, timeZoneProvider.getTimeZone());
+            if (stateOnly) {
+                return formattedState;
+            }
+            // escape line breaks, so a multi-line state cannot be mistaken for the state of another Item
+            sb.append(item.getName()).append(": ").append(formattedState.replaceAll("\\R", "\\\\n")).append("\n");
+        }
+
+        return sb.toString();
     }
 }
