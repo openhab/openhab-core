@@ -36,6 +36,7 @@ import org.openhab.core.thing.xml.internal.ThingTypeXmlResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.thoughtworks.xstream.converters.ConversionException;
 
@@ -142,8 +143,7 @@ public class BundleInfoReader {
         Path modulePath = ohinfPath.resolve("automation").resolve("moduletypes");
         if (Files.exists(modulePath)) {
             try (Stream<Path> files = Files.walk(modulePath)) {
-                List<JsonObject> moduleTypes = files.filter(isJsonFile).flatMap(this::readModuleTypesFromFile)
-                        .map(JsonElement::getAsJsonObject).toList();
+                List<JsonObject> moduleTypes = files.filter(isJsonFile).flatMap(this::readModuleTypesFromFile).toList();
                 if (!moduleTypes.isEmpty()) {
                     bundleInfo.setModuleTypesJson(moduleTypes);
                 }
@@ -156,7 +156,7 @@ public class BundleInfoReader {
         if (Files.exists(template)) {
             try (Stream<Path> files = Files.walk(template)) {
                 List<JsonObject> ruleTemplates = files.filter(isJsonFile).flatMap(this::readRuleTemplatesFromFile)
-                        .map(JsonElement::getAsJsonObject).toList();
+                        .toList();
                 if (!ruleTemplates.isEmpty()) {
                     bundleInfo.setRuleTemplateJson(ruleTemplates);
                 }
@@ -164,11 +164,11 @@ public class BundleInfoReader {
         }
     }
 
-    private Stream<JsonElement> readModuleTypesFromFile(Path path) {
+    private Stream<JsonObject> readModuleTypesFromFile(Path path) {
         JsonElement element = readJsonFile(path);
         if (element.isJsonObject()) {
             return element.getAsJsonObject().entrySet().stream().map(Map.Entry::getValue)
-                    .filter(JsonElement::isJsonArray).flatMap(this::streamArray);
+                    .filter(JsonElement::isJsonArray).flatMap(array -> streamObjects(array, path));
         }
         log.warn("Expected a JSON object with module types in: " + path);
         return Stream.of();
@@ -177,26 +177,32 @@ public class BundleInfoReader {
     /**
      * Rule template files contain either a single template or an array of templates.
      */
-    private Stream<JsonElement> readRuleTemplatesFromFile(Path path) {
+    private Stream<JsonObject> readRuleTemplatesFromFile(Path path) {
         JsonElement element = readJsonFile(path);
         if (element.isJsonArray()) {
-            return streamArray(element);
+            return streamObjects(element, path);
         } else if (element.isJsonObject()) {
-            return Stream.of(element);
+            return Stream.of(element.getAsJsonObject());
         }
         log.warn("Expected a JSON object or array with rule templates in: " + path);
         return Stream.of();
     }
 
-    private Stream<JsonElement> streamArray(JsonElement array) {
-        return StreamSupport.stream(array.getAsJsonArray().spliterator(), false);
+    private Stream<JsonObject> streamObjects(JsonElement array, Path path) {
+        return StreamSupport.stream(array.getAsJsonArray().spliterator(), false).filter(element -> {
+            if (!element.isJsonObject()) {
+                log.warn("Ignoring array element that is not a JSON object in: " + path);
+                return false;
+            }
+            return true;
+        }).map(JsonElement::getAsJsonObject);
     }
 
     private JsonElement readJsonFile(Path path) {
         log.info("Reading: " + path);
         try {
             return JsonParser.parseString(Files.readString(path));
-        } catch (IOException e) {
+        } catch (IOException | JsonParseException e) {
             log.warn("Exception while reading JSON from: " + path, e);
             return JsonNull.INSTANCE;
         }

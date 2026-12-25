@@ -103,6 +103,35 @@ public class BundleInfoReaderTest {
                 """), is(List.of("template1")));
     }
 
+    @Test
+    public void ignoreRuleTemplatesThatAreNoObjects(@TempDir Path ohinfPath) throws IOException {
+        assertThat(readRuleTemplateUids(ohinfPath, """
+                [null, "text", { "uid": "template1" }]
+                """), is(List.of("template1")));
+    }
+
+    @Test
+    public void ignoreModuleTypesThatAreNoObjects(@TempDir Path ohinfPath) throws IOException {
+        Path moduleTypes = Files.createDirectories(ohinfPath.resolve("automation").resolve("moduletypes"));
+        Files.writeString(moduleTypes.resolve("moduletypes.json"), """
+                { "actions": [null, { "uid": "action1" }] }
+                """);
+
+        BundleInfo bundleInfo = new BundleInfoReader(new SystemStreamLog()).readBundleInfo(ohinfPath);
+        assertThat(bundleInfo.getModuleTypesJson().stream().map(type -> type.get("uid").getAsString()).toList(),
+                is(List.of("action1")));
+    }
+
+    @Test
+    public void ignoreMalformedJsonFile(@TempDir Path ohinfPath) throws IOException {
+        Path templates = Files.createDirectories(ohinfPath.resolve("automation").resolve("templates"));
+        Files.writeString(templates.resolve("malformed.json"), "[{ \"uid\": ");
+
+        assertThat(readRuleTemplateUids(ohinfPath, """
+                { "uid": "template1" }
+                """), is(List.of("template1")));
+    }
+
     private List<String> readRuleTemplateUids(Path ohinfPath, String json) throws IOException {
         Path templates = Files.createDirectories(ohinfPath.resolve("automation").resolve("templates"));
         Files.writeString(templates.resolve("templates.json"), json);

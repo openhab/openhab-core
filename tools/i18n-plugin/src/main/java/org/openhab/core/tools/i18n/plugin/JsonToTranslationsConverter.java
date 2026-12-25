@@ -149,6 +149,6 @@ public class JsonToTranslationsConverter {
 
     private Optional<String> getAsString(JsonObject object, String key) {
         JsonElement element = object.get(key);
-        return element == null ? Optional.empty() : Optional.of(element.getAsString());
+        return element == null || element.isJsonNull() ? Optional.empty() : Optional.of(element.getAsString());
     }
 }
