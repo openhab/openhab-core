@@ -128,8 +128,8 @@ public final class ConfigParser {
 
             if (value != null) {
                 try {
-                    LOGGER.trace("Setting value ({}) {} to field '{}' in configuration class {}",
-                            field.getType().getSimpleName(), value, fieldName, configurationClass.getName());
+                    LOGGER.trace("Setting value ({}) to field '{}' in configuration class {}",
+                            field.getType().getSimpleName(), fieldName, configurationClass.getName());
                     field.setAccessible(true);
                     field.set(configuration, value);
                 } catch (IllegalAccessException e) {
@@ -168,8 +168,8 @@ public final class ConfigParser {
                             component.getType().getSimpleName(), value, name, configurationClass.getName());
                 }
             } else {
-                LOGGER.trace("Setting value ({}) {} to component '{}' in configuration class {}",
-                        component.getType().getSimpleName(), value, name, configurationClass.getName());
+                LOGGER.trace("Setting value ({}) to component '{}' in configuration class {}",
+                        component.getType().getSimpleName(), name, configurationClass.getName());
             }
 
             args[i] = value;
@@ -209,7 +209,8 @@ public final class ConfigParser {
             Type innerType = parameterizedType.getActualTypeArguments()[0];
 
             if (innerType instanceof Class<?> innerClass) {
-                valueCollection.stream().map(it -> valueAs(it, innerClass)).filter(Objects::nonNull)
+                valueCollection.stream().filter(Objects::nonNull)
+                        .map(it -> convertSingleValue(it, innerClass, fieldName)).filter(Objects::nonNull)
                         .forEach(collection::add);
                 return collection;
             } else {
@@ -220,6 +221,10 @@ public final class ConfigParser {
             }
         }
 
+        return convertSingleValue(value, type, fieldName);
+    }
+
+    private static @Nullable Object convertSingleValue(Object value, Class<?> type, String fieldName) {
         Object converted = valueAs(value, type);
         if (converted == null) {
             LOGGER.warn("Could not set value for field '{}' because conversion failed. Check your configuration value.",
@@ -330,12 +335,11 @@ public final class ConfigParser {
             if (result != null && typeClass.isAssignableFrom(result.getClass())) {
                 return (T) result;
             }
-            LOGGER.warn("Conversion of value '{}' with type '{}' to '{}' failed. Returning null", value,
-                    value.getClass(), type);
+            LOGGER.warn("Conversion of value with type '{}' to '{}' failed. Returning null", value.getClass(), type);
             return null;
         } catch (RuntimeException e) {
-            LOGGER.warn("Conversion of value '{}' with type '{}' to '{}' failed: {}. Returning null", value,
-                    value.getClass(), type, e.getMessage());
+            LOGGER.warn("Conversion of value with type '{}' to '{}' failed: {}. Returning null", value.getClass(), type,
+                    e.getClass().getSimpleName());
             return null;
         }
     }

@@ -15,15 +15,19 @@ package org.openhab.core.config.core;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.openhab.core.test.java.JavaTest;
 
 /**
  * The {@link ConfigParserTest} contains tests for the {@link ConfigParser}
@@ -31,7 +35,7 @@ import org.junit.jupiter.params.provider.MethodSource;
  * @author Jan N. Klug - Initial contribution
  */
 @NonNullByDefault
-public class ConfigParserTest {
+public class ConfigParserTest extends JavaTest {
 
     private static final List<TestParameter<?>> TEST_PARAMETERS = List.of( //
             // float/Float
@@ -92,6 +96,16 @@ public class ConfigParserTest {
     @SuppressWarnings("unused")
     private static Stream<TestParameter<?>> valueAsTest() {
         return TEST_PARAMETERS.stream();
+    }
+
+    @BeforeEach
+    public void setup() {
+        setupInterceptedLogger(ConfigParser.class, LogLevel.TRACE);
+    }
+
+    @AfterEach
+    public void tearDown() {
+        stopInterceptedLogger(ConfigParser.class);
     }
 
     @ParameterizedTest
@@ -197,6 +211,53 @@ public class ConfigParserTest {
 
         Assertions.assertNotNull(result);
         Assertions.assertNull(result.nested(), "Nested lists should result in null when inner type is not supported");
+    }
+
+    @Test
+    public void configurationAsClassDoesNotLogValueTest() {
+        ConfigParser.configurationAs(Map.of("password", "secret"), TestClass.class);
+
+        assertLogMessage(ConfigParser.class, LogLevel.TRACE,
+                "Setting value (String) to field 'password' in configuration class " + TestClass.class.getName());
+    }
+
+    @Test
+    public void configurationAsRecordDoesNotLogValueTest() {
+        ConfigParser.configurationAs(Map.of("first", "secret"), TestRecord.class);
+
+        assertLogMessage(ConfigParser.class, LogLevel.TRACE,
+                "Setting value (String) to component 'first' in configuration class " + TestRecord.class.getName());
+    }
+
+    @Test
+    public void valueAsDoesNotLogUnparsableValueTest() {
+        Assertions.assertNull(ConfigParser.valueAs("secret", Integer.class));
+
+        assertLogMessage(ConfigParser.class, LogLevel.WARN,
+                "Conversion of value with type 'class java.lang.String' to 'class java.lang.Integer' failed: NumberFormatException. Returning null");
+    }
+
+    @Test
+    public void valueAsDoesNotLogUnsupportedValueTest() {
+        Assertions.assertNull(ConfigParser.valueAs(1234, String.class));
+
+        assertLogMessage(ConfigParser.class, LogLevel.WARN,
+                "Conversion of value with type 'class java.lang.Integer' to 'class java.lang.String' failed. Returning null");
+    }
+
+    @Test
+    public void unparsableListElementIsLoggedWithFieldNameTest() {
+        TestClass result = Objects
+                .requireNonNull(ConfigParser.configurationAs(Map.of("codes", List.of("1", "secret")), TestClass.class));
+
+        Assertions.assertEquals(List.of(1), result.codes);
+        assertLogMessage(ConfigParser.class, LogLevel.WARN,
+                "Could not set value for field 'codes' because conversion failed. Check your configuration value.");
+    }
+
+    public static class TestClass {
+        public String password = "";
+        public List<Integer> codes = List.of();
     }
 
     private record TestRecord(String first, String second, String third) {
