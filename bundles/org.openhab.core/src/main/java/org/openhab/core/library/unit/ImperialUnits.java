@@ -49,6 +49,8 @@ public final class ImperialUnits extends CustomUnits {
 
     public static final Unit<Mass> POUND = addUnit(new TransformedUnit<>("lb", Units.GRAM,
             MultiplyConverter.ofRational(BigInteger.valueOf(45359237), BigInteger.valueOf(100000))));
+    public static final Unit<Mass> OUNCE = addUnit(
+            new TransformedUnit<>("oz", POUND, MultiplyConverter.ofRational(BigInteger.ONE, BigInteger.valueOf(16))));
     public static final Unit<Mass> GRAIN = addUnit(
             new TransformedUnit<>("gr", Units.GRAM, MultiplyConverter.of(0.06479891)));
     /** Additionally defined units to be used in openHAB **/
@@ -117,6 +119,9 @@ public final class ImperialUnits extends CustomUnits {
         SimpleUnitFormat.getInstance().label(GALLON_PER_MINUTE, "gal/min");
         SimpleUnitFormat.getInstance().label(POUND_FORCE_SQUARE_INCH, POUND_FORCE_SQUARE_INCH.getSymbol());
         SimpleUnitFormat.getInstance().label(GRAIN, GRAIN.getSymbol());
+        SimpleUnitFormat.getInstance().label(POUND, POUND.getSymbol());
+        SimpleUnitFormat.getInstance().label(OUNCE, OUNCE.getSymbol());
+        SimpleUnitFormat.getInstance().alias(POUND, "lbs");
 
         // Add the single character ℉ glyph as an alias to improve support of East Asian languages
         SimpleUnitFormat.getInstance().alias(FAHRENHEIT, "℉");
