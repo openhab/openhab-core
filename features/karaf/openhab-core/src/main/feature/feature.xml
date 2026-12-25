@@ -301,6 +301,16 @@
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.transport.serial.javacomm/${project.version}</bundle>
 	</feature>
 
+	<feature name="openhab-core-io-transport-serial-purejavacomm" version="${project.version}">
+		<feature>openhab-core-base</feature>
+
+		<requirement>openhab.tp;filter:="(&amp;(feature=serial)(impl=purejavacomm))"</requirement>
+		<feature dependency="true">openhab.tp-serial-purejavacomm</feature>
+
+		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.transport.serial/${project.version}</bundle>
+		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.transport.serial.purejavacomm/${project.version}</bundle>
+	</feature>
+
 	<feature name="openhab-core-io-transport-upnp" version="${project.version}">
 		<feature>openhab-core-base</feature>
 
@@ -557,6 +567,12 @@
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.transport.serial/${project.version}</bundle>
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.transport.serial.rxtx/${project.version}</bundle>
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.transport.serial.rxtx.rfc2217/${project.version}</bundle>
+
+		<!-- RXTX has no native library for macOS AArch64; PureJavaComm covers local ports there. -->
+		<conditional>
+			<condition>req:osgi.native;filter:="(&amp;(osgi.native.osname=MacOSX)(osgi.native.processor=AArch64))"</condition>
+			<feature>openhab-core-io-transport-serial-purejavacomm</feature>
+		</conditional>
 	</feature>
 
 	<feature name="openhab-transport-upnp" description="UPnP Transport" version="${project.version}">
