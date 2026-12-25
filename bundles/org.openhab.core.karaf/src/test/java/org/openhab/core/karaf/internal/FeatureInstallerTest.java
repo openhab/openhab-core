@@ -88,14 +88,19 @@ public class FeatureInstallerTest {
     private final Set<String> requiredFeatures = Collections.synchronizedSet(new HashSet<>());
     private final Set<String> brokenFeatures = Collections.synchronizedSet(new HashSet<>());
     private final List<Set<String>> installRequests = Collections.synchronizedList(new ArrayList<>());
+    private final List<String> uninstallRequests = Collections.synchronizedList(new ArrayList<>());
 
     private final CountDownLatch installerCreated = new CountDownLatch(1);
+    private final CountDownLatch installedListingFailed = new CountDownLatch(1);
+    private final CountDownLatch listingFailed = new CountDownLatch(1);
     private final AtomicInteger listingsAfterGroupedInstall = new AtomicInteger();
     private volatile boolean deactivateBeforeFirstSingleInstall;
     private volatile boolean deactivateOnSingleInstall;
     private volatile boolean failListingAfterFailedInstall;
     private volatile boolean failListingAfterFailedSingleInstall;
     private volatile boolean listingFails;
+    private volatile boolean allListingFails;
+    private volatile boolean listingFailsAfterAllFeatures;
     private volatile @Nullable FeatureInstaller installer;
 
     @BeforeEach
@@ -109,12 +114,24 @@ public class FeatureInstallerTest {
 
         Feature[] allFeatures = { feature(GOOD_1), feature(GOOD_2), feature(BROKEN), feature(BROKEN_CONFIG),
                 feature(BROKEN_2), feature(CONSUMER), feature(DEPENDENT), feature(WITH_DEP), feature(SHARED) };
-        when(featuresService.listFeatures()).thenReturn(allFeatures);
+        when(featuresService.listFeatures()).thenAnswer(invocation -> {
+            if (allListingFails) {
+                listingFailed.countDown();
+                throw new IOException("Error listing all features");
+            }
+            // all features are listed right before the installed ones are listed again for each uninstallation
+            if (listingFailsAfterAllFeatures) {
+                listingFailsAfterAllFeatures = false;
+                listingFails = true;
+            }
+            return allFeatures;
+        });
         for (Feature feature : allFeatures) {
             when(featuresService.getFeature(feature.getName())).thenReturn(feature);
         }
         when(featuresService.listInstalledFeatures()).thenAnswer(invocation -> {
             if (listingFails) {
+                installedListingFailed.countDown();
                 throw new IOException("Error listing features");
             }
             // the features are listed after the failed grouped request, and again right before the first single request
@@ -161,6 +178,7 @@ public class FeatureInstallerTest {
         });
         doAnswer(invocation -> {
             String name = invocation.getArgument(0);
+            uninstallRequests.add(name);
             // like Karaf, only remove requested features, together with the dependencies no other one needs
             synchronized (installedFeatures) {
                 if (!requiredFeatures.remove(name)) {
@@ -334,6 +352,74 @@ public class FeatureInstallerTest {
 
         verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
         assertEquals(List.of(Set.of(GOOD_1, BROKEN, GOOD_2)), installRequests);
+    }
+
+    @Test
+    public void installationIsRetriedIfInstalledFeaturesCannotBeListed() throws Exception {
+        mockAddonsConfiguration("good1");
+        listingFails = true;
+
+        startInstaller("good1");
+        assertTrue(installedListingFailed.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        listingFails = false;
+        syncUntil(() -> !installRequests.isEmpty());
+
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        assertEquals(List.of(Set.of(GOOD_1)), installRequests);
+        assertEquals(Set.of(GOOD_1), installedEvents());
+    }
+
+    @Test
+    public void uninstallationIsRetriedIfAllFeaturesCannotBeListed() throws Exception {
+        installedFeatures.add(GOOD_1);
+        requiredFeatures.add(GOOD_1);
+        mockAddonsConfiguration("");
+        allListingFails = true;
+
+        startInstaller("");
+        assertTrue(listingFailed.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        allListingFails = false;
+        syncUntil(() -> !uninstallRequests.isEmpty());
+
+        verify(featuresService, timeout(TIMEOUT_MS)).refreshFeatures(any());
+        assertEquals(List.of(GOOD_1), uninstallRequests);
+    }
+
+    @Test
+    public void uninstallationIsRetriedIfInstalledFeaturesCannotBeListedForIt() throws Exception {
+        installedFeatures.add(GOOD_1);
+        requiredFeatures.add(GOOD_1);
+        mockAddonsConfiguration("");
+        listingFailsAfterAllFeatures = true;
+
+        startInstaller("");
+        assertTrue(installedListingFailed.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        listingFails = false;
+        syncUntil(() -> !uninstallRequests.isEmpty());
+
+        // the failed pass and the retry both refresh the features
+        verify(featuresService, timeout(TIMEOUT_MS).atLeast(2)).refreshFeatures(any());
+        assertEquals(List.of(GOOD_1), uninstallRequests);
+    }
+
+    private void mockAddonsConfiguration(String bindings) throws IOException {
+        Configuration addonsConfig = mock(Configuration.class);
+        when(addonsConfig.getProperties()).thenReturn(new Hashtable<>(Map.of("binding", bindings)));
+        when(configurationAdmin.getConfiguration("org.openhab.addons")).thenReturn(addonsConfig);
+    }
+
+    /**
+     * Runs the scheduled sync until the condition holds. The first pass may still be finishing, and the sync skips
+     * the configuration while a pass is running.
+     */
+    private void syncUntil(BooleanSupplier condition) throws InterruptedException {
+        FeatureInstaller installer = Objects.requireNonNull(this.installer);
+        long deadline = System.currentTimeMillis() + TIMEOUT_MS;
+        while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline) {
+            installer.syncConfiguration();
+            Thread.sleep(50);
+        }
+        assertTrue(condition.getAsBoolean(), "Configuration was not processed again");
     }
 
     @Test
