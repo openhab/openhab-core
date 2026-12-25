@@ -316,7 +316,8 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         };
         ruleRegistry.addRegistryChangeListener(listener);
         for (Rule rule : ruleRegistry.getAll()) {
-            addRule(rule);
+            // the listener may already have added this rule or a newer version of it
+            addRule(rule, false);
         }
 
         updateDisabledRulesCleanupDelay(configuration);
@@ -495,25 +496,35 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
      * @param newRule a rule which has to be added.
      */
     protected void addRule(Rule newRule) {
+        addRule(newRule, true);
+    }
+
+    private void addRule(Rule newRule, boolean replaceExisting) {
+        final String rUID = newRule.getUID();
+        final WrappedRule rule = new WrappedRule(newRule);
+        rule.setStatusInfo(disabledRulesStorage.get(rUID) == null ? new RuleStatusInfo(RuleStatus.INITIALIZING)
+                : new RuleStatusInfo(RuleStatus.UNINITIALIZED, RuleStatusDetail.DISABLED));
+
+        final WrappedRule oldRule;
         synchronized (this) {
             if (isDisposed) {
                 throw new IllegalStateException("RuleEngineImpl is disposed!");
             }
+            oldRule = managedRules.get(rUID);
+            // While the engine is activated, the constructor and the registry listener can add the same rule at the
+            // same time. Only one of them must initialize it, otherwise one removes the module handlers of the other.
+            // Rules are equal if they have the same UID, so compare the instances to still accept a changed rule.
+            if (oldRule != null && (!replaceExisting || oldRule.unwrap() == newRule)) { // NOPMD
+                return;
+            }
+            managedRules.put(rUID, rule);
         }
-        final String rUID = newRule.getUID();
-        final WrappedRule rule = new WrappedRule(newRule);
-        managedRules.put(rUID, rule);
         // Inform cleaner that the rule is present again (clears missing timestamp)
         DisabledRulesCleaner c = disabledRulesCleaner.get();
         if (c != null) {
             c.onRuleAdded(rUID);
         }
-        RuleStatusInfo initStatusInfo = disabledRulesStorage.get(rUID) == null
-                ? new RuleStatusInfo(RuleStatus.INITIALIZING)
-                : new RuleStatusInfo(RuleStatus.UNINITIALIZED, RuleStatusDetail.DISABLED);
-        rule.setStatusInfo(initStatusInfo);
 
-        WrappedRule oldRule = getManagedRule(rUID);
         if (oldRule != null) {
             unregister(oldRule);
         }
