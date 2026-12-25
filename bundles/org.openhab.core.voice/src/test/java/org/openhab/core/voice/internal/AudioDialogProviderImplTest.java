@@ -15,6 +15,7 @@ package org.openhab.core.voice.internal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -33,9 +34,11 @@ import org.openhab.core.audio.AudioSource;
 import org.openhab.core.audio.AudioStream;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogContext;
+import org.openhab.core.voice.dialog.DialogListener;
 import org.openhab.core.voice.dialog.trigger.BasicDTService;
 import org.openhab.core.voice.dialog.trigger.DTListener;
 import org.openhab.core.voice.dialog.trigger.DTServiceHandle;
+import org.openhab.core.voice.dialog.trigger.DTTriggeredEvent;
 import org.openhab.core.voice.dialog.trigger.ks.KSException;
 import org.openhab.core.voice.dialog.trigger.ks.KSListener;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
@@ -69,35 +72,44 @@ public class AudioDialogProviderImplTest {
     }
 
     @Test
-    public void triggeredDialogRunsOnIdleAndOnAbort() {
-        AtomicReference<@Nullable DTServiceHandle> handleRef = new AtomicReference<>();
-        when(voiceManager.startDialog(any(DialogContext.class))).thenAnswer(invocation -> {
-            DialogContext context = invocation.getArgument(0);
-            BasicDTService dt = assertInstanceOf(BasicDTService.class, context.dt());
-            DTServiceHandle handle = dt.registerListener(mock(DTListener.class));
-            handleRef.set(handle);
-            return handle;
-        });
+    public void triggeredDialogRunsItsCallbacks() {
+        DTServiceHandle handle = startTriggeredDialog();
+        DialogListener listener = startedDialogListener();
 
-        Runnable trigger = provider.startDialog(sink, source, null, null, abortCount::incrementAndGet,
-                idleCount::incrementAndGet);
-        assertNotNull(trigger);
-        DTServiceHandle handle = handleRef.get();
-        assertNotNull(handle);
-
-        handle.onDialogIdle();
-        handle.onDialogIdle();
-        assertEquals(2, idleCount.get());
+        listener.onIdle();
+        assertEquals(1, idleCount.get());
         assertEquals(0, abortCount.get());
 
         handle.abort();
         assertEquals(1, abortCount.get());
-        handle.onDialogIdle();
-        assertEquals(2, idleCount.get());
     }
 
     @Test
-    public void keywordSpottingDialogRunsOnIdleAndPassesItToTheKeywordSpotter() throws KSException {
+    public void triggerReachesTheDialogWhateverHandleTheVoiceManagerReturns() {
+        DTListener dtListener = mock(DTListener.class);
+        when(voiceManager.startDialog(any(DialogContext.class))).thenAnswer(invocation -> {
+            DialogContext context = invocation.getArgument(0);
+            assertInstanceOf(BasicDTService.class, context.dt()).registerListener(dtListener);
+            return mock(DTServiceHandle.class);
+        });
+
+        Runnable trigger = provider.startDialog(sink, source, null, null, null);
+        assertNotNull(trigger);
+        verifyNoInteractions(dtListener);
+
+        trigger.run();
+        verify(dtListener).dtEventReceived(any(DTTriggeredEvent.class));
+    }
+
+    @Test
+    public void triggeredDialogThatFailsToStartHasNoTrigger() {
+        when(voiceManager.startDialog(any(DialogContext.class))).thenReturn(null);
+
+        assertNull(provider.startDialog(sink, source, null, null, null));
+    }
+
+    @Test
+    public void keywordSpottingDialogRunsItsCallbacks() throws KSException {
         KSService ks = mock(KSService.class);
         KSServiceHandle ksHandle = mock(KSServiceHandle.class);
         when(ks.spot(any(), any(), any(), any())).thenReturn(ksHandle);
@@ -106,22 +118,45 @@ public class AudioDialogProviderImplTest {
 
         assertTrue(provider.startKeywordSpottingDialog(sink, source, null, null, abortCount::incrementAndGet,
                 idleCount::incrementAndGet));
-        ArgumentCaptor<DialogContext> contextCaptor = ArgumentCaptor.forClass(DialogContext.class);
-        verify(voiceManager).startDialog(contextCaptor.capture());
-        KSService wrapped = assertInstanceOf(KSService.class, contextCaptor.getValue().dt());
+        KSService wrapped = assertInstanceOf(KSService.class, startedDialogContext().dt());
         KSServiceHandle handle = wrapped.spot(mock(KSListener.class), mock(AudioStream.class), Locale.ENGLISH,
                 "keyword");
 
-        handle.onDialogIdle();
+        DialogListener listener = startedDialogListener();
+        listener.onIdle();
         assertEquals(1, idleCount.get());
-        verify(ksHandle).onDialogIdle();
         assertEquals(0, abortCount.get());
 
         handle.abort();
         verify(ksHandle).abort();
         assertEquals(1, abortCount.get());
-        handle.onDialogIdle();
-        assertEquals(1, idleCount.get());
-        verify(ksHandle).onDialogIdle();
+    }
+
+    private DTServiceHandle startTriggeredDialog() {
+        AtomicReference<@Nullable DTServiceHandle> handleRef = new AtomicReference<>();
+        when(voiceManager.startDialog(any(DialogContext.class))).thenAnswer(invocation -> {
+            DialogContext context = invocation.getArgument(0);
+            BasicDTService dt = assertInstanceOf(BasicDTService.class, context.dt());
+            DTServiceHandle handle = dt.registerListener(mock(DTListener.class));
+            handleRef.set(handle);
+            return handle;
+        });
+        assertNotNull(provider.startDialog(sink, source, null, null, abortCount::incrementAndGet,
+                idleCount::incrementAndGet));
+        DTServiceHandle handle = handleRef.get();
+        assertNotNull(handle);
+        return handle;
+    }
+
+    private DialogContext startedDialogContext() {
+        ArgumentCaptor<DialogContext> contextCaptor = ArgumentCaptor.forClass(DialogContext.class);
+        verify(voiceManager).startDialog(contextCaptor.capture());
+        return contextCaptor.getValue();
+    }
+
+    private DialogListener startedDialogListener() {
+        DialogListener listener = startedDialogContext().listener();
+        assertNotNull(listener);
+        return listener;
     }
 }

@@ -46,6 +46,7 @@ import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.voice.dialog.DialogContext;
+import org.openhab.core.voice.dialog.DialogListener;
 import org.openhab.core.voice.dialog.trigger.DTErrorEvent;
 import org.openhab.core.voice.dialog.trigger.DTException;
 import org.openhab.core.voice.dialog.trigger.DTTriggeredEvent;
@@ -84,6 +85,7 @@ public class DialogProcessorTest {
     private final DialogFeedbackService feedbackService = mock(DialogFeedbackService.class);
     private final VoiceI18nProvider i18nProvider = mock(VoiceI18nProvider.class);
     private final DialogProcessor.DialogCoordinator eventListener = mock(DialogProcessor.DialogCoordinator.class);
+    private final DialogListener dialogListener = mock(DialogListener.class);
     private final ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
 
     @BeforeEach
@@ -117,7 +119,7 @@ public class DialogProcessorTest {
                 : hlis;
 
         return new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(source).withSink(sink).withKS(ks)
-                .withSTT(stt).withTTS(tts).withVoice(voice).withHLIs(interpreters).build();
+                .withListener(dialogListener).withSTT(stt).withTTS(tts).withVoice(voice).withHLIs(interpreters).build();
     }
 
     private DialogContext createTestContext(List<HumanLanguageInterpreter> hlis, boolean withDt) {
@@ -132,8 +134,9 @@ public class DialogProcessorTest {
         List<HumanLanguageInterpreter> interpreters = hlis.isEmpty() ? List.of(mock(HumanLanguageInterpreter.class))
                 : hlis;
 
-        DialogContext.Builder builder = new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(source)
-                .withSink(sink).withSTT(stt).withTTS(tts).withVoice(voice).withHLIs(interpreters);
+        DialogContext.Builder builder = new DialogContext.Builder("keyword", Locale.ENGLISH)
+                .withListener(dialogListener).withSource(source).withSink(sink).withSTT(stt).withTTS(tts)
+                .withVoice(voice).withHLIs(interpreters);
 
         if (withDt) {
             builder.withKS(ks);
@@ -319,7 +322,7 @@ public class DialogProcessorTest {
         verify(feedbackService).playStopSound();
         verify(eventListener).onReleaseGroup(context);
         verify(eventListener).onDialogStopped(context);
-        verify(audioDriver, never()).notifyTriggerIdle();
+        verify(dialogListener, never()).onIdle();
     }
 
     @Test
@@ -351,8 +354,9 @@ public class DialogProcessorTest {
         assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
         verifyNoInteractions(feedbackService);
         verify(eventListener).onReleaseGroup(context);
-        verify(eventListener).onDialogStopped(context);
-        verify(audioDriver, never()).notifyTriggerIdle();
+        InOrder inOrder = inOrder(eventListener, dialogListener);
+        inOrder.verify(eventListener).onDialogStopped(context);
+        inOrder.verify(dialogListener).onIdle();
     }
 
     @Test
@@ -369,14 +373,14 @@ public class DialogProcessorTest {
         sttListenerCaptor.getValue().sttEventReceived(new SpeechRecognitionEvent("hello", 1.0f));
 
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
-        InOrder inOrder = inOrder(eventListener, audioDriver);
+        InOrder inOrder = inOrder(eventListener, audioDriver, dialogListener);
         inOrder.verify(eventListener).onReleaseGroup(context);
-        inOrder.verify(audioDriver).notifyTriggerIdle();
+        inOrder.verify(dialogListener).onIdle();
         verify(eventListener, never()).onDialogStopped(context);
     }
 
     @Test
-    public void finishDialogNotifiesTriggerIdleWhenNothingWasRecognized() throws STTException {
+    public void finishDialogNotifiesListenerIdleWhenNothingWasRecognized() throws STTException {
         DialogContext context = createTestContext(List.of());
         DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
                 speechSynthesizer, i18nProvider, eventListener);
@@ -389,11 +393,11 @@ public class DialogProcessorTest {
         sttListenerCaptor.getValue().sttEventReceived(new SpeechRecognitionErrorEvent("nothing heard"));
 
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
-        verify(audioDriver).notifyTriggerIdle();
+        verify(dialogListener).onIdle();
     }
 
     @Test
-    public void finishDialogNotifiesTriggerIdleWhenRecognitionFailsToStart() throws STTException {
+    public void finishDialogNotifiesListenerIdleWhenRecognitionFailsToStart() throws STTException {
         when(audioDriver.startRecognition(any())).thenThrow(STTException.class);
         DialogContext context = createTestContext(List.of());
         DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
@@ -403,11 +407,11 @@ public class DialogProcessorTest {
         processor.startSimpleDialog();
 
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
-        verify(audioDriver).notifyTriggerIdle();
+        verify(dialogListener).onIdle();
     }
 
     @Test
-    public void ignoredTriggerNotifiesTriggerIdle() throws DTException, STTException {
+    public void ignoredTriggerNotifiesListenerIdle() throws DTException, STTException {
         when(eventListener.onAcquireGroup(any())).thenReturn(false);
         DialogContext context = createTestContext(List.of());
         DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
@@ -418,7 +422,7 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
         verify(audioDriver, never()).startRecognition(any());
-        verify(audioDriver).notifyTriggerIdle();
+        verify(dialogListener).onIdle();
     }
 
     @Test
@@ -445,7 +449,7 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
         assertTrue(processor.isProcessing());
-        verify(audioDriver, never()).notifyTriggerIdle();
+        verify(dialogListener, never()).onIdle();
     }
 
     @Test
@@ -466,7 +470,7 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
         verifyNoInteractions(speechSynthesizer);
-        verify(audioDriver, never()).notifyTriggerIdle();
+        verify(dialogListener, never()).onIdle();
     }
 
     @Test
@@ -486,7 +490,7 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
         verifyNoInteractions(speechSynthesizer);
-        verify(audioDriver, never()).notifyTriggerIdle();
+        verify(dialogListener, never()).onIdle();
     }
 
     @Test
@@ -596,7 +600,7 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
         verify(eventListener).onReleaseGroup(context);
-        verify(audioDriver).notifyTriggerIdle();
+        verify(dialogListener).onIdle();
     }
 
     @Test
@@ -615,7 +619,7 @@ public class DialogProcessorTest {
         verify(speechSynthesizer).say(eq("answer"), any(), any(), any(), any());
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
         verify(eventListener).onReleaseGroup(context);
-        verify(audioDriver).notifyTriggerIdle();
+        verify(dialogListener).onIdle();
     }
 
     @Test
@@ -688,7 +692,7 @@ public class DialogProcessorTest {
         sttListenerCaptor.getValue().sttEventReceived(new RecognitionStopEvent());
 
         verifyNoInteractions(feedbackService);
-        verify(audioDriver, never()).notifyTriggerIdle();
+        verify(dialogListener, never()).onIdle();
     }
 
     @Test
@@ -957,7 +961,7 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
         // the recognition stream closes before the dialog reports it is done
-        InOrder inOrder = inOrder(audioDriver, eventListener);
+        InOrder inOrder = inOrder(audioDriver, eventListener, dialogListener);
         inOrder.verify(audioDriver).stopRecognition(followUpListener);
         inOrder.verify(eventListener).onReleaseGroup(context);
         verify(feedbackService, times(2)).setListening(false);
@@ -1421,7 +1425,7 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
         verifyNoInteractions(speechSynthesizer);
-        verify(audioDriver, never()).notifyTriggerIdle();
+        verify(dialogListener, never()).onIdle();
     }
 
     @Test
@@ -1461,7 +1465,7 @@ public class DialogProcessorTest {
 
         assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
         verifyNoInteractions(speechSynthesizer);
-        verify(audioDriver, never()).notifyTriggerIdle();
+        verify(dialogListener, never()).onIdle();
     }
 
     @Test
@@ -1489,7 +1493,7 @@ public class DialogProcessorTest {
         assertFalse(processor.isProcessing());
         verify(hli, never()).interpret(any(Locale.class), any(InterpreterContext.class));
         verifyNoInteractions(speechSynthesizer);
-        verify(audioDriver, never()).notifyTriggerIdle();
+        verify(dialogListener, never()).onIdle();
     }
 
     @Test
@@ -1510,7 +1514,7 @@ public class DialogProcessorTest {
         ksListenerCaptor.getValue().dtEventReceived(new DTTriggeredEvent());
         assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
         verify(audioDriver, times(1)).startRecognition(any(STTListener.class));
-        verify(audioDriver, never()).notifyTriggerIdle();
+        verify(dialogListener, never()).onIdle();
     }
 
     @Test

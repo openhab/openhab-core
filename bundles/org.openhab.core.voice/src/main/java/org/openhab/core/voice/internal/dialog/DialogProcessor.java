@@ -26,6 +26,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.voice.dialog.DialogContext;
+import org.openhab.core.voice.dialog.DialogListener;
 import org.openhab.core.voice.dialog.trigger.DTErrorEvent;
 import org.openhab.core.voice.dialog.trigger.DTEvent;
 import org.openhab.core.voice.dialog.trigger.DTException;
@@ -431,7 +432,7 @@ public class DialogProcessor {
             logger.warn("Ignoring dialog start event, dialog group '{}' running", dialogContext.dialogGroup());
             // the client that sent the trigger is waiting for a reply
             if (!stopped && state == DialogState.WAITING_FOR_TRIGGER) {
-                audioDriver.notifyTriggerIdle();
+                notifyIdle();
             }
             return;
         }
@@ -547,6 +548,9 @@ public class DialogProcessor {
         }
     }
 
+    /**
+     * Finishes the current dialog turn, unless the session is no longer current.
+     */
     private void finishDialog(RecognitionSession session) {
         boolean notifyStopped = false;
         synchronized (stateLock) {
@@ -565,9 +569,17 @@ public class DialogProcessor {
         releaseGroup();
         if (notifyStopped) {
             coordinator.onDialogStopped(dialogContext);
+            notifyIdle();
         } else if (state == DialogState.WAITING_FOR_TRIGGER) {
             // after releasing the group, so a trigger sent in response can start a new interaction
-            audioDriver.notifyTriggerIdle();
+            notifyIdle();
+        }
+    }
+
+    private void notifyIdle() {
+        DialogListener listener = dialogContext.listener();
+        if (listener != null) {
+            listener.onIdle();
         }
     }
 
@@ -750,6 +762,8 @@ public class DialogProcessor {
      * when it starts interpreting and when the dialog has stopped.
      * <p>
      * One coordinator serves all dialogs, so its methods can be called from several threads at the same time.
+     * Clients that want to listen for state changes and events to their dialog should use {@link DialogListener}
+     * instead.
      */
     public interface DialogCoordinator {
         /**
