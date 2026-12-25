@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.client.Response;
+import org.eclipse.jetty.ee10.servlet.ServletContextRequest;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.util.Callback;
@@ -135,6 +136,10 @@ public class AsyncProxyServlet extends org.eclipse.jetty.ee10.proxy.AsyncProxySe
             public void onStartAsync(AsyncEvent event) {
             }
         });
+
+        // Jetty does not call the AsyncListener if the client fails while a write callback is still running, but it
+        // calls the failure listener of the underlying request in that case as well. Aborting twice has no effect.
+        ServletContextRequest.getServletContextRequest(clientRequest).addFailureListener(proxyRequest::abort);
 
         super.sendProxyRequest(clientRequest, proxyResponse, proxyRequest);
     }

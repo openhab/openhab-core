@@ -20,6 +20,7 @@ import static org.mockito.Mockito.*;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -28,6 +29,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.Response;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
+import org.eclipse.jetty.ee10.servlet.ServletContextRequest;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpURI;
@@ -67,7 +69,11 @@ public class AsyncProxyServletTest {
     private final CountDownLatch backendRelease = new CountDownLatch(1);
     private final CountDownLatch proxyResponseFailed = new CountDownLatch(1);
     private final CountDownLatch chunkWrittenByProxy = new CountDownLatch(1);
+    private final CountDownLatch clientFailureNotified = new CountDownLatch(1);
+    private final CompletableFuture<Boolean> clientFailedDuringWriteCallback = new CompletableFuture<>();
     private final AtomicInteger bytesWrittenByProxy = new AtomicInteger();
+
+    private volatile boolean holdWriteCallback;
 
     private @Nullable Server backend;
     private @Nullable Server proxy;
@@ -88,6 +94,17 @@ public class AsyncProxyServletTest {
             try {
                 backendRelease.await(30, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void awaitClientFailure() {
+        if (holdWriteCallback) {
+            try {
+                clientFailedDuringWriteCallback.complete(clientFailureNotified.await(10, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                clientFailedDuringWriteCallback.complete(false);
                 Thread.currentThread().interrupt();
             }
         }
@@ -119,6 +136,9 @@ public class AsyncProxyServletTest {
             @Override
             @NonNullByDefault({})
             protected StreamWriter newWriteListener(HttpServletRequest request, Response proxyResponse) {
+                // registered last, so it is called after Jetty and the proxy have been notified
+                ServletContextRequest.getServletContextRequest(request)
+                        .addFailureListener(failure -> clientFailureNotified.countDown());
                 return new StreamWriter(request, proxyResponse) {
                     private int length;
 
@@ -132,6 +152,7 @@ public class AsyncProxyServletTest {
                     protected void complete() {
                         if (bytesWrittenByProxy.addAndGet(length) >= CHUNK_SIZE) {
                             chunkWrittenByProxy.countDown();
+                            awaitClientFailure();
                         }
                         super.complete();
                     }
@@ -177,6 +198,19 @@ public class AsyncProxyServletTest {
     @Test
     @Timeout(30)
     public void clientStreamResetAbortsUpstreamRequest() throws Exception {
+        assertClientStreamResetAbortsUpstreamRequest();
+    }
+
+    @Test
+    @Timeout(30)
+    public void clientStreamResetDuringWriteCallbackAbortsUpstreamRequest() throws Exception {
+        holdWriteCallback = true;
+        assertClientStreamResetAbortsUpstreamRequest();
+        assertTrue(clientFailedDuringWriteCallback.get(10, TimeUnit.SECONDS),
+                "client failure was not notified while the write callback was running");
+    }
+
+    private void assertClientStreamResetAbortsUpstreamRequest() throws Exception {
         HTTP2Client client = this.client;
         Server proxy = this.proxy;
         if (client == null || proxy == null) {
