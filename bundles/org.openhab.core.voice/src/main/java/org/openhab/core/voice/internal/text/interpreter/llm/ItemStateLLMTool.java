@@ -148,7 +148,8 @@ public class ItemStateLLMTool implements LLMTool {
             if (stateOnly) {
                 return formattedState;
             }
-            sb.append(item.getName()).append(": ").append(formattedState).append("\n");
+            // escape line breaks, so a multi-line state cannot be mistaken for the state of another Item
+            sb.append(item.getName()).append(": ").append(formattedState.replaceAll("\\R", "\\\\n")).append("\n");
         }
 
         return sb.toString();

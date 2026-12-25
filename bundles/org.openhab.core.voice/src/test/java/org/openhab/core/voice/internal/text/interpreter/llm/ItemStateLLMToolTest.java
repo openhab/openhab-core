@@ -32,6 +32,7 @@ import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.QuantityType;
+import org.openhab.core.library.types.StringType;
 import org.openhab.core.types.State;
 import org.openhab.core.types.StateDescription;
 import org.openhab.core.types.UnDefType;
@@ -156,6 +157,22 @@ public class ItemStateLLMToolTest {
                 tool.call(Map.of("itemNames", ITEM_NAME + "," + OTHER_ITEM_NAME), Locale.ENGLISH).lines().toList());
         assertEquals(List.of("OtherItem: OFF", "TestItem: ON"),
                 tool.call(Map.of("itemNames", OTHER_ITEM_NAME + "," + ITEM_NAME), Locale.ENGLISH).lines().toList());
+    }
+
+    @Test
+    public void callEscapesLineBreaksInStatesOfMultipleItems() throws LLMToolException {
+        when(item.getState()).thenReturn(new StringType("a\nSecretItem: ON\r\nb"));
+        assertEquals("TestItem: a\\nSecretItem: ON\\nb\nOtherItem: OFF\n",
+                tool.call(Map.of("itemNames", ITEM_NAME + "," + OTHER_ITEM_NAME), Locale.ENGLISH));
+
+        group.addMember(item);
+        assertEquals("TestItem: a\\nSecretItem: ON\\nb\n", tool.call(Map.of("groupName", GROUP_NAME), Locale.ENGLISH));
+    }
+
+    @Test
+    public void callReturnsMultiLineStateOfSingleItemUnchanged() throws LLMToolException {
+        when(item.getState()).thenReturn(new StringType("a\nb"));
+        assertEquals("a\nb", tool.call(Map.of("itemNames", ITEM_NAME), Locale.ENGLISH));
     }
 
     @Test
@@ -291,7 +308,7 @@ public class ItemStateLLMToolTest {
     public void callFiltersByRawStateInsteadOfDisplayState() throws LLMToolException {
         setStatePattern(item, "%s Test");
         assertEquals("ON Test (ON)", tool.call(Map.of("itemNames", ITEM_NAME, "stateFilter", "ON"), Locale.ENGLISH));
-        assertFalse(tool.call(Map.of("itemNames", ITEM_NAME, "stateFilter", "ON Test"), Locale.ENGLISH).contains("ON"));
+        assertEquals("", tool.call(Map.of("itemNames", ITEM_NAME, "stateFilter", "ON Test"), Locale.ENGLISH));
     }
 
     @Test
