@@ -18,7 +18,6 @@ import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -86,10 +85,6 @@ public final class EnergyMetadataParser {
     private static final String KEY_CONTROL = "control";
     private static final String KEY_SOC = "soc";
     private static final String KEY_INVERT = "invert";
-    private static final String KEY_PROGRAMS = "programs";
-    private static final String KEY_PROGRAM_ITEM = "programItem";
-    private static final char PROGRAM_SEPARATOR = '_';
-    private static final Pattern PROGRAM_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9]*");
 
     private static final String KEY_PROFILE = "profile";
     private static final String KEY_MEASURE = "measure";
@@ -142,131 +137,28 @@ public final class EnergyMetadataParser {
      * A successfully parsed declaration, together with everything about it that deserved the user's attention but was
      * not bad enough to drop it.
      */
-    public record ParsedDeclaration(EnergyParticipant participant, List<String> warnings, @Nullable String programItem,
-            Map<String, EnergyParticipant> programs) {
+    public record ParsedDeclaration(EnergyParticipant participant, List<String> warnings) {
 
-        /** Copies the warnings and the programs so the record stays immutable. */
+        /** Copies the warnings so the record stays immutable. */
         public ParsedDeclaration {
             warnings = List.copyOf(warnings);
-            programs = Collections.unmodifiableMap(new LinkedHashMap<>(programs));
-        }
-
-        /** Creates a declaration without named programs. */
-        public ParsedDeclaration(EnergyParticipant participant, List<String> warnings) {
-            this(participant, warnings, null, Map.of());
-        }
-
-        /**
-         * Returns the participant as it is while a program is selected: with the program's own parameters, or as
-         * declared when the name is {@code null} or none of the programs, compared without case.
-         *
-         * @param program the name the program Item carries, or {@code null} when it carries none
-         */
-        public EnergyParticipant participantFor(@Nullable String program) {
-            if (program != null) {
-                for (Map.Entry<String, EnergyParticipant> entry : programs.entrySet()) {
-                    if (entry.getKey().equalsIgnoreCase(program.trim())) {
-                        return entry.getValue();
-                    }
-                }
-            }
-            return participant;
         }
     }
 
     public static ParsedDeclaration parse(String itemName, String value, Map<String, Object> configuration)
             throws EnergyMetadataParseException {
         List<String> warnings = new ArrayList<>();
-        Map<String, Object> base = new LinkedHashMap<>();
-        Map<String, Map<String, Object>> overrides = programOverrides(configuration, base);
-        String programItem = text(configuration, KEY_PROGRAM_ITEM);
-        if (programItem != null && overrides.isEmpty()) {
-            warnings.add("'" + KEY_PROGRAM_ITEM + "' does nothing without '" + KEY_PROGRAMS + "'");
-        } else if (programItem == null && !overrides.isEmpty()) {
-            warnings.add("'" + KEY_PROGRAMS + "' does nothing without a '" + KEY_PROGRAM_ITEM + "'");
-        }
-        EnergyParticipant participant = parseOne(itemName, value, base, warnings);
-        Map<String, EnergyParticipant> programs = new LinkedHashMap<>();
-        for (Map.Entry<String, Map<String, Object>> program : overrides.entrySet()) {
-            Map<String, Object> merged = new LinkedHashMap<>(base);
-            merged.putAll(program.getValue());
-            List<String> found = new ArrayList<>();
-            try {
-                programs.put(program.getKey(), parseOne(itemName, value, merged, found));
-            } catch (EnergyMetadataParseException e) {
-                throw new EnergyMetadataParseException("program '" + program.getKey() + "': " + e.getMessage(), e);
-            }
-            found.stream().filter(warning -> !warnings.contains(warning))
-                    .forEach(warning -> warnings.add("program '" + program.getKey() + "': " + warning));
-        }
-        return new ParsedDeclaration(participant, warnings, programItem, programs);
-    }
-
-    private static EnergyParticipant parseOne(String itemName, String value, Map<String, Object> configuration,
-            List<String> warnings) throws EnergyMetadataParseException {
         try {
-            return switch (value.trim().toLowerCase(Locale.ROOT)) {
+            EnergyParticipant participant = switch (value.trim().toLowerCase(Locale.ROOT)) {
                 case VALUE_PROVIDER -> parseProvider(itemName, configuration, warnings);
                 case VALUE_CONSUMER -> parseConsumer(itemName, configuration, warnings);
                 default -> throw new EnergyMetadataParseException(
                         "the value must be '" + VALUE_PROVIDER + "' or '" + VALUE_CONSUMER + "', not '" + value + "'");
             };
+            return new ParsedDeclaration(participant, warnings);
         } catch (IllegalArgumentException | ArithmeticException | DateTimeException e) {
             throw new EnergyMetadataParseException(e.getMessage(), e);
         }
-    }
-
-    /**
-     * Splits a configuration into what holds for every program and what each named program sets differently: a key
-     * written as the program name, an underscore and a key of the declaration.
-     *
-     * @param configuration the configuration as declared
-     * @param base receives every key that is not about programs
-     * @return the keys each program overrides, by program name in the declared order
-     */
-    private static Map<String, Map<String, Object>> programOverrides(Map<String, Object> configuration,
-            Map<String, Object> base) throws EnergyMetadataParseException {
-        Map<String, Map<String, Object>> overrides = new LinkedHashMap<>();
-        String names = text(configuration, KEY_PROGRAMS);
-        if (names != null) {
-            for (String name : names.split(",")) {
-                String program = name.trim();
-                if (!PROGRAM_NAME.matcher(program).matches()) {
-                    throw new EnergyMetadataParseException("a program name is letters and digits and starts with a "
-                            + "letter, which '" + program + "' is not");
-                }
-                if (overrides.keySet().stream().anyMatch(program::equalsIgnoreCase)) {
-                    throw new EnergyMetadataParseException(
-                            "program '" + program + "' is named twice, names are compared without case");
-                }
-                overrides.put(program, new LinkedHashMap<>());
-            }
-        }
-        for (Map.Entry<String, Object> entry : configuration.entrySet()) {
-            String key = entry.getKey();
-            if (KEY_PROGRAMS.equals(key) || KEY_PROGRAM_ITEM.equals(key)) {
-                continue;
-            }
-            int separator = key.indexOf(PROGRAM_SEPARATOR);
-            Map<String, Object> program = null;
-            for (Map.Entry<String, Map<String, Object>> named : overrides.entrySet()) {
-                if (separator > 0 && separator < key.length() - 1
-                        && named.getKey().equalsIgnoreCase(key.substring(0, separator))) {
-                    program = named.getValue();
-                }
-            }
-            if (program == null) {
-                base.put(key, entry.getValue());
-                continue;
-            }
-            String overridden = key.substring(separator + 1);
-            if (KEY_ID.equals(overridden)) {
-                throw new EnergyMetadataParseException(
-                        "a program cannot change the " + KEY_ID + ", as '" + key + "' tries to");
-            }
-            program.put(overridden, entry.getValue());
-        }
-        return overrides;
     }
 
     private static EnergyProvider parseProvider(String itemName, Map<String, Object> configuration,

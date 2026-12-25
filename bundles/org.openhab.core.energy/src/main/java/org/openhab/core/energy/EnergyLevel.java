@@ -12,8 +12,6 @@
  */
 package org.openhab.core.energy;
 
-import java.util.Optional;
-
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
@@ -52,20 +50,5 @@ public enum EnergyLevel {
     /** Tests whether this level is at least as permissive as the given one. */
     public boolean atLeast(EnergyLevel other) {
         return code >= other.code;
-    }
-
-    /**
-     * Resolves a numeric level code back to its constant.
-     *
-     * @param code the numeric level code, 0 through 3
-     * @return the matching level, or {@link Optional#empty()} if the code is out of range
-     */
-    public static Optional<EnergyLevel> fromCode(int code) {
-        for (EnergyLevel level : values()) {
-            if (level.code == code) {
-                return Optional.of(level);
-            }
-        }
-        return Optional.empty();
     }
 }

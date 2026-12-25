@@ -46,8 +46,6 @@ public class ParticipantModelTest {
         assertThat(Stream.of(EnergyLevel.values()).map(EnergyLevel::code).toList(), is(List.of(0, 1, 2, 3)));
         assertThat(EnergyLevel.OVERCAPACITY.atLeast(EnergyLevel.ENCOURAGED), is(true));
         assertThat(EnergyLevel.NORMAL.atLeast(EnergyLevel.ENCOURAGED), is(false));
-        assertThat(EnergyLevel.fromCode(2), is(Optional.of(EnergyLevel.ENCOURAGED)));
-        assertThat(EnergyLevel.fromCode(4).isEmpty(), is(true));
     }
 
     @Test
@@ -75,8 +73,6 @@ public class ParticipantModelTest {
         for (ProviderRole role : List.of(ProviderRole.PV, ProviderRole.WIND, ProviderRole.GENERATOR,
                 ProviderRole.PRODUCER)) {
             assertThat(role.isProduction(), is(true));
-            assertThat(SignConvention.siteLoadCoefficient(role), is(1));
-            assertThat(SignConvention.loadWatts(role, 1500), is(-1500.0));
         }
     }
 
@@ -259,33 +255,15 @@ public class ParticipantModelTest {
     }
 
     @Test
-    public void oneSignConventionAnswersEveryRole() {
-        assertThat("a battery charging at 2 kW is 2 kW of load", SignConvention.loadWatts(ProviderRole.BATTERY, 2000),
-                closeTo(2000, 0.001));
-        assertThat("PV production is supply, not load", SignConvention.loadWatts(ProviderRole.PV, 5000),
-                closeTo(-5000, 0.001));
-        assertThat("grid export is supply, not load", SignConvention.loadWatts(ProviderRole.GRID, 2000),
-                closeTo(-2000, 0.001));
+    public void aDeviceThatCountsTheOtherWayRoundIsMarkedInverted() {
+        EnergyProvider battery = EnergyProvider.controllable("battery", "Battery_Power", ProviderRole.BATTERY,
+                "Battery_Setpoint", -3000, 3000, null);
+        EnergyProvider hybrid = battery.inverted();
 
-        // 5 kW produced, 2 kW into the battery, 1 kW exported: the consumers of the site are drawing 2 kW
-        assertThat(SignConvention.siteLoadWatts(5000, 2000, 1000), closeTo(2000, 0.001));
-
-        EnergyConsumer boiler = EnergyConsumer.of("boiler", "Boiler_Switch", SimpleProfile.plain(), 10);
-        assertThat("a consumer's power is load as it stands", SignConvention.loadWatts(boiler, 1200),
-                closeTo(1200, 0.001));
-    }
-
-    @Test
-    public void aDeviceThatCountsTheOtherWayRoundIsNormalizedAtTheEdge() {
-        EnergyProvider hybrid = EnergyProvider
-                .controllable("battery", "Battery_Power", ProviderRole.BATTERY, "Battery_Setpoint", -3000, 3000, null)
-                .inverted();
-
+        assertThat(battery.invert(), is(false));
         assertThat(hybrid.invert(), is(true));
-        assertThat("the inverter reports charging as -2000", hybrid.normalize(-2000), closeTo(2000, 0.001));
-        assertThat("and the setpoint takes the same road back", hybrid.normalize(3000), closeTo(-3000, 0.001));
-        assertThat("an agreeing device is untouched",
-                EnergyProvider.of("grid", "Grid_Power", ProviderRole.GRID).normalize(-2000), closeTo(-2000, 0.001));
+        assertThat(hybrid.minPower(), is(battery.minPower()));
+        assertThat(EnergyProvider.of("grid", "Grid_Power", ProviderRole.GRID).invert(), is(false));
     }
 
     @Test

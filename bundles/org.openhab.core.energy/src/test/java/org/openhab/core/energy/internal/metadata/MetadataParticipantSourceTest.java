@@ -28,7 +28,6 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -38,13 +37,11 @@ import org.mockito.quality.Strictness;
 import org.openhab.core.common.registry.Provider;
 import org.openhab.core.common.registry.ProviderChangeListener;
 import org.openhab.core.config.core.status.ConfigStatusMessage;
-import org.openhab.core.energy.BatchProfile;
 import org.openhab.core.energy.EnergyConsumer;
 import org.openhab.core.energy.internal.ParticipantDeclarationStatus;
 import org.openhab.core.energy.spi.DeclarationOrigin;
 import org.openhab.core.energy.spi.EnergyDeclarations;
 import org.openhab.core.energy.spi.ParticipantDeclaration;
-import org.openhab.core.energy.spi.ProgramSelector;
 import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
@@ -60,24 +57,6 @@ import org.openhab.core.items.MetadataRegistry;
 public class MetadataParticipantSourceTest {
 
     private @Mock @NonNullByDefault({}) MetadataRegistry metadataRegistryMock;
-    private final Map<String, String> programs = new HashMap<>();
-    private final List<ProgramSelector.ProgramListener> programListeners = new ArrayList<>();
-    private final ProgramSelector programSelector = new ProgramSelector() {
-        @Override
-        public @Nullable String selectedProgram(String itemName) {
-            return programs.get(itemName);
-        }
-
-        @Override
-        public void addProgramListener(ProgramListener listener) {
-            programListeners.add(listener);
-        }
-
-        @Override
-        public void removeProgramListener(ProgramListener listener) {
-            programListeners.remove(listener);
-        }
-    };
 
     private final ParticipantDeclarationStatus configStatus = new ParticipantDeclarationStatus();
     private final List<ParticipantDeclaration> added = new ArrayList<>();
@@ -139,94 +118,6 @@ public class MetadataParticipantSourceTest {
 
     private static List<String> participantIds(MetadataParticipantSource source) {
         return source.getAll().stream().map(ParticipantDeclaration::participantId).sorted().toList();
-    }
-
-    private static final Map<String, Object> DISHWASHER = Map.of("profile", "batch", "ratedPower", "2000 W", "runtime",
-            "2 h", "programs", "eco,intensive", "programItem", "Dishwasher_Program", "eco_ratedPower", "900 W",
-            "intensive_ratedPower", "2400 W");
-
-    private static double ratedWatts(MetadataParticipantSource source) {
-        EnergyConsumer consumer = (EnergyConsumer) source.getAll().iterator().next().participant();
-        return ((BatchProfile) consumer.profile()).ratedPower().doubleValue();
-    }
-
-    private void select(@Nullable String program) {
-        if (program == null) {
-            programs.remove("Dishwasher_Program");
-        } else {
-            programs.put("Dishwasher_Program", program);
-        }
-        List.copyOf(programListeners).forEach(listener -> listener.programSelected("Dishwasher_Program", program));
-    }
-
-    @Test
-    public void theProgramItemSelectsTheProgramWhenTheDeclarationIsRead() {
-        programs.put("Dishwasher_Program", "eco");
-        MetadataParticipantSource source = start();
-        source.setProgramSelector(programSelector);
-
-        tellAdded(source, energy("Dishwasher_Start", "consumer", DISHWASHER));
-
-        assertThat(ratedWatts(source), is(900.0));
-    }
-
-    @Test
-    public void withoutASelectorOrAValueTheDeviceRunsAsDeclared() {
-        MetadataParticipantSource source = start(energy("Dishwasher_Start", "consumer", DISHWASHER));
-
-        assertThat(ratedWatts(source), is(2000.0));
-
-        source.setProgramSelector(programSelector);
-
-        assertThat(ratedWatts(source), is(2000.0));
-    }
-
-    @Test
-    public void aSelectorThatComesLaterAppliesTheProgramAndOneThatGoesTakesItAway() {
-        programs.put("Dishwasher_Program", "intensive");
-        MetadataParticipantSource source = start(energy("Dishwasher_Start", "consumer", DISHWASHER));
-
-        source.setProgramSelector(programSelector);
-
-        assertThat(ratedWatts(source), is(2400.0));
-
-        source.unsetProgramSelector(programSelector);
-
-        assertThat(ratedWatts(source), is(2000.0));
-        assertThat(programListeners, is(empty()));
-    }
-
-    @Test
-    public void aChangeOfTheProgramItemDeclaresTheDeviceAnewAndAnotherItemDoesNot() {
-        MetadataParticipantSource source = start(energy("Dishwasher_Start", "consumer", DISHWASHER));
-        source.setProgramSelector(programSelector);
-
-        select("INTENSIVE");
-
-        assertThat(ratedWatts(source), is(2400.0));
-        assertThat(updated, hasSize(1));
-
-        programListeners.get(0).programSelected("Some_Other_Item", "eco");
-        select("INTENSIVE");
-
-        assertThat(ratedWatts(source), is(2400.0));
-        assertThat(updated, hasSize(1));
-
-        select(null);
-
-        assertThat(ratedWatts(source), is(2000.0));
-        assertThat(participantIds(source), contains("Dishwasher_Start"));
-    }
-
-    @Test
-    public void aWithdrawnDeclarationNoLongerFollowsItsProgramItem() {
-        MetadataParticipantSource source = start(energy("Dishwasher_Start", "consumer", DISHWASHER));
-        source.setProgramSelector(programSelector);
-
-        tellRemoved(source, energy("Dishwasher_Start", "consumer", DISHWASHER));
-        select("eco");
-
-        assertThat(source.getAll(), is(empty()));
     }
 
     @Test
@@ -598,18 +489,6 @@ public class MetadataParticipantSourceTest {
     }
 
     @Test
-    public void aProgramChangeOnTheItemThatDoesNotHaveASharedIdLeavesTheOwnerInPlace() {
-        Map<String, Object> second = new HashMap<>(DISHWASHER);
-        second.put("id", "boiler");
-        MetadataParticipantSource source = start(BOILER_A, energy("Boiler_Z", "consumer", second));
-        source.setProgramSelector(programSelector);
-
-        select("intensive");
-
-        assertThat(ownerOfBoiler(source), is("Boiler_A"));
-    }
-
-    @Test
     public void anIdentityStaysBlockedWhileASecondUnreadableDeclarationClaimsIt() {
         MetadataParticipantSource source = start();
         tellAdded(source, energy("Heater_A", "consumer", Map.of("id", "heater", "profile", "unicycle")));
@@ -686,34 +565,6 @@ public class MetadataParticipantSourceTest {
     }
 
     @Test
-    public void aProgramHeardOfWhileTheSelectorIsAskedIsNotOverwrittenByItsAnswer() {
-        MetadataParticipantSource source = start(energy("Dishwasher_Start", "consumer", DISHWASHER));
-        List<ProgramSelector.ProgramListener> listeners = new ArrayList<>();
-        ProgramSelector overtaken = new ProgramSelector() {
-            @Override
-            public @Nullable String selectedProgram(String itemName) {
-                listeners.forEach(listener -> listener.programSelected(itemName, "eco"));
-                listeners.forEach(listener -> listener.programSelected(itemName, null));
-                return "intensive";
-            }
-
-            @Override
-            public void addProgramListener(ProgramListener listener) {
-                listeners.add(listener);
-            }
-
-            @Override
-            public void removeProgramListener(ProgramListener listener) {
-                listeners.remove(listener);
-            }
-        };
-
-        source.setProgramSelector(overtaken);
-
-        assertThat(ratedWatts(source), is(2000.0));
-    }
-
-    @Test
     public void stoppingWithdrawsEveryDeclarationAndEveryReport() {
         MetadataParticipantSource source = start(energy("Wallbox_Current", "consumer", WALLBOX),
                 energy("Boiler_Switch", "consumer", Map.of("profile", "unicycle")));
@@ -745,38 +596,6 @@ public class MetadataParticipantSourceTest {
         source.removed(wallbox);
 
         assertThat(participantIds(source), contains("Wallbox_Current"));
-    }
-
-    @Test
-    public void aSelectorThatComesWhileADeclarationIsReadIsAskedForItsProgram() {
-        MetadataParticipantSource source = start();
-        Metadata dishwasher = energy("Dishwasher_Start", "consumer", DISHWASHER);
-        held.put(dishwasher.getUID(), dishwasher);
-        programs.put("Dishwasher_Program", "eco");
-        when(metadataRegistryMock.get(dishwasher.getUID())).thenAnswer(invocation -> {
-            source.setProgramSelector(programSelector);
-            return dishwasher;
-        }).thenReturn(dishwasher);
-
-        source.added(dishwasher);
-
-        assertThat(ratedWatts(source), is(900.0));
-    }
-
-    @Test
-    public void aProgramRememberedForADeclarationThatWentIsNotUsedWhenItReturns() {
-        Metadata dishwasher = energy("Dishwasher_Start", "consumer", DISHWASHER);
-        programs.put("Dishwasher_Program", "eco");
-        MetadataParticipantSource source = start();
-        source.setProgramSelector(programSelector);
-        tellAdded(source, dishwasher);
-        assertThat(ratedWatts(source), is(900.0));
-
-        tellRemoved(source, dishwasher);
-        source.unsetProgramSelector(programSelector);
-        tellAdded(source, dishwasher);
-
-        assertThat(ratedWatts(source), is(2000.0));
     }
 
     @Test

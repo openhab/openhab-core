@@ -15,7 +15,6 @@ package org.openhab.core.energy.internal.metadata;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -30,7 +29,6 @@ import org.openhab.core.energy.internal.metadata.EnergyMetadataParser.ParsedDecl
 import org.openhab.core.energy.spi.DeclarationOrigin;
 import org.openhab.core.energy.spi.EnergyDeclarations;
 import org.openhab.core.energy.spi.EnergyParticipantSource;
-import org.openhab.core.energy.spi.ProgramSelector;
 import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataPredicates;
@@ -39,8 +37,6 @@ import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
-import org.osgi.service.component.annotations.ReferenceCardinality;
-import org.osgi.service.component.annotations.ReferencePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -58,15 +54,8 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
 
     private final MetadataRegistry metadataRegistry;
     private final DeclarationStatusReporter configStatus;
-    private final ProgramSelector.ProgramListener programListener = this::programHeard;
 
-    /** How many changes each program Item was heard to make, which tells a current answer from an overtaken one. */
-    private final Map<String, Long> heardByProgramItem = new ConcurrentHashMap<>();
     private volatile boolean active;
-    private volatile @Nullable ProgramSelector programSelector;
-
-    /** The program each program Item was last known to name, so that no selector is asked while changes are made. */
-    private final Map<String, Optional<String>> selectedByProgramItem = new ConcurrentHashMap<>();
 
     /**
      * Maps an item name to the participant id its declaration produced, so that a declaration whose {@code id} key
@@ -88,9 +77,6 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
      * or deleting it - lifts exactly those blocks and no others.
      */
     private final Map<String, Set<String>> blockedIdsByItemName = new ConcurrentHashMap<>();
-
-    /** The declarations with named programs, by the item carrying them, so a change of the program Item finds them. */
-    private final Map<String, ParsedDeclaration> programmedByItemName = new ConcurrentHashMap<>();
 
     /** Creates the source. */
     @Activate
@@ -124,104 +110,9 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
             itemNames.forEach(itemName -> afterChanges(() -> configStatus.declarationWithdrawn(itemName)));
             participantIdsByItemName.clear();
             blockedIdsByItemName.clear();
-            programmedByItemName.clear();
             parsedByItemName.clear();
             reportedByItemName.clear();
-            selectedByProgramItem.clear();
         });
-    }
-
-    /**
-     * Takes what tells which program a program Item names. Without it every device runs as declared, without the
-     * values of a program.
-     */
-    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
-    protected void setProgramSelector(ProgramSelector selector) {
-        programSelector = selector;
-        selector.addProgramListener(programListener);
-        selectPrograms();
-    }
-
-    protected void unsetProgramSelector(ProgramSelector selector) {
-        selector.removeProgramListener(programListener);
-        if (selector.equals(programSelector)) {
-            programSelector = null;
-            selectPrograms();
-        }
-    }
-
-    private void programHeard(String programItem, @Nullable String program) {
-        atomically(() -> {
-            heardByProgramItem.put(programItem, heardByProgramItem.getOrDefault(programItem, 0L) + 1);
-            selectProgram(programItem, program);
-        });
-    }
-
-    /** Declares every participant whose program Item changed with the values of the program it now names. */
-    private void selectProgram(String programItem, @Nullable String program) {
-        atomically(() -> {
-            if (!active) {
-                return;
-            }
-            selectedByProgramItem.put(programItem, Optional.ofNullable(program));
-            programmedByItemName.forEach((itemName, parsed) -> {
-                if (programItem.equals(parsed.programItem())
-                        && itemName.equals(ownerOf(parsed.participant().id()).orElse(null))) {
-                    declare(parsed.participantFor(program));
-                    logger.debug("Item '{}' selects program '{}' of energy participant '{}'", programItem, program,
-                            parsed.participant().id());
-                }
-            });
-        });
-    }
-
-    /** Asks again which program every program Item names. A change heard of while asking is newer than the answer. */
-    private void selectPrograms() {
-        ProgramSelector selector = programSelector;
-        programmedByItemName.values().stream().map(ParsedDeclaration::programItem).distinct().toList()
-                .forEach(programItem -> {
-                    if (programItem != null) {
-                        Long heard = heardByProgramItem.get(programItem);
-                        String answer = selector == null ? null : selector.selectedProgram(programItem);
-                        atomically(() -> {
-                            if (Objects.equals(selector, programSelector)
-                                    && Objects.equals(heard, heardByProgramItem.get(programItem))) {
-                                selectProgram(programItem, answer);
-                            }
-                        });
-                    }
-                });
-    }
-
-    /**
-     * Asks which program an Item names, which also makes the selector follow the Item. What is remembered of an Item
-     * no declaration follows can be out of date, so the answer replaces it; for an Item that is followed, or one a
-     * change was heard of in the meantime, the answer only fills a gap.
-     */
-    private void follow(@Nullable String programItem) {
-        ProgramSelector selector = programSelector;
-        if (programItem != null) {
-            Long heard = heardByProgramItem.get(programItem);
-            Optional<String> answer = Optional
-                    .ofNullable(selector == null ? null : selector.selectedProgram(programItem));
-            atomically(() -> {
-                if (!active || !Objects.equals(selector, programSelector)) {
-                    return;
-                }
-                boolean followed = programmedByItemName.values().stream()
-                        .anyMatch(parsed -> programItem.equals(parsed.programItem()));
-                if (!followed && Objects.equals(heard, heardByProgramItem.get(programItem))) {
-                    selectedByProgramItem.put(programItem, answer);
-                } else {
-                    selectedByProgramItem.putIfAbsent(programItem, answer);
-                }
-            });
-        }
-    }
-
-    private @Nullable String programOf(@Nullable String programItem) {
-        return programItem == null ? null
-                : selectedByProgramItem.getOrDefault(programItem, Optional.empty()).orElse(null);
     }
 
     @Override
@@ -259,7 +150,6 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
                 if (!active || !isCurrent(metadata)) {
                     return;
                 }
-                programmedByItemName.remove(itemName);
                 parsedByItemName.remove(itemName);
                 claimsOfRefused(itemName, metadata).forEach(this::settle);
                 if (!message.equals(reportedByItemName.put(itemName, message))) {
@@ -273,16 +163,11 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
             });
             return;
         }
-        ProgramSelector asked = programSelector;
-        follow(parsed.programItem());
         atomically(() -> {
             if (active && isCurrent(metadata)) {
                 accept(itemName, parsed);
             }
         });
-        if (!Objects.equals(asked, programSelector)) {
-            selectPrograms();
-        }
     }
 
     /** Whether the registry still holds a declaration that says what this one says. */
@@ -296,11 +181,6 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         String participantId = parsed.participant().id();
         String previousId = participantIdsByItemName.put(itemName, participantId);
         parsedByItemName.put(itemName, parsed);
-        if (parsed.programItem() != null && !parsed.programs().isEmpty()) {
-            programmedByItemName.put(itemName, parsed);
-        } else {
-            programmedByItemName.remove(itemName);
-        }
         Set<String> affected = new TreeSet<>();
         affected.add(participantId);
         if (previousId != null) {
@@ -333,7 +213,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         } else {
             ParsedDeclaration owning = parsedByItemName.get(owner.get());
             if (owning != null) {
-                declare(owning.participantFor(programOf(owning.programItem())));
+                declare(owning.participant());
             }
             String blocker = blocks ? refused.get() : null;
             participantIdsByItemName.forEach((itemName, id) -> {
@@ -401,7 +281,6 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
             }
             afterChanges(() -> configStatus.declarationWithdrawn(itemName));
             reportedByItemName.remove(itemName);
-            programmedByItemName.remove(itemName);
             parsedByItemName.remove(itemName);
             Set<String> affected = new TreeSet<>();
             Set<String> refusedBefore = blockedIdsByItemName.remove(itemName);
