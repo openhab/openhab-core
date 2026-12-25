@@ -20,6 +20,7 @@ import static org.mockito.Mockito.*;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -69,6 +70,7 @@ public class AsyncProxyServletTest {
     private final CountDownLatch proxyResponseFailed = new CountDownLatch(1);
     private final CountDownLatch chunkWrittenByProxy = new CountDownLatch(1);
     private final CountDownLatch clientFailureNotified = new CountDownLatch(1);
+    private final CompletableFuture<Boolean> clientFailedDuringWriteCallback = new CompletableFuture<>();
     private final AtomicInteger bytesWrittenByProxy = new AtomicInteger();
 
     private volatile boolean holdWriteCallback;
@@ -100,8 +102,9 @@ public class AsyncProxyServletTest {
     private void awaitClientFailure() {
         if (holdWriteCallback) {
             try {
-                clientFailureNotified.await(10, TimeUnit.SECONDS);
+                clientFailedDuringWriteCallback.complete(clientFailureNotified.await(10, TimeUnit.SECONDS));
             } catch (InterruptedException e) {
+                clientFailedDuringWriteCallback.complete(false);
                 Thread.currentThread().interrupt();
             }
         }
@@ -203,6 +206,8 @@ public class AsyncProxyServletTest {
     public void clientStreamResetDuringWriteCallbackAbortsUpstreamRequest() throws Exception {
         holdWriteCallback = true;
         assertClientStreamResetAbortsUpstreamRequest();
+        assertTrue(clientFailedDuringWriteCallback.get(10, TimeUnit.SECONDS),
+                "client failure was not notified while the write callback was running");
     }
 
     private void assertClientStreamResetAbortsUpstreamRequest() throws Exception {
