@@ -38,6 +38,7 @@ import org.openhab.core.voice.internal.text.interpreter.llm.LLMToolUtil.ItemAndP
 import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
+import org.openhab.core.voice.text.interpreter.llm.UnrecoverableLLMToolException;
 
 /**
  * Tests for {@link LLMToolUtil}.
@@ -142,6 +143,65 @@ public class LLMToolUtilTest {
 
         LLMToolException exception = assertThrows(LLMToolException.class, () -> LLMToolUtil
                 .resolveAndValidateItem(itemRegistry, itemPermissionResolver, Map.of("itemName", ITEM_NAME)));
+        assertEquals("Item not found: " + ITEM_NAME, exception.getMessage());
+        assertNull(exception.getCause());
+    }
+
+    @Test
+    public void resolveAndValidateItemByNameReturnsItemAndPermission() throws LLMToolException {
+        for (ItemPermission permission : List.of(ItemPermission.READ_ONLY, ItemPermission.READ_WRITE)) {
+            when(itemPermissionResolver.getPermission(item)).thenReturn(permission);
+
+            ItemAndPermission result = LLMToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver,
+                    ITEM_NAME);
+
+            assertEquals(item, result.item());
+            assertEquals(permission, result.permission());
+        }
+    }
+
+    @Test
+    public void resolveAndValidateItemByNameHandlesDotPrefix() throws LLMToolException {
+        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_ONLY);
+
+        assertEquals(item,
+                LLMToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, ".." + ITEM_NAME).item());
+    }
+
+    @Test
+    public void removeDotPrefixRemovesLeadingDots() {
+        assertEquals(ITEM_NAME, LLMToolUtil.removeDotPrefix("." + ITEM_NAME));
+        assertEquals(ITEM_NAME, LLMToolUtil.removeDotPrefix("......" + ITEM_NAME));
+    }
+
+    @Test
+    public void removeDotPrefixReturnsNameWithoutDotsUnchanged() {
+        assertEquals(ITEM_NAME, LLMToolUtil.removeDotPrefix(ITEM_NAME));
+        assertEquals("", LLMToolUtil.removeDotPrefix(""));
+    }
+
+    @Test
+    public void removeDotPrefixReturnsEmptyStringForOnlyDots() {
+        assertEquals("", LLMToolUtil.removeDotPrefix("..."));
+    }
+
+    @Test
+    public void resolveAndValidateItemByNameThrowsUnrecoverableLTEOnItemNotFound() throws ItemNotFoundException {
+        when(itemRegistry.getItem("UnknownItem")).thenThrow(new ItemNotFoundException("UnknownItem"));
+
+        LLMToolException exception = assertThrows(UnrecoverableLLMToolException.class,
+                () -> LLMToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, "UnknownItem"));
+        assertEquals("Item not found: UnknownItem", exception.getMessage());
+        assertInstanceOf(ItemNotFoundException.class, exception.getCause());
+    }
+
+    @Test
+    public void resolveAndValidateItemByNameThrowsUnrecoverableLTEOnNoAccess() {
+        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.NO_ACCESS);
+
+        // must not reveal that the Item exists
+        LLMToolException exception = assertThrows(UnrecoverableLLMToolException.class,
+                () -> LLMToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, ITEM_NAME));
         assertEquals("Item not found: " + ITEM_NAME, exception.getMessage());
         assertNull(exception.getCause());
     }

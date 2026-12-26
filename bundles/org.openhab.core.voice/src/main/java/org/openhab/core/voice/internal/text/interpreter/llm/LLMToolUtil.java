@@ -46,31 +46,19 @@ final class LLMToolUtil {
     }
 
     /**
-     * Resolves an item from the <code>itemName</code> parameter and validates that it exists and HLIs have access to
-     * it.
+     * Resolves an item by its item name and validates that it exists and HLIs have access to it.
      *
      * @param itemRegistry
      * @param itemPermissionResolver
-     * @param params the {@link org.openhab.core.voice.text.interpreter.llm.LLMTool#call(Map, Locale)} parameters
+     * @param itemName
      * @return the resolved item and its permission
-     * @throws LLMToolException if the <code>itemName</code> parameter is missing, the Item does not exist, or HLIs have
-     *             no access to it
+     * @throws LLMToolException if the item does not exist, or HLIs have no access to it
      */
     public static ItemAndPermission resolveAndValidateItem(ItemRegistry itemRegistry,
-            ItemPermissionResolver itemPermissionResolver, Map<String, Object> params) throws LLMToolException {
-        Object itemNameObj = params.get("itemName");
-        if (!(itemNameObj instanceof String itemName)) {
-            throw new LLMToolException("Missing or invalid required parameter 'itemName'");
-        }
-
-        int lastDot = itemName.lastIndexOf('.');
-        if (lastDot != -1) {
-            itemName = itemName.substring(lastDot + 1);
-        }
-
+            ItemPermissionResolver itemPermissionResolver, String itemName) throws LLMToolException {
         Item item;
         try {
-            item = itemRegistry.getItem(itemName);
+            item = itemRegistry.getItem(LLMToolUtil.removeDotPrefix(itemName));
         } catch (ItemNotFoundException e) {
             throw new UnrecoverableLLMToolException("Item not found: " + itemName, e);
         }
@@ -81,6 +69,41 @@ final class LLMToolUtil {
         }
 
         return new ItemAndPermission(item, permission);
+    }
+
+    /**
+     * Resolves an item from the <code>itemName</code> parameter and validates that it exists and HLIs have access to
+     * it.
+     *
+     * @param itemRegistry
+     * @param itemPermissionResolver
+     * @param params the {@link org.openhab.core.voice.text.interpreter.llm.LLMTool#call(Map, Locale)} parameters
+     * @return the resolved item and its permission
+     * @throws LLMToolException if the <code>itemName</code> parameter is missing, the item does not exist, or HLIs have
+     *             no access to it
+     */
+    public static ItemAndPermission resolveAndValidateItem(ItemRegistry itemRegistry,
+            ItemPermissionResolver itemPermissionResolver, Map<String, Object> params) throws LLMToolException {
+        Object itemNameObj = params.get("itemName");
+        if (!(itemNameObj instanceof String itemName)) {
+            throw new LLMToolException("Missing or invalid required parameter 'itemName'");
+        }
+
+        return resolveAndValidateItem(itemRegistry, itemPermissionResolver, itemName);
+    }
+
+    /**
+     * Removes the dot prefix of Item names, commonly added by LLMs when copying Item names over from the system prompt.
+     *
+     * @param itemName item name, optionally prefixed with dots: <code>...ItemName</code>
+     * @return item name without the dot prefix: <code>ItemName</code>
+     */
+    public static String removeDotPrefix(String itemName) {
+        int lastDot = itemName.lastIndexOf('.');
+        if (lastDot != -1) {
+            return itemName.substring(lastDot + 1);
+        }
+        return itemName;
     }
 
     /**
