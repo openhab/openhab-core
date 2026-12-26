@@ -231,7 +231,8 @@ class ExpireManagerTest {
         Thread.sleep(1500L);
         event = ItemEventFactory.createCommandEvent(ITEMNAME, new DecimalType(1));
         expireManager.receive(event);
-        Thread.sleep(1500L);
+        // Expiry is checked every second. The item expires after 3s at the latest, or after 4s if it was extended.
+        Thread.sleep(2000L);
         verify(eventPublisherMock, times(1)).post(any());
     }
 
