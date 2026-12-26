@@ -211,6 +211,17 @@ public class BackupServiceTest {
     }
 
     @Test
+    public void configuredFolderIsUsedIfConfigurationIsMissing() throws IOException {
+        Path folder = root.resolve("archive");
+        conf = root.resolve("missing");
+        service = createService(folder.toString());
+
+        Path backupsFolder = service.getBackupsFolder();
+
+        assertEquals(folder.toRealPath(), backupsFolder);
+    }
+
+    @Test
     public void backupsCreatedInTheSameSecondAreKept() throws IOException {
         Path folder = service.getBackupsFolder();
         Set<Path> archives = new HashSet<>();

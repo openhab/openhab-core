@@ -193,8 +193,8 @@ public class BackupService {
             try {
                 Path folder = Files.createDirectories(Path.of(configuredBackupsFolder)).toRealPath();
                 // Backups directly in one of the folders that are backed up would become part of the next backup.
-                if (Files.isWritable(folder) && !folder.equals(confFolder.toRealPath())
-                        && !folder.equals(userdataFolder.toRealPath())) {
+                if (Files.isWritable(folder) && !isSameFolder(folder, confFolder)
+                        && !isSameFolder(folder, userdataFolder)) {
                     return folder;
                 }
             } catch (IOException | InvalidPathException e) {
@@ -202,6 +202,11 @@ public class BackupService {
             }
         }
         return Files.createDirectories(userdataFolder.resolve(DEFAULT_BACKUPS_FOLDER)).toRealPath();
+    }
+
+    private static boolean isSameFolder(Path folder, Path other) throws IOException {
+        // Existing backups have to stay available if the other folder is missing.
+        return Files.exists(other) && Files.isSameFile(folder, other);
     }
 
     /**
