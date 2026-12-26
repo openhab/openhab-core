@@ -213,7 +213,13 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
      * {@link Map} holding all scheduled {@link Rule} re-initialization tasks. The relation is {@link Rule}'s
      * UID to re-initialization task as a {@link Future} instance.
      */
-    private final Map<String, Future<?>> scheduleTasks = new HashMap<>(31);
+    private final Map<String, Future<?>> scheduleTasks = new ConcurrentHashMap<>();
+
+    /**
+     * Counts the added {@link ModuleHandlerFactory}s and {@link ModuleType}s. It is used to detect that a missing
+     * {@link ModuleHandler} became available while a {@link Rule} was being initialized. Guarded by {@code this}.
+     */
+    private long handlerSourceCount = 0;
 
     /**
      * Performs the {@link Rule} re-initialization tasks.
@@ -316,7 +322,12 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         };
         ruleRegistry.addRegistryChangeListener(listener);
         for (Rule rule : ruleRegistry.getAll()) {
-            addRule(rule);
+            // the listener may already have added this rule or a newer version of it
+            addRule(rule, false);
+            // the listener cannot remove a rule that was not added yet
+            if (ruleRegistry.get(rule.getUID()) == null) {
+                removeRule(rule.getUID());
+            }
         }
 
         updateDisabledRulesCleanupDelay(configuration);
@@ -390,6 +401,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         }
         Set<String> rules = null;
         synchronized (this) {
+            handlerSourceCount++;
             Set<String> rulesPerModule = mapModuleTypeToRules.get(moduleTypeName);
             if (rulesPerModule != null) {
                 rules = new HashSet<>(rulesPerModule);
@@ -453,6 +465,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             Set<String> rules = null;
             synchronized (this) {
                 moduleHandlerFactories.put(moduleTypeName, moduleHandlerFactory);
+                handlerSourceCount++;
                 Set<String> rulesPerModule = mapModuleTypeToRules.get(moduleTypeName);
                 if (rulesPerModule != null) {
                     rules = new HashSet<>(rulesPerModule);
@@ -495,25 +508,35 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
      * @param newRule a rule which has to be added.
      */
     protected void addRule(Rule newRule) {
+        addRule(newRule, true);
+    }
+
+    private void addRule(Rule newRule, boolean replaceExisting) {
+        final String rUID = newRule.getUID();
+        final WrappedRule rule = new WrappedRule(newRule);
+        rule.setStatusInfo(disabledRulesStorage.get(rUID) == null ? new RuleStatusInfo(RuleStatus.INITIALIZING)
+                : new RuleStatusInfo(RuleStatus.UNINITIALIZED, RuleStatusDetail.DISABLED));
+
+        final WrappedRule oldRule;
         synchronized (this) {
             if (isDisposed) {
                 throw new IllegalStateException("RuleEngineImpl is disposed!");
             }
+            oldRule = managedRules.get(rUID);
+            // While the engine is activated, the constructor and the registry listener can add the same rule at the
+            // same time. Only one of them must initialize it, otherwise one removes the module handlers of the other.
+            // Rules are equal if they have the same UID, so compare the instances to still accept a changed rule.
+            if (oldRule != null && (!replaceExisting || oldRule.unwrap() == newRule)) { // NOPMD
+                return;
+            }
+            managedRules.put(rUID, rule);
         }
-        final String rUID = newRule.getUID();
-        final WrappedRule rule = new WrappedRule(newRule);
-        managedRules.put(rUID, rule);
         // Inform cleaner that the rule is present again (clears missing timestamp)
         DisabledRulesCleaner c = disabledRulesCleaner.get();
         if (c != null) {
             c.onRuleAdded(rUID);
         }
-        RuleStatusInfo initStatusInfo = disabledRulesStorage.get(rUID) == null
-                ? new RuleStatusInfo(RuleStatus.INITIALIZING)
-                : new RuleStatusInfo(RuleStatus.UNINITIALIZED, RuleStatusDetail.DISABLED);
-        rule.setStatusInfo(initStatusInfo);
 
-        WrappedRule oldRule = getManagedRule(rUID);
         if (oldRule != null) {
             unregister(oldRule);
         }
@@ -906,12 +929,25 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             return false;
         }
 
+        final long initialHandlerSourceCount;
+        synchronized (this) {
+            initialHandlerSourceCount = handlerSourceCount;
+        }
         // Set the module handlers and so check if all handlers are available.
         final String errMsgs = setModuleHandlers(ruleUID, rule.getModules());
         if (errMsgs != null) {
             setStatus(ruleUID,
                     new RuleStatusInfo(RuleStatus.UNINITIALIZED, RuleStatusDetail.HANDLER_INITIALIZING_ERROR, errMsgs));
             unregister(rule);
+            // A missing handler that became available in the meantime did not trigger the initialization of this rule,
+            // because the rule was not UNINITIALIZED at that time.
+            final boolean retry;
+            synchronized (this) {
+                retry = !isDisposed && initialHandlerSourceCount != handlerSourceCount;
+            }
+            if (retry) {
+                scheduleRuleInitialization(ruleUID);
+            }
             return false;
         }
 
@@ -1048,6 +1084,8 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         Future<?> f = scheduleTasks.get(rUID);
         if (f == null || f.isDone()) {
             scheduleTasks.put(rUID, getScheduledExecutor().schedule(() -> {
+                // a running task is not done yet and would prevent a retry from being scheduled
+                scheduleTasks.remove(rUID);
                 final WrappedRule managedRule = getManagedRule(rUID);
                 if (managedRule == null) {
                     return;
