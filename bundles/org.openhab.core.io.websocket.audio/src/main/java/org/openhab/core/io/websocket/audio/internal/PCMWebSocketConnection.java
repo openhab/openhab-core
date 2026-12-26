@@ -230,7 +230,7 @@ public class PCMWebSocketConnection {
 
     @OnWebSocketError
     public void onWebSocketError(@Nullable Throwable cause) {
-        logger.warn("WebSocket Error", cause);
+        logger.debug("WebSocket Error", cause);
     }
 
     @OnWebSocketClose
