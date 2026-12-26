@@ -127,6 +127,7 @@ public class RuleEngineImplTest extends JavaTest {
     public void newerRuleFromListenerIsKeptDuringActivation() {
         Rule oldRule = createRule("old");
         Rule newRule = createRule("new");
+        when(ruleRegistry.get(RULE_UID)).thenReturn(newRule);
         // The registry returns a snapshot, and the rule is updated before the rule engine has processed it.
         when(ruleRegistry.getAll()).thenAnswer(i -> {
             getRuleRegistryListener().updated(oldRule, newRule);
@@ -141,12 +142,51 @@ public class RuleEngineImplTest extends JavaTest {
         Rule oldRule = createRule("old");
         Rule newRule = createRule("new");
         when(ruleRegistry.getAll()).thenReturn(List.of(oldRule));
+        when(ruleRegistry.get(RULE_UID)).thenReturn(oldRule);
         RuleEngineImpl ruleEngine = createRuleEngine();
         assertSame(oldRule, ruleEngine.getRule(RULE_UID));
 
         getRuleRegistryListener().updated(oldRule, newRule);
 
         assertSame(newRule, ruleEngine.getRule(RULE_UID));
+    }
+
+    @Test
+    public void ruleRemovedDuringActivationIsNotAdded() {
+        Rule rule = createRule("name");
+        when(ruleRegistry.getAll()).thenReturn(List.of(rule));
+        // The storage is read before the rule is managed. The registry does not contain the rule anymore at that point.
+        when(disabledRulesStorage.get(RULE_UID)).thenAnswer(i -> {
+            getRuleRegistryListener().removed(rule);
+            return null;
+        });
+
+        assertNull(createRuleEngine().getRule(RULE_UID));
+    }
+
+    @Test
+    public void ruleIsInitializedIfFactoryIsAddedDuringInitialization() {
+        when(ruleRegistry.getAll()).thenReturn(List.of());
+        RuleEngineImpl ruleEngine = createRuleEngine();
+        ModuleHandlerFactory actionHandlerFactory = mock(ModuleHandlerFactory.class);
+        when(actionHandlerFactory.getTypes()).thenReturn(List.of(ACTION_TYPE));
+        when(actionHandlerFactory.getHandler(any(), anyString())).thenReturn(actionHandler);
+        // The trigger handler is requested after the action handler was found to be missing.
+        when(moduleHandlerFactory.getTypes()).thenReturn(List.of(TRIGGER_TYPE));
+        AtomicBoolean addFactory = new AtomicBoolean(true);
+        when(moduleHandlerFactory.getHandler(any(), anyString())).thenAnswer(i -> {
+            if (addFactory.getAndSet(false)) {
+                ruleEngine.addModuleHandlerFactory(actionHandlerFactory);
+            }
+            return triggerHandler;
+        });
+        ruleEngine.addModuleHandlerFactory(moduleHandlerFactory);
+
+        ruleEngine.addRule(createRule("name"));
+
+        waitForAssert(() -> assertEquals(RuleStatus.IDLE, ruleEngine.getStatus(RULE_UID)));
+        // the first attempt failed because of the missing action handler
+        verify(moduleHandlerFactory, times(2)).getHandler(any(), anyString());
     }
 
     private RuleEngineImpl createRuleEngine() {
