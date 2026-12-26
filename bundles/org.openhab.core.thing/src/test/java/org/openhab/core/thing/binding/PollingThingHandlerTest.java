@@ -23,19 +23,24 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -74,6 +79,7 @@ class PollingThingHandlerTest extends JavaTest {
     private static final Duration INTERVAL = Duration.ofSeconds(10);
 
     private final ManualScheduler scheduler = new ManualScheduler();
+    private final ManualScheduler monitor = new ManualScheduler();
     private final List<ThingStatusInfo> statusUpdates = new CopyOnWriteArrayList<>();
     private @Nullable ScheduledExecutorService createdScheduler;
     private boolean logIntercepted;
@@ -97,9 +103,14 @@ class PollingThingHandlerTest extends JavaTest {
         Duration maxRetryDelay;
         final List<String> failures = new CopyOnWriteArrayList<>();
         @Nullable
-        RuntimeException onPollFailedException;
+        RuntimeException releaseException;
         @Nullable
-        Runnable onPollFailedAction;
+        Runnable releaseAction;
+        final AtomicInteger releases = new AtomicInteger();
+        @Nullable
+        Function<Exception, PollFailure> failureMapping;
+        @Nullable
+        Runnable updateChannelsAction;
         @Nullable
         Runnable initializePollingAction;
         boolean disposed;
@@ -108,12 +119,34 @@ class PollingThingHandlerTest extends JavaTest {
         @Nullable
         Error updateChannelsError;
         @Nullable
-        Error onPollFailedError;
+        Error releaseError;
         @Nullable
         CountDownLatch publishedLatch;
 
-        TestHandler(Thing thing, ScheduledExecutorService scheduler) {
-            super(thing, scheduler);
+        /** Zero by default, also for a Thing with a bridge; {@code null} for the default of the base class. */
+        @Nullable
+        Duration initialDelay = Duration.ZERO;
+        Duration minPollGap = Duration.ZERO;
+        Duration maxPollDuration = Duration.ofMinutes(5);
+
+        TestHandler(Thing thing, ScheduledExecutorService scheduler, ScheduledExecutorService monitor) {
+            super(thing, scheduler, monitor);
+        }
+
+        @Override
+        protected Duration getInitialDelay() {
+            Duration delay = initialDelay;
+            return delay != null ? delay : super.getInitialDelay();
+        }
+
+        @Override
+        protected Duration getMinPollGap() {
+            return minPollGap;
+        }
+
+        @Override
+        protected Duration getMaxPollDuration() {
+            return maxPollDuration;
         }
 
         @Override
@@ -139,18 +172,25 @@ class PollingThingHandlerTest extends JavaTest {
         }
 
         @Override
-        protected void onPollFailed(Exception cause) {
+        protected PollFailure mapFailure(Exception cause) {
             failures.add(cause.getClass().getSimpleName() + ":" + getThing().getStatus());
-            Runnable action = onPollFailedAction;
+            Function<Exception, PollFailure> mapping = failureMapping;
+            return mapping != null ? mapping.apply(cause) : super.mapFailure(cause);
+        }
+
+        @Override
+        protected void releaseConnection() {
+            releases.incrementAndGet();
+            Runnable action = releaseAction;
             if (action != null) {
-                onPollFailedAction = null;
+                releaseAction = null;
                 action.run();
             }
-            RuntimeException exception = onPollFailedException;
+            RuntimeException exception = releaseException;
             if (exception != null) {
                 throw exception;
             }
-            Error error = onPollFailedError;
+            Error error = releaseError;
             if (error != null) {
                 throw error;
             }
@@ -175,6 +215,11 @@ class PollingThingHandlerTest extends JavaTest {
         @Override
         protected void updateChannels(String data) {
             published.add(data);
+            Runnable action = updateChannelsAction;
+            if (action != null) {
+                updateChannelsAction = null;
+                action.run();
+            }
             CountDownLatch latch = publishedLatch;
             if (latch != null) {
                 latch.countDown();
@@ -267,7 +312,12 @@ class PollingThingHandlerTest extends JavaTest {
     }
 
     private TestHandler handler(Thing thing, ScheduledExecutorService scheduler, @Nullable Bridge bridge) {
-        TestHandler handler = new TestHandler(thing, scheduler);
+        return handler(thing, scheduler, monitor, bridge);
+    }
+
+    private TestHandler handler(Thing thing, ScheduledExecutorService scheduler, ScheduledExecutorService monitor,
+            @Nullable Bridge bridge) {
+        TestHandler handler = new TestHandler(thing, scheduler, monitor);
         ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
         doAnswer(invocation -> {
             Thing t = invocation.getArgument(0);
@@ -474,16 +524,51 @@ class PollingThingHandlerTest extends JavaTest {
     }
 
     @Test
-    void exceptionInUpdateChannelsDoesNotStopPolling() {
+    void failureInUpdateChannelsIsHandledLikeAFailedPoll() {
         TestHandler handler = handler();
         handler.updateChannelsFailure = new IllegalStateException("bug");
 
         handler.initialize();
         scheduler.runDueTasks();
-        scheduler.advance(INTERVAL);
 
-        assertEquals(2, handler.polls.get());
+        assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, lastStatus().getStatusDetail());
+        assertEquals("bug", lastStatus().getDescription());
+        assertFalse(statusUpdates.stream().anyMatch(info -> info.getStatus() == ThingStatus.ONLINE));
+        assertEquals(1, handler.releases.get());
         assertEquals(INTERVAL, scheduler.nextDelay());
+        scheduler.advance(INTERVAL);
+        assertEquals(INTERVAL.multipliedBy(2), scheduler.nextDelay());
+
+        handler.updateChannelsFailure = null;
+        scheduler.advance(INTERVAL.multipliedBy(2));
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+        assertEquals(INTERVAL, scheduler.nextDelay());
+    }
+
+    @Test
+    void onlineIsReportedAfterTheChannelsAreUpdated() {
+        TestHandler handler = handler();
+        List<ThingStatus> statusWhileUpdating = new ArrayList<>();
+        handler.updateChannelsAction = () -> statusWhileUpdating.add(handler.getThing().getStatus());
+
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertEquals(List.of(ThingStatus.UNKNOWN), statusWhileUpdating);
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+    }
+
+    @Test
+    void onlineIsNotReportedIfPollingIsStoppedWhileTheChannelsAreUpdated() {
+        TestHandler handler = handler();
+        handler.updateChannelsAction = handler::dispose;
+
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertEquals(ThingStatus.UNKNOWN, lastStatus().getStatus());
+        assertEquals(1, handler.releases.get());
+        assertNull(scheduler.nextDelay());
     }
 
     @Test
@@ -595,56 +680,100 @@ class PollingThingHandlerTest extends JavaTest {
         handler.initialize();
         scheduler.runDueTasks();
 
-        handler.pollNow(Duration.ofSeconds(2));
-        assertEquals(Duration.ofSeconds(2), scheduler.nextDelay());
-        scheduler.advance(Duration.ofSeconds(2));
+        handler.pollAfter(Duration.ofSeconds(2));
+        scheduler.advance(Duration.ofMillis(1999));
+        assertEquals(1, handler.polls.get());
+        scheduler.advance(Duration.ofMillis(1));
 
         assertEquals(2, handler.polls.get());
         assertEquals(INTERVAL, scheduler.nextDelay());
     }
 
     @Test
-    void delayedPollRequestDoesNotPostponeAnEarlierPoll() {
+    void earlierPollDoesNotSatisfyADelayedPollRequest() {
         TestHandler handler = handler();
         handler.initialize();
         scheduler.runDueTasks();
-        scheduler.advance(Duration.ofSeconds(9));
+        scheduler.advance(INTERVAL.minusMillis(100));
 
-        handler.pollNow(Duration.ofSeconds(5));
-
-        assertEquals(Duration.ofSeconds(1), scheduler.nextDelay());
-    }
-
-    @Test
-    void repeatedDelayedPollRequestsAreMerged() {
-        TestHandler handler = handler();
-        handler.initialize();
-        scheduler.runDueTasks();
-
-        handler.pollNow(Duration.ofSeconds(2));
-        scheduler.advance(Duration.ofSeconds(1));
-        handler.pollNow(Duration.ofSeconds(2));
-        scheduler.advance(Duration.ofSeconds(3));
-
+        // the regular poll 100 ms later still reads the old state
+        handler.pollAfter(Duration.ofSeconds(1));
+        scheduler.advance(Duration.ofMillis(100));
         assertEquals(2, handler.polls.get());
+
+        scheduler.advance(Duration.ofMillis(900));
+        assertEquals(3, handler.polls.get());
+        assertEquals(INTERVAL, scheduler.nextDelay());
     }
 
     @Test
-    void delayedPollRequestDuringAPollRunsThatDelayAfterIt() {
+    void firstAndLastDelayedPollRequestAreServedInTime() {
+        TestHandler handler = handler();
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        for (int seconds : new int[] { 5, 3, 1, 4, 6 }) {
+            handler.pollAfter(Duration.ofSeconds(seconds));
+        }
+
+        scheduler.advance(Duration.ofSeconds(1));
+        assertEquals(2, handler.polls.get());
+        scheduler.advance(Duration.ofMillis(4999));
+        assertEquals(2, handler.polls.get());
+        scheduler.advance(Duration.ofMillis(1));
+        assertEquals(3, handler.polls.get());
+        assertEquals(INTERVAL, scheduler.nextDelay());
+    }
+
+    @Test
+    void frequentDelayedPollRequestsNeitherPostponePollingNorLeadToOnePollEach() {
+        TestHandler handler = handler(thing(BigDecimal.valueOf(3600), false), scheduler, null);
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        for (int i = 0; i < 100; i++) {
+            handler.pollAfter(Duration.ofSeconds(1));
+            scheduler.advance(Duration.ofMillis(100));
+        }
+
+        int polls = handler.polls.get() - 1;
+        assertTrue(polls >= 5 && polls <= 20, "polls: " + polls);
+        scheduler.advance(Duration.ofSeconds(1));
+        assertEquals(Duration.ofSeconds(3600).minusMillis(100), scheduler.nextDelay());
+    }
+
+    @Test
+    void delayedPollRequestThatBecomesDueDuringAPollLeadsToAnotherPoll() {
         TestHandler handler = handler();
         handler.results.add(() -> "first");
         handler.results.add(() -> {
-            handler.pollNow(Duration.ofSeconds(3));
-            return "second";
+            handler.pollAfter(Duration.ofSeconds(3));
+            scheduler.advance(Duration.ofSeconds(3));
+            return "old state";
         });
-        handler.results.add(() -> "third");
+        handler.results.add(() -> "new state");
         handler.initialize();
         scheduler.runDueTasks();
-        scheduler.advance(INTERVAL);
 
-        assertEquals(Duration.ofSeconds(3), scheduler.nextDelay());
-        scheduler.advance(Duration.ofSeconds(3));
-        assertEquals(List.of("first", "second", "third"), handler.published);
+        scheduler.advance(INTERVAL);
+        scheduler.runDueTasks();
+
+        assertEquals(List.of("first", "old state", "new state"), handler.published);
+    }
+
+    @Test
+    void delayedPollRequestIsDroppedWhenPollingStops() {
+        TestHandler handler = handler();
+        handler.initialize();
+        scheduler.runDueTasks();
+        handler.pollAfter(Duration.ofSeconds(1));
+        handler.pollAfter(Duration.ofSeconds(2));
+
+        handler.dispose();
+        assertNull(scheduler.nextDelay());
+        handler.pollAfter(Duration.ofSeconds(1));
+
+        assertNull(scheduler.nextDelay());
     }
 
     @Test
@@ -652,11 +781,11 @@ class PollingThingHandlerTest extends JavaTest {
         TestHandler handler = handler();
         handler.initialize();
 
-        assertThrows(IllegalArgumentException.class, () -> handler.pollNow(Duration.ofSeconds(-1)));
+        assertThrows(IllegalArgumentException.class, () -> handler.pollAfter(Duration.ofSeconds(-1)));
     }
 
     @Test
-    void onPollFailedIsCalledBeforeTheStatusChanges() {
+    void failureIsMappedBeforeTheStatusChanges() {
         TestHandler handler = handler();
         handler.results.add(() -> "ok");
         handler.results.add(() -> {
@@ -671,7 +800,7 @@ class PollingThingHandlerTest extends JavaTest {
     }
 
     @Test
-    void onPollFailedReceivesEveryKindOfFailure() {
+    void mapFailureReceivesEveryKindOfFailure() {
         TestHandler handler = handler();
         handler.results.add(() -> {
             throw new CommunicationException("unreachable");
@@ -692,19 +821,20 @@ class PollingThingHandlerTest extends JavaTest {
     }
 
     @Test
-    void onPollFailedIsNotCalledOnSuccess() {
+    void connectionIsKeptWhilePollsSucceed() {
         TestHandler handler = handler();
         handler.initialize();
         scheduler.runDueTasks();
         scheduler.advance(INTERVAL.multipliedBy(3));
 
         assertTrue(handler.failures.isEmpty());
+        assertEquals(0, handler.releases.get());
     }
 
     @Test
-    void exceptionInOnPollFailedDoesNotStopPolling() {
+    void exceptionInReleaseConnectionDoesNotStopPolling() {
         TestHandler handler = handler();
-        handler.onPollFailedException = new IllegalStateException("bug in hook");
+        handler.releaseException = new IllegalStateException("bug in hook");
         handler.results.add(() -> {
             throw new IOException("timeout");
         });
@@ -719,7 +849,7 @@ class PollingThingHandlerTest extends JavaTest {
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
-    void onPollFailedIsNotCalledForAPollThatFailsAfterDispose() throws InterruptedException {
+    void connectionOfAPollThatFailsAfterDisposeIsReleased() throws InterruptedException {
         ScheduledExecutorService real = realScheduler(1);
         CountDownLatch pollStarted = new CountDownLatch(1);
         CountDownLatch disposed = new CountDownLatch(1);
@@ -739,11 +869,706 @@ class PollingThingHandlerTest extends JavaTest {
         handler.initialize();
         assertTrue(pollStarted.await(5, TimeUnit.SECONDS));
         handler.dispose();
+        assertEquals(0, handler.releases.get());
         disposed.countDown();
         real.shutdown();
         assertTrue(real.awaitTermination(5, TimeUnit.SECONDS));
 
         assertTrue(handler.failures.isEmpty());
+        assertEquals(1, handler.releases.get());
+    }
+
+    @Test
+    void disposeReleasesTheConnectionOfAnIdleHandler() {
+        TestHandler handler = handler();
+        handler.initialize();
+        scheduler.runDueTasks();
+        handler.releaseAction = () -> assertFalse(handler.disposed);
+
+        handler.dispose();
+
+        assertEquals(1, handler.releases.get());
+        assertTrue(handler.disposed);
+        assertNull(scheduler.nextDelay());
+    }
+
+    @Test
+    void bridgeGoingOfflineReleasesTheConnectionWithoutHoldingTheMonitor() {
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        TestHandler handler = handler(thing(BigDecimal.TEN, true), scheduler, bridge);
+        handler.initialize();
+        scheduler.runDueTasks();
+        List<Boolean> monitorHeld = new ArrayList<>();
+        handler.releaseAction = () -> monitorHeld.add(Thread.holdsLock(handler));
+
+        bridge.setStatusInfo(status(ThingStatus.OFFLINE));
+        handler.bridgeStatusChanged(status(ThingStatus.OFFLINE));
+        assertEquals(0, handler.releases.get());
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        handler.bridgeStatusChanged(status(ThingStatus.ONLINE));
+        assertEquals(1, handler.polls.get());
+        scheduler.runDueTasks();
+
+        assertEquals(List.of(false), monitorHeld);
+        assertEquals(1, handler.releases.get());
+        assertEquals(2, handler.polls.get());
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void latePollReleasesItsConnectionBeforeTheNextPollStarts() throws InterruptedException {
+        // The device accepts the connection only after the Thing has been initialized again.
+        ScheduledExecutorService real = realScheduler(2);
+        CountDownLatch connecting = new CountDownLatch(1);
+        CountDownLatch accepted = new CountDownLatch(1);
+        CountDownLatch published = new CountDownLatch(1);
+        AtomicInteger openConnections = new AtomicInteger();
+        List<Integer> openAtStart = new CopyOnWriteArrayList<>();
+        List<Boolean> interruptedDuringRelease = new CopyOnWriteArrayList<>();
+        TestHandler handler = handler(thing(BigDecimal.TEN, false), real, null);
+        handler.results.add(() -> {
+            openAtStart.add(openConnections.get());
+            connecting.countDown();
+            boolean interrupted = false;
+            while (true) {
+                try {
+                    accepted.await();
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            openConnections.incrementAndGet();
+            if (interrupted) {
+                throw new InterruptedException();
+            }
+            return "stale";
+        });
+        handler.results.add(() -> {
+            openAtStart.add(openConnections.get());
+            return "current";
+        });
+        handler.releaseAction = () -> {
+            interruptedDuringRelease.add(Thread.currentThread().isInterrupted());
+            openConnections.decrementAndGet();
+        };
+        handler.publishedLatch = published;
+
+        handler.initialize();
+        assertTrue(connecting.await(5, TimeUnit.SECONDS));
+        handler.dispose();
+        handler.initialize();
+        accepted.countDown();
+        assertTrue(published.await(5, TimeUnit.SECONDS));
+
+        assertEquals(List.of("current"), handler.published);
+        assertEquals(List.of(0, 0), openAtStart);
+        assertEquals(List.of(false), interruptedDuringRelease);
+    }
+
+    @Test
+    void pollThatDisposesItsHandlerIsNotInterrupted() throws InterruptedException {
+        // for example in handleConfigurationUpdate(), when poll() has received a new token
+        ScheduledExecutorService real = realScheduler(1);
+        TestHandler handler = handler(thing(BigDecimal.TEN, false), real, null);
+        CountDownLatch published = new CountDownLatch(1);
+        List<Boolean> interrupted = new CopyOnWriteArrayList<>();
+        handler.publishedLatch = published;
+        handler.results.add(() -> {
+            handler.dispose();
+            handler.initializePollingAction = () -> interrupted.add(Thread.currentThread().isInterrupted());
+            handler.initialize();
+            return "stale";
+        });
+        handler.results.add(() -> "current");
+
+        handler.initialize();
+        assertTrue(published.await(5, TimeUnit.SECONDS));
+
+        assertEquals(List.of(false), interrupted);
+        assertEquals(List.of("current"), handler.published);
+    }
+
+    @Test
+    void mappedFailureDeterminesTheStatusAndKeepsTheBackoff() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new IOException("unauthorized");
+        });
+        handler.failureMapping = cause -> PollFailure.retry(ThingStatusDetail.AUTHORIZATION_PENDING, "authorize");
+
+        assertEquals(List.of(INTERVAL, INTERVAL.multipliedBy(2)), retryDelaysOfFailingHandler(handler, 2));
+
+        assertEquals(ThingStatus.OFFLINE, lastStatus().getStatus());
+        assertEquals(ThingStatusDetail.AUTHORIZATION_PENDING, lastStatus().getStatusDetail());
+        assertEquals("authorize", lastStatus().getDescription());
+    }
+
+    @Test
+    void delayRequestedByTheServiceIsNotUndercut() {
+        TestHandler handler = handler();
+        Duration retryAfter = Duration.ofMinutes(5);
+        handler.results.add(() -> {
+            handler.pollNow();
+            throw new IOException("too many requests");
+        });
+        handler.results.add(() -> "data");
+        handler.failureMapping = cause -> PollFailure.retryAfter(ThingStatusDetail.COMMUNICATION_ERROR, "wait",
+                retryAfter);
+        handler.initialize();
+        scheduler.runDueTasks();
+        assertEquals(retryAfter, scheduler.nextDelay());
+
+        handler.pollNow();
+        handler.pollAfter(Duration.ofSeconds(1));
+        scheduler.advance(retryAfter.minusMillis(1));
+        assertEquals(1, handler.polls.get());
+        scheduler.advance(Duration.ofMillis(1));
+        assertEquals(2, handler.polls.get());
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+
+        handler.pollNow();
+        scheduler.runDueTasks();
+        assertEquals(3, handler.polls.get());
+    }
+
+    @Test
+    void nonPositiveDelayRequestedByTheServiceLeadsToTheNormalRetryDelay() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new IOException("too many requests");
+        });
+        handler.failureMapping = cause -> PollFailure.retryAfter(ThingStatusDetail.COMMUNICATION_ERROR, "wait",
+                Duration.ZERO);
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertEquals(INTERVAL, scheduler.nextDelay());
+    }
+
+    @Test
+    void mappedFailureCanStopPolling() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            handler.pollAfter(Duration.ofSeconds(1));
+            throw new IOException("404");
+        });
+        handler.failureMapping = cause -> PollFailure.stop(ThingStatusDetail.GONE, "device removed");
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertEquals(ThingStatusDetail.GONE, lastStatus().getStatusDetail());
+        assertNull(scheduler.nextDelay());
+    }
+
+    @Test
+    void mappedConfigurationExceptionDoesNotStopPolling() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new ConfigurationException("401");
+        });
+        handler.failureMapping = cause -> PollFailure.retry(ThingStatusDetail.CONFIGURATION_ERROR, "401");
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, lastStatus().getStatusDetail());
+        assertEquals(INTERVAL, scheduler.nextDelay());
+    }
+
+    @Test
+    void exceptionInMapFailureLeadsToTheDefault() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new IOException("timeout");
+        });
+        handler.failureMapping = cause -> {
+            throw new IllegalStateException("bug in hook");
+        };
+        handler.initialize();
+        interceptLog(LogLevel.WARN);
+        scheduler.runDueTasks();
+
+        assertEquals("timeout", lastStatus().getDescription());
+        assertEquals(INTERVAL, scheduler.nextDelay());
+        assertLogMessage(Poller.class, LogLevel.WARN, "Unexpected error while handling a failed poll of " + THING_UID);
+    }
+
+    @Test
+    void runtimeExceptionHandledByMapFailureIsNotLoggedAsADefect() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new IllegalStateException("invalid response");
+        });
+        handler.failureMapping = cause -> PollFailure.retry(ThingStatusDetail.COMMUNICATION_ERROR, cause.getMessage());
+        handler.initialize();
+        interceptLog(LogLevel.WARN);
+
+        scheduler.runDueTasks();
+
+        assertEquals("invalid response", lastStatus().getDescription());
+        assertNoLogMessage(Poller.class);
+    }
+
+    @Test
+    void statusDetailThatDoesNotBelongToOfflineIsRejected() {
+        for (ThingStatusDetail detail : List.of(ThingStatusDetail.NONE, ThingStatusDetail.CONFIGURATION_PENDING,
+                ThingStatusDetail.BRIDGE_OFFLINE, ThingStatusDetail.DISABLED)) {
+            assertThrows(IllegalArgumentException.class, () -> PollFailure.retry(detail, null), detail.name());
+        }
+    }
+
+    @Test
+    void causeOfAnExecutionExceptionIsHandledAsIfThrownDirectly() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new ExecutionException(new IllegalStateException("bug"));
+        });
+        handler.results.add(() -> {
+            throw new ExecutionException(new ConfigurationException("invalid host"));
+        });
+        handler.initialize();
+        interceptLog(LogLevel.WARN);
+        scheduler.runDueTasks();
+        assertLogMessage(Poller.class, LogLevel.WARN, "Unexpected error while polling " + THING_UID);
+
+        scheduler.advance(INTERVAL);
+        assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, lastStatus().getStatusDetail());
+        assertEquals("invalid host", lastStatus().getDescription());
+        assertNull(scheduler.nextDelay());
+    }
+
+    @Test
+    void statusIsUnknownWhileTheStatusOfTheBridgeIsUnknown() {
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        bridge.setStatusInfo(status(ThingStatus.UNKNOWN));
+        TestHandler handler = handler(thing(BigDecimal.TEN, true), scheduler, bridge);
+
+        handler.initialize();
+        scheduler.advance(Duration.ofHours(1));
+        assertEquals(0, handler.polls.get());
+
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        handler.bridgeStatusChanged(status(ThingStatus.ONLINE));
+        scheduler.runDueTasks();
+        assertEquals(List.of(ThingStatus.UNKNOWN, ThingStatus.ONLINE),
+                statusUpdates.stream().map(ThingStatusInfo::getStatus).toList());
+
+        bridge.setStatusInfo(status(ThingStatus.UNKNOWN));
+        handler.bridgeStatusChanged(status(ThingStatus.UNKNOWN));
+        assertEquals(ThingStatus.UNKNOWN, lastStatus().getStatus());
+        scheduler.advance(Duration.ofHours(1));
+        assertEquals(1, handler.polls.get());
+
+        bridge.setStatusInfo(status(ThingStatus.OFFLINE));
+        handler.bridgeStatusChanged(status(ThingStatus.OFFLINE));
+        assertEquals(ThingStatusDetail.BRIDGE_OFFLINE, lastStatus().getStatusDetail());
+    }
+
+    @Test
+    void thingsOfABridgeDoNotPollAtTheSameTime() {
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        Set<Duration> delays = new HashSet<>();
+        for (int i = 0; i < 50; i++) {
+            ManualScheduler ownScheduler = new ManualScheduler();
+            TestHandler handler = handler(thing(BigDecimal.valueOf(60), true), ownScheduler, bridge);
+            handler.initialDelay = null;
+            handler.initialize();
+            Duration delay = ownScheduler.nextDelay();
+            assertNotNull(delay);
+            assertTrue(delay.compareTo(Duration.ofSeconds(6)) < 0, delay.toString());
+            delays.add(delay);
+
+            // linking a channel refreshes it as soon as the Thing is initialized
+            handler.pollNow();
+            assertEquals(delay, ownScheduler.nextDelay());
+        }
+        assertTrue(delays.size() > 25, "different delays: " + delays.size());
+    }
+
+    @Test
+    void initialDelayIsLimitedForLongIntervals() {
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        for (int i = 0; i < 100; i++) {
+            Duration delay = Poller.defaultInitialDelay(thing(BigDecimal.TEN, true), Duration.ofDays(1));
+            assertTrue(delay.compareTo(Duration.ofSeconds(10)) < 0, delay.toString());
+        }
+        assertEquals(Duration.ZERO, Poller.defaultInitialDelay(bridge, Duration.ofDays(1)));
+    }
+
+    @Test
+    void thingWithoutABridgeIsPolledImmediately() {
+        TestHandler handler = handler();
+        handler.initialDelay = null;
+        handler.initialize();
+
+        assertEquals(Duration.ZERO, scheduler.nextDelay());
+    }
+
+    @Test
+    void requestedPollsKeepTheMinimumGap() {
+        TestHandler handler = handler(thing(BigDecimal.valueOf(60), false), scheduler, null);
+        handler.minPollGap = Duration.ofSeconds(15);
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        for (int i = 0; i < 60; i++) {
+            handler.handleCommand(new ChannelUID(THING_UID, "channel"), RefreshType.REFRESH);
+            scheduler.advance(Duration.ofSeconds(1));
+        }
+
+        // at 0, 15, 30, 45 and 60 s
+        assertEquals(5, handler.polls.get());
+        // the gap has elapsed: the next request is served at once
+        scheduler.advance(Duration.ofSeconds(20));
+        handler.pollNow();
+        assertEquals(Duration.ZERO, scheduler.nextDelay());
+    }
+
+    @Test
+    void requestDuringAPollKeepsTheMinimumGap() {
+        TestHandler handler = handler();
+        handler.minPollGap = Duration.ofSeconds(4);
+        handler.results.add(() -> {
+            handler.pollNow();
+            return "first";
+        });
+        handler.results.add(() -> "second");
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertEquals(Duration.ofSeconds(4), scheduler.nextDelay());
+    }
+
+    @Test
+    void minimumGapLongerThanTheIntervalDoesNotPostponeRegularPolls() {
+        TestHandler handler = handler();
+        handler.minPollGap = INTERVAL.multipliedBy(3);
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        handler.pollNow();
+        assertEquals(INTERVAL, scheduler.nextDelay());
+    }
+
+    @Test
+    void minimumGapLimitsRequestsWhilePollsFail() {
+        TestHandler handler = handler();
+        handler.minPollGap = Duration.ofSeconds(8);
+        handler.results.add(() -> {
+            throw new IOException("down");
+        });
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        for (int i = 0; i < 60; i++) {
+            handler.pollNow();
+            scheduler.advance(Duration.ofSeconds(1));
+        }
+
+        assertEquals(8, handler.polls.get());
+    }
+
+    @Test
+    void pollThatDoesNotReturnIsReported() {
+        TestHandler handler = handler();
+        List<ThingStatusInfo> whileBlocked = new ArrayList<>();
+        handler.results.add(() -> "first");
+        handler.results.add(() -> {
+            monitor.advance(Duration.ofMinutes(5).minusMillis(1));
+            whileBlocked.add(handler.getThing().getStatusInfo());
+            monitor.advance(Duration.ofMillis(1));
+            whileBlocked.add(handler.getThing().getStatusInfo());
+            return "late";
+        });
+        handler.results.add(() -> "next");
+        handler.initialize();
+        scheduler.runDueTasks();
+        interceptLog(LogLevel.WARN);
+        scheduler.advance(INTERVAL);
+
+        assertEquals(ThingStatus.ONLINE, whileBlocked.getFirst().getStatus());
+        assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, whileBlocked.getLast().getStatusDetail());
+        assertEquals("@text/offline.polling.overdue", whileBlocked.getLast().getDescription());
+        assertLogMessage(Poller.class, LogLevel.WARN, "Polling of " + THING_UID
+                + " is blocked, because a poll or the release of its connection has not returned within PT5M");
+
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+        assertEquals(List.of("first", "late"), handler.published);
+        assertNull(monitor.nextDelay());
+        assertEquals(INTERVAL, scheduler.nextDelay());
+    }
+
+    @Test
+    void pollThatReturnsInTimeIsNotReported() {
+        TestHandler handler = handler();
+        handler.initialize();
+        scheduler.runDueTasks();
+        assertNull(monitor.nextDelay());
+
+        handler.dispose();
+        assertNull(monitor.nextDelay());
+    }
+
+    /** Fails as an executor does that cannot start a thread. */
+    private static ScheduledExecutorService schedulerWithoutThreads() {
+        return new ScheduledThreadPoolExecutor(1, r -> {
+            throw new OutOfMemoryError("unable to create native thread");
+        });
+    }
+
+    @Test
+    void pollingContinuesIfItCannotBeMonitored() {
+        TestHandler handler = handler(thing(BigDecimal.TEN, false), scheduler, schedulerWithoutThreads(), null);
+
+        handler.initialize();
+        scheduler.runDueTasks();
+        scheduler.advance(INTERVAL);
+
+        assertEquals(2, handler.polls.get());
+        handler.dispose();
+        assertEquals(1, handler.releases.get());
+    }
+
+    @Test
+    void pollingContinuesWhenTheSchedulerCanStartAThreadAgain() throws InterruptedException {
+        AtomicBoolean noThreads = new AtomicBoolean(true);
+        ScheduledThreadPoolExecutor real = new ScheduledThreadPoolExecutor(1, r -> {
+            if (noThreads.get()) {
+                throw new OutOfMemoryError("unable to create native thread");
+            }
+            Thread thread = new Thread(r, "polling-test");
+            thread.setDaemon(true);
+            return thread;
+        });
+        createdScheduler = real;
+        TestHandler handler = handler(thing(BigDecimal.TEN, false), real, null);
+        CountDownLatch published = new CountDownLatch(1);
+        handler.publishedLatch = published;
+
+        assertDoesNotThrow(handler::initialize);
+        assertEquals(ThingStatus.UNKNOWN, lastStatus().getStatus());
+        assertEquals(0, handler.polls.get());
+
+        noThreads.set(false);
+        handler.pollNow();
+        assertTrue(published.await(5, TimeUnit.SECONDS));
+        // the task that was accepted first has no effect
+        handler.dispose();
+        real.shutdown();
+        assertTrue(real.awaitTermination(5, TimeUnit.SECONDS));
+        assertEquals(1, handler.polls.get());
+    }
+
+    @Test
+    void requestedPollIsServedAtOnceWhileTheSchedulerCannotStartMoreThreads() throws InterruptedException {
+        AtomicInteger threads = new AtomicInteger();
+        ScheduledThreadPoolExecutor real = new ScheduledThreadPoolExecutor(2, r -> {
+            if (threads.getAndIncrement() > 0) {
+                throw new OutOfMemoryError("unable to create native thread");
+            }
+            Thread thread = new Thread(r, "polling-test");
+            thread.setDaemon(true);
+            return thread;
+        });
+        createdScheduler = real;
+        TestHandler handler = handler(thing(BigDecimal.valueOf(3600), false), real, null);
+        CountDownLatch published = new CountDownLatch(1);
+        handler.publishedLatch = published;
+        handler.initialize();
+        assertTrue(published.await(5, TimeUnit.SECONDS));
+
+        CountDownLatch publishedAgain = new CountDownLatch(1);
+        handler.publishedLatch = publishedAgain;
+        handler.pollNow();
+
+        assertTrue(publishedAgain.await(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void lostReleaseTaskDoesNotBlockPolling() {
+        // a heap shortage while the task is created, so that the scheduler never runs it
+        AtomicBoolean outOfMemory = new AtomicBoolean();
+        ScheduledExecutorService failing = mock(ScheduledExecutorService.class);
+        when(failing.schedule(any(Runnable.class), anyLong(), any())).thenAnswer(invocation -> scheduler
+                .schedule((Runnable) invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)));
+        doAnswer(invocation -> {
+            outOfMemory.set(true);
+            throw new OutOfMemoryError("Java heap space");
+        }).when(failing).execute(any());
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        TestHandler handler = handler(thing(BigDecimal.TEN, true), failing, bridge);
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        bridge.setStatusInfo(status(ThingStatus.OFFLINE));
+        handler.bridgeStatusChanged(status(ThingStatus.OFFLINE));
+        assertTrue(outOfMemory.get());
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        handler.bridgeStatusChanged(status(ThingStatus.ONLINE));
+        scheduler.runDueTasks();
+
+        assertEquals(1, handler.releases.get());
+        assertEquals(2, handler.polls.get());
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+    }
+
+    @Test
+    void connectionIsReleasedWithoutInterruptFlagWhenTheSchedulerIsShutDownNow() throws InterruptedException {
+        ScheduledExecutorService real = realScheduler(1);
+        TestHandler handler = handler(thing(BigDecimal.TEN, false), real, null);
+        List<Boolean> interrupted = new CopyOnWriteArrayList<>();
+        handler.releaseAction = () -> interrupted.add(Thread.currentThread().isInterrupted());
+        handler.results.add(() -> {
+            real.shutdownNow();
+            throw new InterruptedException();
+        });
+
+        handler.initialize();
+        assertTrue(real.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertEquals(List.of(false), interrupted);
+    }
+
+    @Test
+    void failureWithoutAMappingLeadsToTheDefault() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new IOException("timeout");
+        });
+        // returns null, as a binding without null annotations may do
+        handler.failureMapping = mock();
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertEquals("timeout", lastStatus().getDescription());
+        assertEquals(1, handler.releases.get());
+        assertEquals(INTERVAL, scheduler.nextDelay());
+    }
+
+    @Test
+    void disposeDoesNotWaitForTheSchedulerToReleaseTheConnection() {
+        Bridge bridge = BridgeBuilder.create(new ThingTypeUID("test:bridge"), BRIDGE_UID).build();
+        bridge.setStatusInfo(status(ThingStatus.ONLINE));
+        TestHandler handler = handler(thing(BigDecimal.TEN, true), scheduler, bridge);
+        handler.initialize();
+        scheduler.runDueTasks();
+        handler.releaseAction = () -> assertFalse(handler.disposed);
+
+        bridge.setStatusInfo(status(ThingStatus.OFFLINE));
+        handler.bridgeStatusChanged(status(ThingStatus.OFFLINE));
+        handler.dispose();
+        assertEquals(1, handler.releases.get());
+
+        scheduler.runDueTasks();
+        assertEquals(1, handler.releases.get());
+        assertNull(monitor.nextDelay());
+    }
+
+    @Test
+    void blockedReleaseOfAnEarlierRunIsReportedAfterAFailure() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new IOException("unreachable");
+        });
+        List<ThingStatusInfo> whileBlocked = new ArrayList<>();
+        handler.initialize();
+        onNextStatus = info -> {
+            handler.dispose();
+            handler.initialize();
+            handler.releaseAction = () -> {
+                monitor.advance(Duration.ofMinutes(5));
+                whileBlocked.add(handler.getThing().getStatusInfo());
+            };
+        };
+        scheduler.runDueTasks();
+
+        assertEquals("@text/offline.polling.overdue", whileBlocked.getFirst().getDescription());
+    }
+
+    @Test
+    void reportOfABlockedPollDoesNotReplaceTheStatusOfAFailure() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            throw new IOException("unreachable");
+        });
+        handler.initialize();
+        onNextStatus = info -> monitor.advance(Duration.ofMinutes(5));
+        scheduler.runDueTasks();
+
+        assertEquals("unreachable", lastStatus().getDescription());
+    }
+
+    @Test
+    void pollOfAnEarlierRunThatDoesNotReturnIsReported() {
+        // the Thing would otherwise stay UNKNOWN after it has been initialized again
+        TestHandler handler = handler();
+        List<ThingStatusInfo> whileBlocked = new ArrayList<>();
+        handler.results.add(() -> {
+            handler.dispose();
+            monitor.advance(Duration.ofMinutes(5));
+            handler.initialize();
+            whileBlocked.add(handler.getThing().getStatusInfo());
+            scheduler.runDueTasks();
+            whileBlocked.add(handler.getThing().getStatusInfo());
+            return "stale";
+        });
+        handler.results.add(() -> "current");
+
+        handler.initialize();
+        scheduler.runDueTasks();
+        scheduler.runDueTasks();
+
+        assertEquals(ThingStatus.UNKNOWN, whileBlocked.getFirst().getStatus());
+        assertEquals("@text/offline.polling.overdue", whileBlocked.getLast().getDescription());
+        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+        assertEquals(List.of("current"), handler.published);
+    }
+
+    @Test
+    void blockedPollOfADisposedHandlerDoesNotChangeTheStatus() {
+        TestHandler handler = handler();
+        handler.results.add(() -> {
+            handler.dispose();
+            statusUpdates.clear();
+            monitor.advance(Duration.ofMinutes(5));
+            return "stale";
+        });
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertTrue(statusUpdates.isEmpty());
+        assertNull(monitor.nextDelay());
+    }
+
+    @Test
+    void invalidTimingOfTheBindingIsReported() {
+        for (int i = 0; i < 3; i++) {
+            TestHandler handler = handler();
+            switch (i) {
+                case 0 -> handler.initialDelay = Duration.ofSeconds(-1);
+                case 1 -> handler.minPollGap = Duration.ofSeconds(-1);
+                default -> handler.maxPollDuration = Duration.ZERO;
+            }
+            handler.initialize();
+
+            assertEquals(ThingStatusDetail.CONFIGURATION_ERROR, lastStatus().getStatusDetail());
+            assertNull(scheduler.nextDelay());
+        }
+    }
+
+    @Test
+    void intervalCanBeReadFromAnotherParameter() {
+        Thing thing = ThingBuilder.create(THING_TYPE_UID, THING_UID)
+                .withConfiguration(new Configuration(Map.of("pollingInterval", BigDecimal.valueOf(30)))).build();
+        TestHandler handler = handler(thing, scheduler, null);
+
+        assertEquals(Duration.ofSeconds(30), handler.getConfiguredInterval("pollingInterval"));
+        ConfigurationException e = assertThrows(ConfigurationException.class,
+                () -> handler.getConfiguredInterval("refresh"));
+        assertEquals("@text/offline.polling.invalid-parameter [ \"refresh\" ]", e.getRawMessage());
     }
 
     @Test
@@ -807,17 +1632,39 @@ class PollingThingHandlerTest extends JavaTest {
 
         scheduler.advance(INTERVAL.multipliedBy(2));
         assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
-        assertEquals(List.of("TimeoutException:UNKNOWN", "ExecutionException:OFFLINE"), handler.failures);
+        assertEquals(List.of("TimeoutException:UNKNOWN", "ConnectException:OFFLINE"), handler.failures);
     }
 
     @Test
-    void initializeDoesNotFailWhenTheSchedulerIsShutDown() {
+    void schedulerThatDoesNotAcceptTasksIsReported() {
         ScheduledExecutorService real = realScheduler(1);
         real.shutdown();
         TestHandler handler = handler(thing(BigDecimal.TEN, false), real, null);
+        interceptLog(LogLevel.WARN);
 
         assertDoesNotThrow(handler::initialize);
+
         assertEquals(0, handler.polls.get());
+        assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, lastStatus().getStatusDetail());
+        assertEquals("@text/offline.polling.rejected", lastStatus().getDescription());
+        assertLogMessage(Poller.class, LogLevel.WARN, "Polling of " + THING_UID
+                + " stopped, because its scheduler does not accept tasks. It must not be shut down while the handler is in use.");
+    }
+
+    @Test
+    void schedulerThatIsShutDownDuringAPollIsReported() throws InterruptedException {
+        ScheduledExecutorService real = realScheduler(1);
+        TestHandler handler = handler(thing(BigDecimal.TEN, false), real, null);
+        handler.results.add(() -> {
+            real.shutdown();
+            return "data";
+        });
+
+        handler.initialize();
+        assertTrue(real.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertEquals("@text/offline.polling.rejected", lastStatus().getDescription());
+        assertEquals(1, handler.releases.get());
     }
 
     @Test
@@ -1067,10 +1914,10 @@ class PollingThingHandlerTest extends JavaTest {
 
         handler.dispose();
         handler.initialize();
-        interceptLog(LogLevel.INFO);
+        interceptLog(LogLevel.DEBUG);
         scheduler.runDueTasks();
         assertEquals(1, handler.polls.get());
-        assertLogMessage(Poller.class, LogLevel.INFO,
+        assertLogMessage(Poller.class, LogLevel.DEBUG,
                 "Polling of " + THING_UID + " continues when the previous poll, which was interrupted, has returned");
 
         releaseStalePoll.countDown();
@@ -1081,7 +1928,7 @@ class PollingThingHandlerTest extends JavaTest {
     }
 
     @Test
-    void failureOfAPollStoppedDuringOnPollFailedNeitherSetsTheStatusNorAffectsTheBackoff() {
+    void failureOfAPollStoppedDuringReleaseConnectionNeitherSetsTheStatusNorAffectsTheBackoff() {
         TestHandler handler = handler();
         handler.results.add(() -> {
             throw new IOException("unreachable");
@@ -1090,7 +1937,7 @@ class PollingThingHandlerTest extends JavaTest {
             throw new IOException("still unreachable");
         });
         handler.results.add(() -> "data");
-        handler.onPollFailedAction = () -> {
+        handler.releaseAction = () -> {
             handler.dispose();
             handler.initialize();
         };
@@ -1101,20 +1948,6 @@ class PollingThingHandlerTest extends JavaTest {
         assertFalse(statusUpdates.stream().anyMatch(info -> "unreachable".equals(info.getDescription())));
         assertEquals("still unreachable", lastStatus().getDescription());
         assertEquals(INTERVAL, scheduler.nextDelay());
-    }
-
-    @Test
-    void pollStoppedWhileReportingOnlineDoesNotUpdateTheChannels() {
-        TestHandler handler = handler();
-        handler.results.add(() -> "data");
-        handler.initialize();
-        onNextStatus = info -> handler.dispose();
-
-        scheduler.runDueTasks();
-
-        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
-        assertTrue(handler.published.isEmpty());
-        assertNull(scheduler.nextDelay());
     }
 
     @Test
@@ -1155,7 +1988,7 @@ class PollingThingHandlerTest extends JavaTest {
     }
 
     @Test
-    void errorThrownByUpdateChannelsKeepsTheThingOnlineAndPollingContinues() {
+    void errorThrownByUpdateChannelsIsReportedAsADefectAndPollingContinues() {
         TestHandler handler = handler();
         handler.results.add(() -> "first");
         handler.results.add(() -> "second");
@@ -1163,21 +1996,21 @@ class PollingThingHandlerTest extends JavaTest {
         handler.initialize();
 
         scheduler.runDueTasks();
-        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+        assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, lastStatus().getStatusDetail());
+        assertEquals("org/example/Missing", lastStatus().getDescription());
         assertEquals(INTERVAL, scheduler.nextDelay());
 
         scheduler.advance(INTERVAL);
         assertEquals(List.of("first", "second"), handler.published);
-        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
     }
 
     @Test
-    void errorThrownByOnPollFailedDoesNotKeepAConfigurationErrorFromStoppingPolling() {
+    void errorThrownByReleaseConnectionDoesNotKeepAConfigurationErrorFromStoppingPolling() {
         TestHandler handler = handler();
         handler.results.add(() -> {
             throw new ConfigurationException("invalid credentials");
         });
-        handler.onPollFailedError = new NoClassDefFoundError("org/example/Missing");
+        handler.releaseError = new NoClassDefFoundError("org/example/Missing");
         handler.initialize();
 
         scheduler.runDueTasks();
@@ -1482,14 +2315,14 @@ class PollingThingHandlerTest extends JavaTest {
     }
 
     @Test
-    void stackOverflowInUpdateChannelsKeepsTheThingOnlineAndPollingContinues() {
+    void stackOverflowInUpdateChannelsIsReportedAsADefect() {
         TestHandler handler = handler();
         handler.updateChannelsError = new StackOverflowError();
         handler.initialize();
 
         assertDoesNotThrow(scheduler::runDueTasks);
 
-        assertEquals(ThingStatus.ONLINE, lastStatus().getStatus());
+        assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, lastStatus().getStatusDetail());
         assertEquals(INTERVAL, scheduler.nextDelay());
     }
 
@@ -1500,36 +2333,6 @@ class PollingThingHandlerTest extends JavaTest {
         handler.initialize();
 
         assertThrows(OutOfMemoryError.class, scheduler::runDueTasks);
-
-        assertEquals(INTERVAL, scheduler.nextDelay());
-    }
-
-    @Test
-    void shortestPollRequestDuringAPollWins() {
-        TestHandler handler = handler();
-        handler.results.add(() -> {
-            handler.pollNow(Duration.ofSeconds(3));
-            handler.pollNow(Duration.ofSeconds(2));
-            handler.pollNow(Duration.ofSeconds(4));
-            return "data";
-        });
-        handler.initialize();
-
-        scheduler.runDueTasks();
-
-        assertEquals(Duration.ofSeconds(2), scheduler.nextDelay());
-    }
-
-    @Test
-    void pollRequestDuringAPollDoesNotPostponeTheNextPoll() {
-        TestHandler handler = handler();
-        handler.results.add(() -> {
-            handler.pollNow(INTERVAL.multipliedBy(2));
-            return "data";
-        });
-        handler.initialize();
-
-        scheduler.runDueTasks();
 
         assertEquals(INTERVAL, scheduler.nextDelay());
     }
@@ -1557,16 +2360,17 @@ class PollingThingHandlerTest extends JavaTest {
     }
 
     @Test
-    void repeatedDefectInOnPollFailedIsLoggedOnceAsAWarning() {
+    void repeatedDefectInReleaseConnectionIsLoggedOnceAsAWarning() {
         TestHandler handler = handler();
-        handler.onPollFailedException = new IllegalStateException("bug in hook");
+        handler.releaseException = new IllegalStateException("bug in hook");
         handler.results.add(() -> {
             throw new IOException("timeout");
         });
         handler.initialize();
         interceptLog(LogLevel.WARN);
         scheduler.runDueTasks();
-        assertLogMessage(Poller.class, LogLevel.WARN, "Unexpected error while handling a failed poll of " + THING_UID);
+        assertLogMessage(Poller.class, LogLevel.WARN,
+                "Unexpected error while releasing the connection of " + THING_UID);
 
         interceptLog(LogLevel.WARN);
         scheduler.advance(Duration.ofHours(1));
@@ -1654,7 +2458,8 @@ class PollingThingHandlerTest extends JavaTest {
             handler.dispose();
             statusUpdatesAtDispose.set(statusUpdates.size());
         });
-        while (disposer.isAlive() && disposer.getState() != Thread.State.BLOCKED) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (disposer.isAlive() && disposer.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
             Thread.onSpinWait();
         }
         disposeCalled.countDown();
@@ -1751,7 +2556,7 @@ class PollingThingHandlerTest extends JavaTest {
         handler.initialize();
         scheduler.runDueTasks();
 
-        assertDoesNotThrow(() -> handler.pollNow(Duration.ofSeconds(Long.MAX_VALUE)));
+        assertDoesNotThrow(() -> handler.pollAfter(Duration.ofSeconds(Long.MAX_VALUE)));
 
         assertEquals(INTERVAL, scheduler.nextDelay());
     }

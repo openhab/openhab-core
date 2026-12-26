@@ -65,6 +65,9 @@ class PollingBridgeHandlerTest {
         int polls;
         boolean disposed;
         final List<Exception> failures = new ArrayList<>();
+        int releases;
+        final List<String> children = new ArrayList<>();
+        boolean failInUpdateChildren;
         boolean invalidConfiguration;
 
         TestBridgeHandler(Bridge bridge, ManualScheduler scheduler) {
@@ -84,8 +87,27 @@ class PollingBridgeHandlerTest {
         }
 
         @Override
-        protected void onPollFailed(Exception cause) {
+        protected Duration getInitialDelay() {
+            return Duration.ZERO;
+        }
+
+        @Override
+        protected PollFailure mapFailure(Exception cause) {
             failures.add(cause);
+            return super.mapFailure(cause);
+        }
+
+        @Override
+        protected void releaseConnection() {
+            releases++;
+        }
+
+        @Override
+        protected void updateChildren(String data) {
+            children.add(data + ":" + getThing().getStatus());
+            if (failInUpdateChildren) {
+                throw new IllegalStateException("bug in child");
+            }
         }
 
         @Override
@@ -180,6 +202,7 @@ class PollingBridgeHandlerTest {
         handler.initialize();
         scheduler.runDueTasks();
         assertEquals(1, handler.failures.size());
+        assertEquals(1, handler.releases);
 
         scheduler.advance(Duration.ofSeconds(10));
 
@@ -192,11 +215,33 @@ class PollingBridgeHandlerTest {
         handler.initialize();
         scheduler.runDueTasks();
 
-        handler.pollNow(Duration.ofSeconds(2));
+        handler.pollAfter(Duration.ofSeconds(2));
         assertEquals(Duration.ofSeconds(2), scheduler.nextDelay());
 
         handler.handleCommand(new ChannelUID(BRIDGE_UID, "channel"), RefreshType.REFRESH);
         assertEquals(Duration.ZERO, scheduler.nextDelay());
+    }
+
+    @Test
+    void childrenAreUpdatedWhenTheBridgeIsOnlineAndCannotTakeItOffline() {
+        handler.failInUpdateChildren = true;
+        handler.initialize();
+        scheduler.runDueTasks();
+        scheduler.advance(Duration.ofSeconds(10));
+
+        assertEquals(List.of("data:ONLINE", "data:ONLINE"), handler.children);
+        assertEquals(ThingStatus.ONLINE, handler.getThing().getStatus());
+        assertEquals(0, handler.releases);
+        assertEquals(Duration.ofSeconds(10), scheduler.nextDelay());
+    }
+
+    @Test
+    void childrenAreNotUpdatedAfterAFailedPoll() {
+        handler.fail = true;
+        handler.initialize();
+        scheduler.runDueTasks();
+
+        assertTrue(handler.children.isEmpty());
     }
 
     @Test
