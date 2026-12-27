@@ -157,13 +157,18 @@ public class AbstractEnergyParticipantSourceTest {
         sources.forEach(registry::addProvider);
         sources.forEach(source -> source.block("boiler"));
         CountDownLatch bothChanging = new CountDownLatch(sources.size());
+        CountDownLatch bothRead = new CountDownLatch(sources.size());
         List<Future<List<String>>> reads = new ArrayList<>();
         for (TestSource source : sources) {
             reads.add(executor.submit(() -> source.atomicallyCompute(() -> {
                 source.declare(HEATING);
                 bothChanging.countDown();
                 await(bothChanging);
-                return idsOf(registry.getParticipants());
+                List<String> ids = idsOf(registry.getParticipants());
+                // neither change may end, and announce its declaration, before the other has read
+                bothRead.countDown();
+                await(bothRead);
+                return ids;
             })));
         }
 
