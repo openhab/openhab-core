@@ -20,7 +20,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Properties;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.Nullable;
@@ -50,9 +49,6 @@ public class HTTP {
 
     /** Constant which represents the content type <code>application/json</code> */
     public static final String CONTENT_TYPE_JSON = "application/json";
-
-    private static final Pattern SAFE_PATH_SEGMENT = Pattern
-            .compile("[A-Za-z]+(?:[-_.][A-Za-z]+)*|v?\\d{1,5}(?:\\.\\d{1,3}){0,3}");
 
     private static Logger logger = LoggerFactory.getLogger(HTTP.class);
 
@@ -495,8 +491,7 @@ public class HTTP {
 
     private static String maskPath(String rawPath) {
         return Arrays.stream(rawPath.split("/", -1)) //
-                .map(segment -> segment.isEmpty()
-                        || (segment.length() <= 20 && SAFE_PATH_SEGMENT.matcher(segment).matches()) ? segment : "***") //
+                .map(segment -> segment.isEmpty() ? segment : "***") //
                 .collect(Collectors.joining("/"));
     }
 }

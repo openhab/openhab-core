@@ -195,30 +195,33 @@ class HTTPTest {
 
     @Test
     void testUrlForLoggingOmitsCredentialsAndRequestData() {
-        assertEquals("https://<user>:<password>@example.com:8443/api/status",
+        assertEquals("https://<user>:<password>@example.com:8443/***/***",
                 HTTP.urlForLogging("https://realuser:realpassword@example.com:8443/api/status?token=secret#fragment"));
-        assertEquals("https://example.com/devices/***", HTTP.urlForLogging("https://example.com/devices/a%2Fb"));
-        assertEquals("https://<blank>:<password>@example.com/api",
+        assertEquals("https://example.com/***/***", HTTP.urlForLogging("https://example.com/devices/a%2Fb"));
+        assertEquals("https://<blank>:<password>@example.com/***",
                 HTTP.urlForLogging("https://:realpassword@example.com/api"));
-        assertEquals("https://<user>:<blank>@example.com/api", HTTP.urlForLogging("https://realuser@example.com/api"));
+        assertEquals("https://<user>:<blank>@example.com/***", HTTP.urlForLogging("https://realuser@example.com/api"));
     }
 
     @Test
-    void testUrlForLoggingMasksUnsafePathSegments() {
-        assertEquals("https://example.com/***/sendMessage",
+    void testUrlForLoggingMasksPathSegments() {
+        assertEquals("https://example.com/***/***",
                 HTTP.urlForLogging("https://example.com/bot123456789:AAHd.../sendMessage"));
-        assertEquals("https://example.com/services/***/***/***",
+        assertEquals("https://example.com/***/***/***/***",
                 HTTP.urlForLogging("https://example.com/services/T00000000/B00000000/XXXX..."));
-        assertEquals("https://example.com/trigger/door_open/with/key/***",
+        assertEquals("https://example.com/***/***/***/***/***",
                 HTTP.urlForLogging("https://example.com/trigger/door_open/with/key/dQw4..."));
-        assertEquals("https://example.com/api/***/lights/1/state",
+        assertEquals("https://example.com/***/***/***/***/***",
                 HTTP.urlForLogging("https://example.com/api/1028d664.../lights/1/state"));
-        assertEquals("https://example.com/rpc/Switch.Set", HTTP.urlForLogging("https://example.com/rpc/Switch.Set"));
+        assertEquals("https://example.com/***/***", HTTP.urlForLogging("https://example.com/rpc/Switch.Set"));
+        assertEquals("https://example.com/***/***/***",
+                HTTP.urlForLogging("https://example.com/with/key/abcdefghijklmnopqrst"));
+        assertEquals("https://example.com/***/***/***", HTTP.urlForLogging("https://example.com/with/key/1234"));
     }
 
     @Test
     void testUrlForLoggingOmitsMalformedUrls() {
-        assertEquals("http://<user>:<password>@<blank host>/api/status",
+        assertEquals("http://<user>:<password>@<blank host>/***/***",
                 HTTP.urlForLogging("http://realuser:realpassword@/api/status?token=secret"));
         assertEquals("http://<user>:<password>@example.com/***",
                 HTTP.urlForLogging("http://realuser:realpassword@example.com/path with spaces?token=secret"));
