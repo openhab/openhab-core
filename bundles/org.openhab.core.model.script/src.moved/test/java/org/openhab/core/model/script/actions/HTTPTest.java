@@ -194,42 +194,17 @@ class HTTPTest {
     }
 
     @Test
-    void testUrlForLoggingOmitsCredentialsAndQuery() {
-        assertEquals("https://***@example.com:8443/api/status",
+    void testUrlForLoggingOmitsCredentialsAndRequestData() {
+        assertEquals("https://example.com:8443",
                 HTTP.urlForLogging("https://user:password@example.com:8443/api/status?token=secret#fragment"));
-        assertEquals("https://example.com/devices/***", HTTP.urlForLogging("https://example.com/devices/a%2Fb"));
+        assertEquals("https://example.com", HTTP.urlForLogging("https://example.com/devices/a%2Fb"));
     }
 
     @Test
-    void testUrlForLoggingMasksSuspiciousPathSegments() {
-        assertEquals("https://example.com/***/sendMessage",
-                HTTP.urlForLogging("https://example.com/bot123456789:AAHdQw4/sendMessage"));
-        assertEquals("https://example.com/services/***/***/***",
-                HTTP.urlForLogging("https://example.com/services/T00000000/B00000000/XXXXsecret123"));
-        assertEquals("https://example.com/trigger/door_open/with/key/***",
-                HTTP.urlForLogging("https://example.com/trigger/door_open/with/key/dQw4w9WgXcQ"));
-        assertEquals("https://example.com/api/***/lights/1/state",
-                HTTP.urlForLogging("https://example.com/api/1028d664fbd/lights/1/state"));
-        assertEquals("https://example.com/rpc/Switch.Set", HTTP.urlForLogging("https://example.com/rpc/Switch.Set"));
-    }
-
-    @Test
-    void testUrlForLoggingRejectsInvalidUrl() {
-        assertEquals("[URL has no valid host: http://***@/api/status]",
-                HTTP.urlForLogging("http://user:password@/api/status?token=secret"));
-        assertEquals("[malformed URL: http://***@example.com/*** (Illegal character in path)]",
+    void testUrlForLoggingOmitsMalformedUrls() {
+        assertEquals("[invalid URL]", HTTP.urlForLogging("http://user:password@/api/status?token=secret"));
+        assertEquals("[invalid URL]",
                 HTTP.urlForLogging("http://user:password@example.com/path with spaces?token=secret"));
-        assertEquals("http://***@example.com/***/sendMessage",
-                HTTP.urlForLogging("http://user:password@example.com/bot123:token/sendMessage?token=secret"));
-        assertEquals("[null URL]", HTTP.urlForLogging(null));
-    }
-
-    @Test
-    void testExceptionMessageForMalformedUrlIsOmitted() throws Exception {
-        IOException exception = new IOException(new java.net.URISyntaxException(
-                "http://user:password@example.com/path with spaces", "Illegal character"));
-
-        assertNull(HTTP.exceptionMessageForLogging(exception));
-        assertEquals("Connection refused", HTTP.exceptionMessageForLogging(new IOException("Connection refused")));
+        assertEquals("[invalid URL]", HTTP.urlForLogging(null));
     }
 }

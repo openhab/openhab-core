@@ -19,7 +19,6 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Properties;
-import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.http.HttpMethod;
@@ -50,8 +49,6 @@ public class HTTP {
     public static final String CONTENT_TYPE_JSON = "application/json";
 
     private static Logger logger = LoggerFactory.getLogger(HTTP.class);
-    private static final Pattern SAFE_PATH_SEGMENT = Pattern
-            .compile("[A-Za-z]+(?:[-_.][A-Za-z]+)*|v?\\d{1,5}(?:\\.\\d{1,3}){0,3}");
 
     // --- GET Methods ---
 
@@ -374,7 +371,7 @@ public class HTTP {
         try {
             return HttpUtil.executeUrl(method, url, timeout);
         } catch (IOException e) {
-            logRequestError(method, url, e);
+            logRequestError(method, url);
         }
         return null;
     }
@@ -387,7 +384,7 @@ public class HTTP {
             }
             return HttpUtil.executeUrl(method, url, headerProperties, null, null, timeout);
         } catch (IOException e) {
-            logRequestError(method, url, e);
+            logRequestError(method, url);
         }
         return null;
     }
@@ -399,7 +396,7 @@ public class HTTP {
                     : null;
             return HttpUtil.executeUrl(method, url, contentStream, contentType, timeout);
         } catch (IOException e) {
-            logRequestError(method, url, e);
+            logRequestError(method, url);
         }
         return null;
     }
@@ -416,98 +413,30 @@ public class HTTP {
                     : null;
             return HttpUtil.executeUrl(method, url, headerProperties, contentStream, contentType, timeout);
         } catch (IOException e) {
-            logRequestError(method, url, e);
+            logRequestError(method, url);
         }
         return null;
     }
 
-    private static void logRequestError(String method, String url, IOException exception) {
-        String exceptionMessage = exceptionMessageForLogging(exception);
-        if (exceptionMessage == null) {
-            logger.error("Fatal transport error executing {} request to '{}'", method, urlForLogging(url));
-        } else {
-            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
-                    exceptionMessage);
-        }
-    }
-
-    static @Nullable String exceptionMessageForLogging(IOException exception) {
-        Throwable cause = exception;
-        while (cause != null) {
-            if (cause instanceof URISyntaxException) {
-                return null;
-            }
-            cause = cause.getCause();
-        }
-        return exception.getMessage();
+    private static void logRequestError(String method, String url) {
+        logger.error("Fatal transport error executing {} request to '{}'", method, urlForLogging(url));
     }
 
     static String urlForLogging(@Nullable String url) {
         if (url == null) {
-            return "[null URL]";
+            return "[invalid URL]";
         }
         try {
             URI uri = new URI(url);
-            if (uri.getHost() == null) {
-                return "[URL has no valid host: " + sanitizeRawUrl(uri.toString()) + "]";
+            String host = uri.getHost();
+            if (host == null) {
+                return "[invalid URL]";
             }
-            String authority = uri.getRawAuthority();
-            if (uri.getRawUserInfo() != null) {
-                authority = "***@" + authority.substring(authority.lastIndexOf('@') + 1);
-            }
-            String scheme = uri.getScheme() == null ? "" : uri.getScheme() + ":";
-            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
-            return scheme + "//" + authority + maskPath(path);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme() + "://";
+            int port = uri.getPort();
+            return scheme + host + (port < 0 ? "" : ":" + port);
         } catch (URISyntaxException e) {
-            return "[malformed URL: " + sanitizeRawUrl(url) + " (" + e.getReason() + ")]";
+            return "[invalid URL]";
         }
-    }
-
-    private static String sanitizeRawUrl(String url) {
-        int end = url.length();
-        int queryStart = url.indexOf('?');
-        int fragmentStart = url.indexOf('#');
-        if (queryStart >= 0) {
-            end = Math.min(end, queryStart);
-        }
-        if (fragmentStart >= 0) {
-            end = Math.min(end, fragmentStart);
-        }
-        String safeUrl = url.substring(0, end);
-
-        int schemeSeparator = safeUrl.indexOf("://");
-        int authorityStart = schemeSeparator >= 0 ? schemeSeparator + 3 : safeUrl.startsWith("//") ? 2 : -1;
-        if (authorityStart >= 0) {
-            int authorityEnd = safeUrl.indexOf('/', authorityStart);
-            if (authorityEnd < 0) {
-                authorityEnd = safeUrl.length();
-            }
-            int userInfoEnd = safeUrl.lastIndexOf('@', authorityEnd);
-            if (userInfoEnd >= authorityStart) {
-                safeUrl = safeUrl.substring(0, authorityStart) + "***@" + safeUrl.substring(userInfoEnd + 1);
-            }
-            authorityEnd = safeUrl.indexOf('/', authorityStart);
-            if (authorityEnd >= 0) {
-                safeUrl = safeUrl.substring(0, authorityEnd) + maskPath(safeUrl.substring(authorityEnd));
-            }
-        }
-        return safeUrl.replaceAll("[\\p{Cntrl}]", "?");
-    }
-
-    private static String maskPath(String rawPath) {
-        String[] segments = rawPath.split("/", -1);
-        StringBuilder result = new StringBuilder(rawPath.length());
-        for (int i = 0; i < segments.length; i++) {
-            if (i > 0) {
-                result.append('/');
-            }
-            String segment = segments[i];
-            if (segment.isEmpty() || (segment.length() <= 20 && SAFE_PATH_SEGMENT.matcher(segment).matches())) {
-                result.append(segment);
-            } else {
-                result.append("***");
-            }
-        }
-        return result.toString();
     }
 }
