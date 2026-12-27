@@ -19,6 +19,7 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Properties;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.http.HttpMethod;
@@ -41,6 +42,7 @@ import org.slf4j.LoggerFactory;
  * @author Jan N. Klug - add timeout methods
  * @author Dan Cunningham - add image download methods
  * @author Jimmy Tanagra - add PATCH request methods and DRY refactoring
+ * @author Jimmy Tanagra - hardened URL diagnostics for credential safety
  */
 public class HTTP {
 
@@ -48,6 +50,8 @@ public class HTTP {
     public static final String CONTENT_TYPE_JSON = "application/json";
 
     private static Logger logger = LoggerFactory.getLogger(HTTP.class);
+    private static final Pattern SAFE_PATH_SEGMENT = Pattern
+            .compile("[A-Za-z]+(?:[-_.][A-Za-z]+)*|v?\\d{1,5}(?:\\.\\d{1,3}){0,3}");
 
     // --- GET Methods ---
 
@@ -370,8 +374,7 @@ public class HTTP {
         try {
             return HttpUtil.executeUrl(method, url, timeout);
         } catch (IOException e) {
-            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
-                    e.getMessage());
+            logRequestError(method, url, e);
         }
         return null;
     }
@@ -384,8 +387,7 @@ public class HTTP {
             }
             return HttpUtil.executeUrl(method, url, headerProperties, null, null, timeout);
         } catch (IOException e) {
-            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
-                    e.getMessage());
+            logRequestError(method, url, e);
         }
         return null;
     }
@@ -397,8 +399,7 @@ public class HTTP {
                     : null;
             return HttpUtil.executeUrl(method, url, contentStream, contentType, timeout);
         } catch (IOException e) {
-            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
-                    e.getMessage());
+            logRequestError(method, url, e);
         }
         return null;
     }
@@ -415,10 +416,30 @@ public class HTTP {
                     : null;
             return HttpUtil.executeUrl(method, url, headerProperties, contentStream, contentType, timeout);
         } catch (IOException e) {
-            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
-                    e.getMessage());
+            logRequestError(method, url, e);
         }
         return null;
+    }
+
+    private static void logRequestError(String method, String url, IOException exception) {
+        String exceptionMessage = exceptionMessageForLogging(exception);
+        if (exceptionMessage == null) {
+            logger.error("Fatal transport error executing {} request to '{}'", method, urlForLogging(url));
+        } else {
+            logger.error("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
+                    exceptionMessage);
+        }
+    }
+
+    static @Nullable String exceptionMessageForLogging(IOException exception) {
+        Throwable cause = exception;
+        while (cause != null) {
+            if (cause instanceof URISyntaxException) {
+                return null;
+            }
+            cause = cause.getCause();
+        }
+        return exception.getMessage();
     }
 
     static String urlForLogging(@Nullable String url) {
@@ -436,7 +457,7 @@ public class HTTP {
             }
             String scheme = uri.getScheme() == null ? "" : uri.getScheme() + ":";
             String path = uri.getRawPath() == null ? "" : uri.getRawPath();
-            return new URI(scheme + "//" + authority + path).toString();
+            return scheme + "//" + authority + maskPath(path);
         } catch (URISyntaxException e) {
             return "[malformed URL: " + sanitizeRawUrl(url) + " (" + e.getReason() + ")]";
         }
@@ -465,7 +486,28 @@ public class HTTP {
             if (userInfoEnd >= authorityStart) {
                 safeUrl = safeUrl.substring(0, authorityStart) + "***@" + safeUrl.substring(userInfoEnd + 1);
             }
+            authorityEnd = safeUrl.indexOf('/', authorityStart);
+            if (authorityEnd >= 0) {
+                safeUrl = safeUrl.substring(0, authorityEnd) + maskPath(safeUrl.substring(authorityEnd));
+            }
         }
         return safeUrl.replaceAll("[\\p{Cntrl}]", "?");
+    }
+
+    private static String maskPath(String rawPath) {
+        String[] segments = rawPath.split("/", -1);
+        StringBuilder result = new StringBuilder(rawPath.length());
+        for (int i = 0; i < segments.length; i++) {
+            if (i > 0) {
+                result.append('/');
+            }
+            String segment = segments[i];
+            if (segment.isEmpty() || (segment.length() <= 20 && SAFE_PATH_SEGMENT.matcher(segment).matches())) {
+                result.append(segment);
+            } else {
+                result.append("***");
+            }
+        }
+        return result.toString();
     }
 }
