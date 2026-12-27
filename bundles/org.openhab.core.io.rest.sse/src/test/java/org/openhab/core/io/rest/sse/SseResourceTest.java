@@ -15,6 +15,7 @@ package org.openhab.core.io.rest.sse;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
@@ -52,6 +53,7 @@ import jakarta.ws.rs.sse.SseEventSink;
  *
  * @author Dan Cunningham - Initial contribution
  * @author Kai Kreuzer - Add test for topic filters with many wildcards
+ * @author Holger Friedrich - Add tests for the response not being committed by the resource
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -86,6 +88,23 @@ public class SseResourceTest {
     @AfterEach
     public void tearDown() {
         sseResource.deactivate();
+    }
+
+    @Test
+    public void listenSendsCommentInsteadOfCommittingResponse() throws IOException {
+        listen(false);
+
+        // Committing the response from the resource method would drop headers added later by response filters (CORS).
+        verify(response, never()).flushBuffer();
+        verify(sink).send(argThat(event -> event.getComment() != null));
+    }
+
+    @Test
+    public void getStateEventsDoesNotCommitResponse() throws IOException {
+        sseResource.getStateEvents(sink, request, response);
+
+        verify(response, never()).flushBuffer();
+        verify(sink, timeout(TIMEOUT_MILLIS)).send(any());
     }
 
     @Test
@@ -158,19 +177,24 @@ public class SseResourceTest {
     }
 
     /**
-     * Returns a builder whose events only carry their data. It is called from the threads of the resource, so it uses
-     * default answers instead of stubbing.
+     * Returns a builder whose events only carry their data and comment. It is called from the threads of the resource,
+     * so it uses default answers instead of stubbing.
      */
     private static OutboundSseEvent.Builder newEventBuilder() {
         AtomicReference<@Nullable Object> data = new AtomicReference<>();
-        OutboundSseEvent event = mock(OutboundSseEvent.class,
-                invocation -> "getData".equals(invocation.getMethod().getName()) ? data.get()
-                        : RETURNS_DEFAULTS.answer(invocation));
+        AtomicReference<@Nullable Object> comment = new AtomicReference<>();
+        OutboundSseEvent event = mock(OutboundSseEvent.class, invocation -> switch (invocation.getMethod().getName()) {
+            case "getData" -> data.get();
+            case "getComment" -> comment.get();
+            default -> RETURNS_DEFAULTS.answer(invocation);
+        });
         return mock(OutboundSseEvent.Builder.class, invocation -> {
             String method = invocation.getMethod().getName();
+            Object[] arguments = invocation.getArguments();
             if ("data".equals(method)) {
-                Object[] arguments = invocation.getArguments();
                 data.set(arguments[arguments.length - 1]);
+            } else if ("comment".equals(method)) {
+                comment.set(arguments[0]);
             }
             return "build".equals(method) ? event : invocation.getMock();
         });
