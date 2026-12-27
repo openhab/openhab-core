@@ -13,6 +13,7 @@
 package org.openhab.core.energy.internal;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashSet;
@@ -20,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
@@ -55,9 +55,12 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
     /**
      * The identities whose block was lifted but whose listeners have not heard yet of what took its place. They count
      * as blocked until then, so that no lower-ranked statement is taken in between. An identity lifted twice is in
-     * here twice.
+     * here twice. Guarded by the lock.
      */
-    private final List<String> lifting = new CopyOnWriteArrayList<>();
+    private final List<String> lifting = new ArrayList<>();
+
+    /** The blocked and the lifting identities as of the last change to either, replaced while the lock is held. */
+    private volatile Set<String> blockedParticipants = Set.of();
 
     /** Serializes the changes of this source. */
     private final ReentrantLock lock = new ReentrantLock();
@@ -121,9 +124,7 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
 
     @Override
     public Set<String> getBlockedParticipants() {
-        Set<String> identities = new HashSet<>(blocked.keySet());
-        identities.addAll(lifting);
-        return Set.copyOf(identities);
+        return blockedParticipants;
     }
 
     /**
@@ -202,6 +203,7 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
         lock.lock();
         try {
             boolean added = blocked.put(participantId, itemName) == null;
+            publishBlockedParticipants();
             withdraw(participantId);
             return added;
         } finally {
@@ -225,7 +227,8 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
             }
             lifting.add(participantId);
             blocked.remove(participantId);
-            pending.add(() -> lifting.remove(participantId));
+            publishBlockedParticipants();
+            pending.add(() -> lifted(participantId));
             ParticipantDeclaration own = declarations.get(participantId);
             if (own != null) {
                 pending.add(() -> notifyListenersAboutUpdatedElement(own, own));
@@ -255,6 +258,7 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
         lock.lock();
         try {
             blocked.clear();
+            publishBlockedParticipants();
             int count = 0;
             for (String participantId : List.copyOf(declarations.keySet())) {
                 if (withdraw(participantId)) {
@@ -265,6 +269,22 @@ public abstract class AbstractEnergyParticipantSource extends AbstractProvider<P
         } finally {
             release();
         }
+    }
+
+    private void lifted(String participantId) {
+        lock.lock();
+        try {
+            lifting.remove(participantId);
+            publishBlockedParticipants();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void publishBlockedParticipants() {
+        Set<String> identities = new HashSet<>(blocked.keySet());
+        identities.addAll(lifting);
+        blockedParticipants = Set.copyOf(identities);
     }
 
     /**

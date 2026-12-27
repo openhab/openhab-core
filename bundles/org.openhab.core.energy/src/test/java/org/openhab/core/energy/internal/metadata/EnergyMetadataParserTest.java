@@ -16,6 +16,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalTime;
 import java.util.Map;
@@ -749,6 +750,30 @@ public class EnergyMetadataParserTest {
                 () -> consumer("Boiler_Switch", Map.of("profile", "simple", "priority", Integer.MIN_VALUE - 1L)));
         assertThrows(EnergyMetadataParseException.class,
                 () -> consumer("Boiler_Switch", Map.of("profile", "simple", "priority", Integer.MAX_VALUE + 1L)));
+    }
+
+    @Test
+    public void aPriorityThatIsNotExactlyAWholeNumberInRangeIsRefused() {
+        for (Object written : new Object[] { "2147483647.0000001", "1.0000000000000001", "3.5", 3.5,
+                new BigDecimal("3.0000000000000000001"), "2147483648", "1e999", "1e-999", "0e99999999999", "soon" }) {
+            EnergyMetadataParseException e = assertThrows(EnergyMetadataParseException.class,
+                    () -> consumer("Boiler_Switch", Map.of("profile", "simple", "priority", written)),
+                    written.toString());
+            assertThat(e.getMessage(),
+                    is("priority must be a whole number from -2147483648 to 2147483647, not '" + written + "'"));
+        }
+    }
+
+    @Test
+    public void aWholePriorityIsReadHoweverItIsWritten() throws EnergyMetadataParseException {
+        for (Map.Entry<Object, Integer> written : Map
+                .<Object, Integer> of("3.0", 3, "3.", 3, "1e3", 1000, "+40", 40, 3.0, 3, new BigDecimal("2.50E+1"), 25,
+                        "2147483647.00", Integer.MAX_VALUE, -2147483648L, Integer.MIN_VALUE)
+                .entrySet()) {
+            assertThat(written.getKey().toString(),
+                    consumer("Boiler_Switch", Map.of("profile", "simple", "priority", written.getKey())).priority(),
+                    is(written.getValue()));
+        }
     }
 
     @Test

@@ -146,7 +146,8 @@ public class MetadataParticipantSourceTest {
 
         assertThat(participantIds(source), contains("Wallbox_Current"));
         assertThat(configStatus.getRejections().keySet(), contains("Broken_Switch"));
-        assertThat(configStatus.getRejections().get("Broken_Switch"), containsString("cannot be shown"));
+        assertThat(configStatus.getRejections().get("Broken_Switch"),
+                is("an unexpected error occurred, the debug log has the details"));
     }
 
     /**

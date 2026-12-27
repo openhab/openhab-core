@@ -150,7 +150,7 @@ public class MetadataParticipantSource extends AbstractEnergyParticipantSource
         } catch (RuntimeException e) {
             // Anything else the parser throws is a defect, but it refuses this one declaration only.
             logger.debug("Reading the energy declaration on item '{}' failed", itemName, e);
-            refuse(itemName, metadata, "the declaration cannot be read: " + e);
+            refuse(itemName, metadata, "an unexpected error occurred, the debug log has the details");
             return;
         }
         atomically(() -> {

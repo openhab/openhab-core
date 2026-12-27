@@ -12,6 +12,7 @@
  */
 package org.openhab.core.energy.internal.metadata;
 
+import java.math.BigDecimal;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.LocalTime;
@@ -774,29 +775,23 @@ public final class EnergyMetadataParser {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static @Nullable Double number(Map<String, Object> configuration, String key)
-            throws EnergyMetadataParseException {
-        Object raw = configuration.get(key);
-        if (raw instanceof Number number) {
-            return finite(number.doubleValue(), key);
-        }
-        String text = text(configuration, key);
-        return text == null ? null : toDouble(text, key);
-    }
-
     private static @Nullable Integer integer(Map<String, Object> configuration, String key)
             throws EnergyMetadataParseException {
-        Double value = number(configuration, key);
-        if (value == null) {
+        String text = text(configuration, key);
+        if (text == null) {
             return null;
         }
-        if (value != Math.rint(value)) {
-            throw new EnergyMetadataParseException(key + " must be a whole number, not " + value);
+        String refusal = key + " must be a whole number from " + Integer.MIN_VALUE + " to " + Integer.MAX_VALUE
+                + ", not '" + text + "'";
+        if (!PLAIN_NUMBER.matcher(text).matches()) {
+            throw new EnergyMetadataParseException(refusal);
         }
-        if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
-            throw new EnergyMetadataParseException(key + " is out of range: " + value);
+        try {
+            return new BigDecimal(text).intValueExact();
+        } catch (ArithmeticException | NumberFormatException e) {
+            // The pattern matched, so a NumberFormatException is an exponent that a BigDecimal cannot hold.
+            throw new EnergyMetadataParseException(refusal, e);
         }
-        return (int) Math.rint(value);
     }
 
     /** Reads a flag; only {@code true} and {@code false} (any case) are accepted, so a typo is not read as false. */

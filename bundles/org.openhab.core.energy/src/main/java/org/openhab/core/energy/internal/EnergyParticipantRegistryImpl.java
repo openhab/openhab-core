@@ -163,11 +163,12 @@ public class EnergyParticipantRegistryImpl extends
     @Override
     protected void addProvider(Provider<ParticipantDeclaration> provider) {
         if (provider instanceof EnergyParticipantSource source) {
+            String sourceId = idOf(source);
             synchronized (sources) {
-                if (sources.stream().anyMatch(known -> known.getSourceId().equals(source.getSourceId()))) {
+                if (sources.stream().anyMatch(known -> idOf(known).equals(sourceId))) {
                     logger.warn(
                             "Energy participant source id '{}' is in use already, {} is ignored until it registers again",
-                            source.getSourceId(), source.getClass().getName());
+                            sourceId, source.getClass().getName());
                     return;
                 }
                 sources.add(source);
@@ -204,9 +205,10 @@ public class EnergyParticipantRegistryImpl extends
         Map<String, Set<String>> blocks = new TreeMap<>();
         for (EnergyParticipantSource source : sources) {
             Set<String> blocked = source.getBlockedParticipants();
+            String sourceId = idOf(source);
             if (!blocked.isEmpty()) {
                 // Copied: a source that hands out its live set would otherwise never differ from the cached blocks.
-                blocks.put(source.getSourceId(), Set.copyOf(blocked));
+                blocks.put(sourceId, Set.copyOf(blocked));
             }
         }
         return blocks;
@@ -237,7 +239,8 @@ public class EnergyParticipantRegistryImpl extends
      */
     private void applyBlocks(Map<String, ParticipantDeclaration> effective, Map<String, Set<String>> blocks) {
         for (EnergyParticipantSource source : sources) {
-            for (String participantId : blocks.getOrDefault(source.getSourceId(), Set.of())) {
+            String sourceId = idOf(source);
+            for (String participantId : blocks.getOrDefault(sourceId, Set.of())) {
                 ParticipantDeclaration incumbent = effective.get(participantId);
                 if (incumbent == null || outranks(incumbent, source)) {
                     continue;
@@ -246,7 +249,7 @@ public class EnergyParticipantRegistryImpl extends
                 logger.debug(
                         "Participant '{}' is blocked: source '{}' has a declaration for it that it cannot read, and "
                                 + "no lower-ranked statement takes its place",
-                        participantId, source.getSourceId());
+                        participantId, sourceId);
             }
         }
     }
@@ -254,5 +257,10 @@ public class EnergyParticipantRegistryImpl extends
     private static boolean outranks(ParticipantDeclaration declaration, EnergyParticipantSource source) {
         int byOrigin = Integer.compare(declaration.origin().rank(), source.getOrigin().rank());
         return byOrigin != 0 ? byOrigin > 0 : declaration.serviceRanking() > source.getServiceRanking();
+    }
+
+    /** The id of a source as its declarations carry it, which is without surrounding whitespace. */
+    private static String idOf(EnergyParticipantSource source) {
+        return source.getSourceId().trim();
     }
 }
