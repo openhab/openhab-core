@@ -48,6 +48,8 @@ public class HTTP {
     /** Constant which represents the content type <code>application/json</code> */
     public static final String CONTENT_TYPE_JSON = "application/json";
 
+    private static final int MAX_LOGGED_PATH_LENGTH = 8;
+
     private static Logger logger = LoggerFactory.getLogger(HTTP.class);
 
     // --- GET Methods ---
@@ -371,7 +373,7 @@ public class HTTP {
         try {
             return HttpUtil.executeUrl(method, url, timeout);
         } catch (IOException e) {
-            logRequestError(method, url);
+            logRequestError(method, url, e);
         }
         return null;
     }
@@ -384,7 +386,7 @@ public class HTTP {
             }
             return HttpUtil.executeUrl(method, url, headerProperties, null, null, timeout);
         } catch (IOException e) {
-            logRequestError(method, url);
+            logRequestError(method, url, e);
         }
         return null;
     }
@@ -396,7 +398,7 @@ public class HTTP {
                     : null;
             return HttpUtil.executeUrl(method, url, contentStream, contentType, timeout);
         } catch (IOException e) {
-            logRequestError(method, url);
+            logRequestError(method, url, e);
         }
         return null;
     }
@@ -413,28 +415,79 @@ public class HTTP {
                     : null;
             return HttpUtil.executeUrl(method, url, headerProperties, contentStream, contentType, timeout);
         } catch (IOException e) {
-            logRequestError(method, url);
+            logRequestError(method, url, e);
         }
         return null;
     }
 
-    private static void logRequestError(String method, String url) {
-        logger.error("Fatal transport error executing {} request to '{}'", method, urlForLogging(url));
+    private static void logRequestError(String method, String url, IOException exception) {
+        @Nullable
+        String exceptionMessage = exceptionMessageForLogging(exception);
+        if (exceptionMessage == null) {
+            logger.warn("Fatal transport error executing {} request to '{}'", method, urlForLogging(url));
+        } else {
+            logger.warn("Fatal transport error executing {} request to '{}': {}", method, urlForLogging(url),
+                    exceptionMessage);
+        }
+    }
+
+    static @Nullable String exceptionMessageForLogging(Throwable exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof URISyntaxException) {
+                return null;
+            }
+        }
+        return exception.getMessage();
     }
 
     static String urlForLogging(@Nullable String url) {
         if (url == null) {
-            return "[invalid URL]";
+            return "[null URL]";
         }
         try {
-            URI uri = new URI(url);
-            String host = uri.getHost();
-            if (host == null) {
-                return "[invalid URL]";
+            URI uri = new URI(url.replace(" ", "%20"));
+            StringBuilder result = new StringBuilder();
+            String scheme = uri.getScheme();
+            if (scheme != null) {
+                result.append(scheme).append("://");
             }
-            String scheme = uri.getScheme() == null ? "" : uri.getScheme() + "://";
+            @Nullable
+            String rawUserInfo = uri.getRawUserInfo();
+            if (rawUserInfo == null) {
+                @Nullable
+                String rawAuthority = uri.getRawAuthority();
+                if (rawAuthority != null && rawAuthority.endsWith("@")) {
+                    URI normalizedUri = new URI(uri.getScheme(), rawAuthority + "placeholder.invalid", null, null,
+                            null);
+                    rawUserInfo = normalizedUri.getRawUserInfo();
+                }
+            }
+            if (rawUserInfo != null) {
+                int passwordSeparator = rawUserInfo.indexOf(':');
+                String username = passwordSeparator < 0 ? rawUserInfo : rawUserInfo.substring(0, passwordSeparator);
+                String password = passwordSeparator < 0 ? "" : rawUserInfo.substring(passwordSeparator + 1);
+                if (!username.isEmpty() || !password.isEmpty()) {
+                    result.append(username.isEmpty() ? "<blank>" : "<user>").append(':')
+                            .append(password.isEmpty() ? "<blank>" : "<password>").append('@');
+                }
+            }
+
+            String host = uri.getHost();
+            result.append(host == null ? "<blank host>" : host);
             int port = uri.getPort();
-            return scheme + host + (port < 0 ? "" : ":" + port);
+            if (port >= 0) {
+                result.append(':').append(port);
+            }
+            @Nullable
+            String path = uri.getPath();
+            if (path != null && !path.isEmpty()) {
+                if (path.length() > MAX_LOGGED_PATH_LENGTH) {
+                    result.append(path, 0, MAX_LOGGED_PATH_LENGTH).append("***");
+                } else {
+                    result.append(path);
+                }
+            }
+            return result.toString();
         } catch (URISyntaxException e) {
             return "[invalid URL]";
         }
