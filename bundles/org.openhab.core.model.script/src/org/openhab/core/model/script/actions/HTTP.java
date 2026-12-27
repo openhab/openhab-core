@@ -17,8 +17,11 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Properties;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.http.HttpMethod;
@@ -48,7 +51,8 @@ public class HTTP {
     /** Constant which represents the content type <code>application/json</code> */
     public static final String CONTENT_TYPE_JSON = "application/json";
 
-    private static final int MAX_LOGGED_PATH_LENGTH = 8;
+    private static final Pattern SAFE_PATH_SEGMENT = Pattern
+            .compile("[A-Za-z]+(?:[-_.][A-Za-z]+)*|v?\\d{1,5}(?:\\.\\d{1,3}){0,3}");
 
     private static Logger logger = LoggerFactory.getLogger(HTTP.class);
 
@@ -479,17 +483,20 @@ public class HTTP {
                 result.append(':').append(port);
             }
             @Nullable
-            String path = uri.getPath();
+            String path = uri.getRawPath();
             if (path != null && !path.isEmpty()) {
-                if (path.length() > MAX_LOGGED_PATH_LENGTH) {
-                    result.append(path, 0, MAX_LOGGED_PATH_LENGTH).append("***");
-                } else {
-                    result.append(path);
-                }
+                result.append(maskPath(path));
             }
             return result.toString();
         } catch (URISyntaxException e) {
             return "[invalid URL]";
         }
+    }
+
+    private static String maskPath(String rawPath) {
+        return Arrays.stream(rawPath.split("/", -1)) //
+                .map(segment -> segment.isEmpty()
+                        || (segment.length() <= 20 && SAFE_PATH_SEGMENT.matcher(segment).matches()) ? segment : "***") //
+                .collect(Collectors.joining("/"));
     }
 }

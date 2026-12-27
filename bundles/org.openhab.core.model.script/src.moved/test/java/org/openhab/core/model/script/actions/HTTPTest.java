@@ -195,19 +195,32 @@ class HTTPTest {
 
     @Test
     void testUrlForLoggingOmitsCredentialsAndRequestData() {
-        assertEquals("https://<user>:<password>@example.com:8443/api/sta***",
+        assertEquals("https://<user>:<password>@example.com:8443/api/status",
                 HTTP.urlForLogging("https://realuser:realpassword@example.com:8443/api/status?token=secret#fragment"));
-        assertEquals("https://example.com/devices***", HTTP.urlForLogging("https://example.com/devices/a%2Fb"));
+        assertEquals("https://example.com/devices/***", HTTP.urlForLogging("https://example.com/devices/a%2Fb"));
         assertEquals("https://<blank>:<password>@example.com/api",
                 HTTP.urlForLogging("https://:realpassword@example.com/api"));
         assertEquals("https://<user>:<blank>@example.com/api", HTTP.urlForLogging("https://realuser@example.com/api"));
     }
 
     @Test
+    void testUrlForLoggingMasksUnsafePathSegments() {
+        assertEquals("https://example.com/***/sendMessage",
+                HTTP.urlForLogging("https://example.com/bot123456789:AAHd.../sendMessage"));
+        assertEquals("https://example.com/services/***/***/***",
+                HTTP.urlForLogging("https://example.com/services/T00000000/B00000000/XXXX..."));
+        assertEquals("https://example.com/trigger/door_open/with/key/***",
+                HTTP.urlForLogging("https://example.com/trigger/door_open/with/key/dQw4..."));
+        assertEquals("https://example.com/api/***/lights/1/state",
+                HTTP.urlForLogging("https://example.com/api/1028d664.../lights/1/state"));
+        assertEquals("https://example.com/rpc/Switch.Set", HTTP.urlForLogging("https://example.com/rpc/Switch.Set"));
+    }
+
+    @Test
     void testUrlForLoggingOmitsMalformedUrls() {
-        assertEquals("http://<user>:<password>@<blank host>/api/sta***",
+        assertEquals("http://<user>:<password>@<blank host>/api/status",
                 HTTP.urlForLogging("http://realuser:realpassword@/api/status?token=secret"));
-        assertEquals("http://<user>:<password>@example.com/path wi***",
+        assertEquals("http://<user>:<password>@example.com/***",
                 HTTP.urlForLogging("http://realuser:realpassword@example.com/path with spaces?token=secret"));
         assertEquals("[null URL]", HTTP.urlForLogging(null));
     }
