@@ -178,14 +178,14 @@ public class SseResource implements RESTResource, SsePublisher {
             return;
         }
 
-        SseSinkTopicInfo sinkInfo = new SseSinkTopicInfo(eventFilter, securityContext.isUserInRole(Role.ADMIN));
-        topicBroadcaster.add(sseEventSink, sinkInfo, request);
+        topicBroadcaster.add(sseEventSink, new SseSinkTopicInfo(eventFilter, securityContext.isUserInRole(Role.ADMIN)),
+                request);
 
         addCommonResponseHeaders(response);
 
         // Jersey sends the status and headers, including those added by response filters such as CORS, only
         // together with the first event. Send a comment, so clients see the connection open without waiting for one.
-        topicBroadcaster.sendIf(sse.newEventBuilder().comment("connected").build(), sinkInfo::equals);
+        topicBroadcaster.send(sseEventSink, sse.newEventBuilder().comment("connected").build());
     }
 
     private void handleEventBroadcastTopic(Event event) {
