@@ -575,6 +575,10 @@ public class SitemapResource
         response.addHeader(X_ACCEL_BUFFERING_HEADER, "no");
 
         broadcaster.add(sseEventSink, sinkInfo, request);
+
+        // Jersey sends the status and headers, including those added by response filters such as CORS, only
+        // together with the first event. Send a comment, so clients see the connection open without waiting for one.
+        broadcaster.sendIf(sse.newEventBuilder().comment("connected").build(), info -> info == sinkInfo);
     }
 
     private PageDTO getPageBean(String sitemapName, String pageId, URI uri, Locale locale, boolean timeout,
