@@ -97,6 +97,7 @@ import org.slf4j.LoggerFactory;
  * @author Mark Herwege - Make default strategy to be only a configuration suggestion
  * @author Mark Herwege - Fix and enhance handling of time series and external persistence updates
  * @author Michael Weger - Retry failed forecast queries
+ * @author Bernd Weymann - Store time series in a single service call
  */
 @Component(immediate = true, service = PersistenceManager.class)
 @NonNullByDefault
@@ -368,58 +369,54 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
             return;
         }
         persistenceServiceContainers.values().stream()
-                .filter(psc -> psc.persistenceService instanceof ModifiablePersistenceService)
-                .forEach(container -> Stream
+                .filter(container -> container.persistenceService instanceof ModifiablePersistenceService && Stream
                         .concat(container.getMatchingConfigurations(UPDATE),
                                 container.getMatchingConfigurations(FORECAST))
-                        .distinct().filter(itemConfig -> appliesToItem(itemConfig, item)).forEach(itemConfig -> {
-                            ModifiablePersistenceService service = (ModifiablePersistenceService) container
-                                    .getPersistenceService();
-                            // remove old values if replace selected
-                            if (timeSeries.getPolicy() == TimeSeries.Policy.REPLACE) {
-                                ZonedDateTime begin = timeSeries.getBegin().atZone(ZoneId.systemDefault());
-                                ZonedDateTime end = timeSeries.getEnd().atZone(ZoneId.systemDefault());
-                                FilterCriteria removeFilter = new FilterCriteria().setItemName(item.getName())
-                                        .setBeginDate(begin).setEndDate(end);
-                                service.remove(removeFilter, container.getAlias(item));
-                                ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
-                                if (forecastJob != null && forecastJob.getScheduledTime().isAfter(begin)
-                                        && forecastJob.getScheduledTime().isBefore(end)) {
-                                    forecastJob.cancel(true);
-                                    container.forecastJobs.remove(item.getName());
-                                }
-                            }
-                            // store time series
-                            timeSeries.getStates().forEach(e -> service.store(item,
-                                    e.timestamp().atZone(ZoneId.systemDefault()), e.state(), container.getAlias(item)));
-                            // update item states in the future
-                            Instant now = Instant.now();
-                            timeSeries.getStates().filter(s -> s.timestamp().isAfter(now)).findFirst().ifPresent(s -> {
-                                ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
-                                if (forecastJob != null && !forecastJob.isDone()
-                                        && !forecastJob.getScheduledTime().toInstant().isAfter(now)) {
-                                    // job is overdue but still queued or running, it may have missed this time series.
-                                    // Unregister it without cancelling to make sure the new forecast is scheduled
-                                    container.forecastJobs.remove(item.getName());
-                                    forecastJob = null;
-                                }
-                                // a job that already ran stays registered if no further forecast was found
-                                if (forecastJob == null || forecastJob.isDone() || forecastJob.getScheduledTime()
-                                        .isAfter(s.timestamp().atZone(ZoneId.systemDefault()))) {
-                                    container.scheduleNextForecastForItem(item, s.timestamp(), s.state());
+                        .anyMatch(itemConfig -> appliesToItem(itemConfig, item)))
+                .forEach(container -> {
+                    ModifiablePersistenceService service = (ModifiablePersistenceService) container
+                            .getPersistenceService();
+                    if (timeSeries.getPolicy() == TimeSeries.Policy.REPLACE) {
+                        // cancel before the service call, otherwise the job can fire with a superseded value while the
+                        // range is rewritten
+                        container.cancelForecastJobInRange(item, timeSeries.getBegin(), timeSeries.getEnd());
+                    }
+                    try {
+                        service.store(item, timeSeries, container.getAlias(item));
+                    } catch (RuntimeException e) {
+                        logger.warn("Failed to store time series for item '{}' in persistence service '{}': {}",
+                                item.getName(), service.getId(), e.getMessage());
+                        logger.debug("Failure details:", e);
+                        return;
+                    }
+                    // update item states in the future
+                    Instant now = Instant.now();
+                    timeSeries.getStates().filter(s -> s.timestamp().isAfter(now)).findFirst().ifPresent(s -> {
+                        ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
+                        if (forecastJob != null && !forecastJob.isDone()
+                                && !forecastJob.getScheduledTime().toInstant().isAfter(now)) {
+                            // job is overdue but still queued or running, it may have missed this time series.
+                            // Unregister it without cancelling to make sure the new forecast is scheduled
+                            container.forecastJobs.remove(item.getName());
+                            forecastJob = null;
+                        }
+                        // a job that already ran stays registered if no further forecast was found
+                        if (forecastJob == null || forecastJob.isDone() || forecastJob.getScheduledTime()
+                                .isAfter(s.timestamp().atZone(ZoneId.systemDefault()))) {
+                            container.scheduleNextForecastForItem(item, s.timestamp(), s.state());
+                        }
+                    });
+                    // update current item state if last entry in the past in time series is after last update
+                    // of item
+                    timeSeries.getStates().filter(s -> s.timestamp().isBefore(now))
+                            .max(Comparator.comparing(TimeSeries.Entry::timestamp)).ifPresent(s -> {
+                                ZonedDateTime lastStateUpdate = item.getLastStateUpdate();
+                                ZonedDateTime timestamp = s.timestamp().atZone(ZoneId.systemDefault());
+                                if (lastStateUpdate == null || timestamp.isAfter(lastStateUpdate)) {
+                                    container.restoreItemStateFromTimeSeriesEntry(item, timestamp, s.state());
                                 }
                             });
-                            // update current item state if last entry in the past in time series is after last update
-                            // of item
-                            timeSeries.getStates().filter(s -> s.timestamp().isBefore(now))
-                                    .max(Comparator.comparing(TimeSeries.Entry::timestamp)).ifPresent(s -> {
-                                        ZonedDateTime lastStateUpdate = item.getLastStateUpdate();
-                                        ZonedDateTime timestamp = s.timestamp().atZone(ZoneId.systemDefault());
-                                        if (lastStateUpdate == null || timestamp.isAfter(lastStateUpdate)) {
-                                            container.restoreItemStateFromTimeSeriesEntry(item, timestamp, s.state());
-                                        }
-                                    });
-                        }));
+                });
     }
 
     @Override
@@ -623,6 +620,23 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                 }
                 if (getMatchingConfigurations(FORECAST).anyMatch(configuration -> appliesToItem(configuration, item))) {
                     scheduleNextPersistedForecastForItem(item);
+                }
+            }
+        }
+
+        /**
+         * Cancels the forecast job of the item if it is scheduled within the given range, including the boundaries.
+         */
+        public void cancelForecastJobInRange(Item item, Instant begin, Instant end) {
+            String itemName = item.getName();
+            synchronized (forecastJobs) {
+                ScheduledCompletableFuture<?> forecastJob = forecastJobs.get(itemName);
+                if (forecastJob != null) {
+                    Instant scheduledTime = forecastJob.getScheduledTime().toInstant();
+                    if (!scheduledTime.isBefore(begin) && !scheduledTime.isAfter(end)) {
+                        forecastJob.cancel(true);
+                        forecastJobs.remove(itemName, forecastJob);
+                    }
                 }
             }
         }
