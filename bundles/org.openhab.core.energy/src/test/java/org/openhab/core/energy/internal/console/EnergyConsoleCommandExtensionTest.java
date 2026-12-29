@@ -15,7 +15,6 @@ package org.openhab.core.energy.internal.console;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -41,25 +40,27 @@ public class EnergyConsoleCommandExtensionTest {
     private final EnergyConsoleCommandExtension extension = new EnergyConsoleCommandExtension(registryMock);
 
     @Test
-    public void listNamesEveryParticipantWithItsRoleAndItem() {
-        when(registryMock.getParticipants())
-                .thenReturn(List.of(new EnergyProvider("main", "Grid_Power", ProviderRole.GRID, null, false)));
+    public void listShowsEverythingThatIsDeclared() {
+        when(registryMock.getParticipants()).thenReturn(
+                List.of(new EnergyProvider("battery", "Battery_Power", ProviderRole.BATTERY, "Battery_Level", true),
+                        new EnergyProvider("main", "Grid_Power", ProviderRole.GRID, null, false)));
 
         extension.execute(new String[] { "list" }, consoleMock);
 
+        verify(consoleMock).println("battery (battery, Item Battery_Power, soc Battery_Level, inverted)");
         verify(consoleMock).println("main (grid, Item Grid_Power)");
     }
 
     @Test
-    public void problemsNamesTheItemAndTheReasonOfWhatWasRefusedOnly() {
+    public void problemsNamesTheItemAndMarksAWarning() {
         when(registryMock.getProblems())
                 .thenReturn(List.of(new DeclarationProblem("Grid_Power", false, "unknown key 'typo' is ignored"),
                         new DeclarationProblem("Wind_Power", true, "unknown role 'windmill'")));
 
         extension.execute(new String[] { "problems" }, consoleMock);
 
+        verify(consoleMock).println("Item Grid_Power (warning): unknown key 'typo' is ignored");
         verify(consoleMock).println("Item Wind_Power: unknown role 'windmill'");
-        verifyNoMoreInteractions(consoleMock);
     }
 
     @Test
@@ -71,7 +72,7 @@ public class EnergyConsoleCommandExtensionTest {
         extension.execute(new String[] { "problems" }, consoleMock);
 
         verify(consoleMock).println("No energy participants are declared.");
-        verify(consoleMock).println("No energy declaration was refused.");
+        verify(consoleMock).println("No energy declaration has a problem.");
     }
 
     @Test

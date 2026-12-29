@@ -28,7 +28,7 @@ import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
 /**
- * Console commands that show which energy participants are declared and which declarations were refused.
+ * Console commands that show which energy participants are declared and what is wrong with the declarations.
  *
  * @author Stamate Viorel - Initial contribution
  */
@@ -61,7 +61,7 @@ public class EnergyConsoleCommandExtension extends AbstractConsoleCommandExtensi
     @Override
     public List<String> getUsages() {
         return List.of(buildCommandUsage(SUBCMD_LIST, "lists the declared energy participants"),
-                buildCommandUsage(SUBCMD_PROBLEMS, "lists the declarations that were refused, with the reason"));
+                buildCommandUsage(SUBCMD_PROBLEMS, "lists what is wrong with the declarations"));
     }
 
     private void list(Console console) {
@@ -71,22 +71,25 @@ public class EnergyConsoleCommandExtension extends AbstractConsoleCommandExtensi
             return;
         }
         for (EnergyParticipant participant : participants) {
-            console.println(participant.id() + " (" + describe(participant) + ", Item " + participant.itemName() + ")");
+            console.println(participant.id() + " (" + describe(participant) + ")");
         }
     }
 
     private void problems(Console console) {
-        List<DeclarationProblem> refused = registry.getProblems().stream().filter(DeclarationProblem::refused).toList();
-        if (refused.isEmpty()) {
-            console.println("No energy declaration was refused.");
+        List<DeclarationProblem> problems = registry.getProblems();
+        if (problems.isEmpty()) {
+            console.println("No energy declaration has a problem.");
             return;
         }
-        refused.forEach(problem -> console.println("Item " + problem.itemName() + ": " + problem.message()));
+        problems.forEach(problem -> console.println(
+                "Item " + problem.itemName() + (problem.refused() ? ": " : " (warning): ") + problem.message()));
     }
 
     private static String describe(EnergyParticipant participant) {
         return switch (participant) {
-            case EnergyProvider provider -> provider.role().names().getFirst();
+            case EnergyProvider provider -> provider.role().names().getFirst() + ", Item " + provider.itemName()
+                    + (provider.socItemName() != null ? ", soc " + provider.socItemName() : "")
+                    + (provider.invert() ? ", inverted" : "");
         };
     }
 }
