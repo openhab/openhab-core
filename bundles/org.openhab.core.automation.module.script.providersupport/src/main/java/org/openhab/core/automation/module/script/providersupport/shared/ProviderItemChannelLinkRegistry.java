@@ -146,8 +146,9 @@ public class ProviderItemChannelLinkRegistry implements ItemChannelLinkRegistry,
         Collection<ItemChannelLink> itemChannelLinks = getAll();
         for (ItemChannelLink itemChannelLink : itemChannelLinks) {
             if (itemChannelLink.getLinkedUID().getThingUID().equals(thingUID)) {
-                this.remove(itemChannelLink.getUID());
-                removedLinks++;
+                if (this.remove(itemChannelLink.getUID()) != null) {
+                    removedLinks++;
+                }
             }
         }
         return removedLinks;
@@ -159,8 +160,9 @@ public class ProviderItemChannelLinkRegistry implements ItemChannelLinkRegistry,
         Collection<ItemChannelLink> itemChannelLinks = getAll();
         for (ItemChannelLink itemChannelLink : itemChannelLinks) {
             if (itemChannelLink.getItemName().equals(itemName)) {
-                this.remove(itemChannelLink.getUID());
-                removedLinks++;
+                if (this.remove(itemChannelLink.getUID()) != null) {
+                    removedLinks++;
+                }
             }
         }
         return removedLinks;
