@@ -91,7 +91,7 @@ public class CertificateGenerator implements BundleActivator {
     private static final String CERTIFICATE_X509_TYPE = "X.509";
     private static final String X500_NAME = "CN=openhab.org, OU=None, O=None, L=None";
 
-    private Logger logger = LoggerFactory.getLogger(CertificateGenerator.class);
+    private final Logger logger = LoggerFactory.getLogger(CertificateGenerator.class);
 
     private @Nullable File keystoreFile;
 
