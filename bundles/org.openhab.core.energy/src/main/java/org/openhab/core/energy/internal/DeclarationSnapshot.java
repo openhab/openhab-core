@@ -20,8 +20,8 @@ import org.openhab.core.energy.DeclarationProblem;
 import org.openhab.core.energy.EnergyParticipant;
 
 /**
- * Everything that is declared at one moment. It never changes, so whoever reads it sees a change of the declarations
- * whole or not at all.
+ * Everything that is declared at one moment. It never changes, so whoever reads it sees the change of one declaration
+ * whole or not at all. Several declarations that change together give a snapshot each.
  *
  * @param participants the declared participants, one per id
  * @param problems what is wrong with the declarations

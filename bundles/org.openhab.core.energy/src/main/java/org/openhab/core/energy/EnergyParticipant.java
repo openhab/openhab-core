@@ -15,7 +15,8 @@ package org.openhab.core.energy;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
- * Anything that takes part in energy management, for now an {@link EnergyProvider}.
+ * Anything that takes part in energy management, for now an {@link EnergyProvider}. More types will follow, so a switch
+ * over them needs a default.
  *
  * @author Stamate Viorel - Initial contribution
  * @since 5.4.0

@@ -21,6 +21,9 @@ import org.eclipse.jdt.annotation.Nullable;
  * <p>
  * Readings are signed grid positive = export, production positive = producing, battery positive = charging. The Item
  * keeps the sign of the device: whoever reads it negates the value when {@link #invert()} is set.
+ * <p>
+ * Only openHAB creates this. More components will follow, so use the accessors and neither the constructor nor a record
+ * pattern.
  *
  * @param id the stable participant id
  * @param itemName the Item holding the live power reading

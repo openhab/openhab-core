@@ -19,6 +19,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -115,6 +116,29 @@ public class MetadataParticipantSourceTest {
 
         delete("Grid_Power");
         assertThat(ids(), is(empty()));
+    }
+
+    /** An .items file that is loaded again removes and adds the metadata of one Item after the other. */
+    @Test
+    public void anItemThatIsLoadedAgainIsMissingUntilItIsBack() {
+        source.activate();
+        declare("Battery_A", Map.of("role", "battery", "id", "battery"));
+        declare("Battery_B", Map.of("role", "battery", "id", "battery"));
+        declare("Grid_Power", Map.of("role", "grid"));
+        Collection<EnergyParticipant> before = registry.getParticipants();
+        List<DeclarationProblem> problemsBefore = registry.getProblems();
+
+        delete("Grid_Power");
+        assertThat(ids(), contains("battery"));
+        declare("Grid_Power", Map.of("role", "grid"));
+
+        delete("Battery_A");
+        assertThat(registry.getParticipant("battery"),
+                is(new EnergyProvider("battery", "Battery_B", ProviderRole.BATTERY, null, false)));
+        declare("Battery_A", Map.of("role", "battery", "id", "battery"));
+
+        assertThat(registry.getParticipants(), is(before));
+        assertThat(registry.getProblems(), is(problemsBefore));
     }
 
     @Test

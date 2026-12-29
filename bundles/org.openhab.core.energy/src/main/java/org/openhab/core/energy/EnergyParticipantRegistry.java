@@ -20,7 +20,8 @@ import org.eclipse.jdt.annotation.Nullable;
 
 /**
  * The single place to ask which energy participants exist. The answer changes when a declaration does and nobody is
- * told, so ask again instead of keeping it.
+ * told, so ask again instead of keeping it. While an {@code .items} file is loaded again, the declarations in it
+ * go away and come back one by one, so a participant can be missing for a moment.
  *
  * @author Stamate Viorel - Initial contribution
  * @since 5.4.0
