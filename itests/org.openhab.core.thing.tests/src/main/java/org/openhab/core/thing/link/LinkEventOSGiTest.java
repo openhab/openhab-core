@@ -21,6 +21,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.common.registry.AbstractRegistry;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventSubscriber;
 import org.openhab.core.test.java.JavaOSGiTest;
@@ -67,7 +68,7 @@ public class LinkEventOSGiTest extends JavaOSGiTest {
         registerVolatileStorageService();
         itemChannelLinkRegistry = getService(ItemChannelLinkRegistry.class);
         // the registry is re-activated for each test and adds its providers asynchronously
-        itemChannelLinkRegistry.waitForCompletedAsyncActivationTasks();
+        ((AbstractRegistry<?, ?, ?>) itemChannelLinkRegistry).waitForCompletedAsyncActivationTasks();
         eventSubscriber = new ItemChannelLinkEventSubscriber();
         registerService(eventSubscriber);
     }
