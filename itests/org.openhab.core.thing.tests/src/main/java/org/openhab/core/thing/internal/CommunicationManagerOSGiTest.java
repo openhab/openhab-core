@@ -65,7 +65,7 @@ import org.openhab.core.thing.events.ThingEventFactory;
 import org.openhab.core.thing.internal.profiles.SystemProfileFactory;
 import org.openhab.core.thing.link.ItemChannelLink;
 import org.openhab.core.thing.link.ItemChannelLinkProvider;
-import org.openhab.core.thing.link.ItemChannelLinkRegistry;
+import org.openhab.core.thing.link.ItemChannelLinkRegistryImpl;
 import org.openhab.core.thing.profiles.ProfileAdvisor;
 import org.openhab.core.thing.profiles.ProfileCallback;
 import org.openhab.core.thing.profiles.ProfileContext;
@@ -90,7 +90,7 @@ import org.osgi.framework.BundleContext;
 @NonNullByDefault
 public class CommunicationManagerOSGiTest extends JavaOSGiTest {
 
-    private static class ItemChannelLinkRegistryAdvanced extends ItemChannelLinkRegistry {
+    private static class ItemChannelLinkRegistryAdvanced extends ItemChannelLinkRegistryImpl {
         public ItemChannelLinkRegistryAdvanced(ThingRegistry thingRegistry, ItemRegistry itemRegistry,
                 ItemBuilderFactory itemBuilderFactory, BundleContext bundleContext) {
             super(null, thingRegistry, itemRegistry, itemBuilderFactory, bundleContext);
