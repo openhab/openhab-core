@@ -11,8 +11,8 @@
  * SPDX-License-Identifier: EPL-2.0
  */
 /**
- * The energy management participant model: the pure data types that describe which existing Items take part in energy
- * management and how they may be controlled.
+ * The energy management participant model: which existing Items are the grid connection, the production and the battery
+ * of the site.
  * <p>
  * The types only declare: they say what a participant is and which values it carries. Nothing in this bundle acts on
  * a declaration.

@@ -14,20 +14,12 @@ package org.openhab.core.energy.internal.console;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.core.energy.BatchProfile;
-import org.openhab.core.energy.ControllableProfile;
-import org.openhab.core.energy.EnergyConsumer;
+import org.openhab.core.energy.DeclarationProblem;
 import org.openhab.core.energy.EnergyParticipant;
 import org.openhab.core.energy.EnergyParticipantRegistry;
 import org.openhab.core.energy.EnergyProvider;
-import org.openhab.core.energy.ModeControllableProfile;
-import org.openhab.core.energy.SimpleProfile;
-import org.openhab.core.energy.internal.DeclarationStatusReporter;
-import org.openhab.core.energy.spi.ParticipantDeclaration;
 import org.openhab.core.io.console.Console;
 import org.openhab.core.io.console.extensions.AbstractConsoleCommandExtension;
 import org.openhab.core.io.console.extensions.ConsoleCommandExtension;
@@ -36,7 +28,7 @@ import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
 /**
- * Console commands that show which energy participants are in effect and which declarations were refused.
+ * Console commands that show which energy participants are declared and which declarations were refused.
  *
  * @author Stamate Viorel - Initial contribution
  */
@@ -48,14 +40,11 @@ public class EnergyConsoleCommandExtension extends AbstractConsoleCommandExtensi
     private static final String SUBCMD_PROBLEMS = "problems";
 
     private final EnergyParticipantRegistry registry;
-    private final DeclarationStatusReporter status;
 
     @Activate
-    public EnergyConsoleCommandExtension(final @Reference EnergyParticipantRegistry registry,
-            final @Reference DeclarationStatusReporter status) {
+    public EnergyConsoleCommandExtension(final @Reference EnergyParticipantRegistry registry) {
         super("energy", "Show the energy participants.");
         this.registry = registry;
-        this.status = status;
     }
 
     @Override
@@ -71,7 +60,7 @@ public class EnergyConsoleCommandExtension extends AbstractConsoleCommandExtensi
 
     @Override
     public List<String> getUsages() {
-        return List.of(buildCommandUsage(SUBCMD_LIST, "lists the energy participants in effect"),
+        return List.of(buildCommandUsage(SUBCMD_LIST, "lists the declared energy participants"),
                 buildCommandUsage(SUBCMD_PROBLEMS, "lists the declarations that were refused, with the reason"));
     }
 
@@ -81,35 +70,23 @@ public class EnergyConsoleCommandExtension extends AbstractConsoleCommandExtensi
             console.println("No energy participants are declared.");
             return;
         }
-        for (EnergyParticipant listed : participants) {
-            ParticipantDeclaration declaration = registry.getEffectiveDeclaration(listed.id());
-            if (declaration != null) {
-                EnergyParticipant participant = declaration.participant();
-                console.println(String.format(Locale.ROOT, "%s (%s, Item %s, priority %d, source %s)", participant.id(),
-                        describe(participant), participant.itemName(), participant.priority(), declaration.sourceId()));
-            }
+        for (EnergyParticipant participant : participants) {
+            console.println(participant.id() + " (" + describe(participant) + ", Item " + participant.itemName() + ")");
         }
     }
 
     private void problems(Console console) {
-        Map<String, String> rejections = status.getRejections();
-        if (rejections.isEmpty()) {
+        List<DeclarationProblem> refused = registry.getProblems().stream().filter(DeclarationProblem::refused).toList();
+        if (refused.isEmpty()) {
             console.println("No energy declaration was refused.");
             return;
         }
-        rejections.forEach((itemName, reason) -> console.println("Item " + itemName + ": " + reason));
+        refused.forEach(problem -> console.println("Item " + problem.itemName() + ": " + problem.message()));
     }
 
     private static String describe(EnergyParticipant participant) {
         return switch (participant) {
-            case EnergyProvider provider -> provider.role().name().toLowerCase(Locale.ROOT);
-            case EnergyConsumer consumer -> "consumer, " + switch (consumer.profile()) {
-                case SimpleProfile simple -> "simple";
-                case ControllableProfile controllable ->
-                    "controllable " + controllable.min() + " to " + controllable.max();
-                case ModeControllableProfile modes -> "modes " + String.join("/", modes.modes());
-                case BatchProfile batch -> "batch";
-            };
+            case EnergyProvider provider -> provider.role().names().getFirst();
         };
     }
 }

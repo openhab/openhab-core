@@ -15,7 +15,6 @@ package org.openhab.core.energy.internal.metadata;
 import java.io.Serial;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.eclipse.jdt.annotation.Nullable;
 
 /**
  * Thrown when an {@code energy} item-metadata declaration cannot be turned into a participant.
@@ -28,11 +27,8 @@ public class EnergyMetadataParseException extends Exception {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /** Creates the exception. */
     public EnergyMetadataParseException(String message) {
         super(message);
-    }
-
-    public EnergyMetadataParseException(@Nullable String message, Throwable cause) {
-        super(message, cause);
     }
 }
