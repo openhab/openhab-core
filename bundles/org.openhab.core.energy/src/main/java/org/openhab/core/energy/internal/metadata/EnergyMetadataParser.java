@@ -12,7 +12,6 @@
  */
 package org.openhab.core.energy.internal.metadata;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -91,25 +90,17 @@ public final class EnergyMetadataParser {
     }
 
     /**
-     * A successfully parsed declaration, together with everything about it that deserved the user's attention but was
-     * not bad enough to drop it.
+     * Parses one metadata entry.
+     *
+     * @param warnings receives what deserves the user's attention but does not refuse the declaration, also when
+     *            something else refuses it: a misspelled key explains a missing one
      */
-    public record ParsedDeclaration(EnergyParticipant participant, List<String> warnings) {
-
-        /** Copies the warnings so the record stays immutable. */
-        public ParsedDeclaration {
-            warnings = List.copyOf(warnings);
-        }
-    }
-
-    /** Parses one metadata entry. */
-    public static ParsedDeclaration parse(String itemName, String value, Map<String, Object> configuration)
-            throws EnergyMetadataParseException {
+    public static EnergyParticipant parse(String itemName, String value, Map<String, Object> configuration,
+            List<String> warnings) throws EnergyMetadataParseException {
         if (!VALUE_PROVIDER.equalsIgnoreCase(value.trim())) {
             throw new EnergyMetadataParseException("the value must be '" + VALUE_PROVIDER + "', not '" + value + "'");
         }
-        List<String> warnings = new ArrayList<>();
-        return new ParsedDeclaration(parseProvider(itemName, configuration, warnings), warnings);
+        return parseProvider(itemName, configuration, warnings);
     }
 
     private static EnergyProvider parseProvider(String itemName, Map<String, Object> configuration,

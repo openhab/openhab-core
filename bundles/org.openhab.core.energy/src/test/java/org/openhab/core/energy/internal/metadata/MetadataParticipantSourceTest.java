@@ -143,6 +143,18 @@ public class MetadataParticipantSourceTest {
     }
 
     @Test
+    public void aMisspelledRoleKeyIsNamedNextToTheRefusal() {
+        source.activate();
+        declare("Wind_Power", Map.of("Role", "wind"));
+
+        assertThat(ids(), is(empty()));
+        assertThat(registry.getProblems(),
+                contains(new DeclarationProblem("Wind_Power", false, "unknown key 'Role' is ignored"),
+                        new DeclarationProblem("Wind_Power", true,
+                                "provider needs a role: grid, pv, battery, wind, generator or producer")));
+    }
+
+    @Test
     public void theFirstItemByNameHasASharedIdAndTheOtherTakesOverWhenItGoes() {
         source.activate();
         declare("Battery_B", Map.of("role", "battery", "id", "battery"));

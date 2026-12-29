@@ -23,7 +23,6 @@ import org.openhab.core.common.registry.RegistryChangeListener;
 import org.openhab.core.energy.DeclarationProblem;
 import org.openhab.core.energy.EnergyParticipant;
 import org.openhab.core.energy.internal.DeclarationSnapshot;
-import org.openhab.core.energy.internal.metadata.EnergyMetadataParser.ParsedDeclaration;
 import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
@@ -54,14 +53,15 @@ public class MetadataParticipantSource implements RegistryChangeListener<Metadat
 
     /** What the declaration on one Item comes to. */
     private sealed interface Declaration {
+        List<String> warnings();
     }
 
     /** A declaration that can be read. */
-    private record Accepted(ParsedDeclaration parsed) implements Declaration {
+    private record Accepted(EnergyParticipant participant, List<String> warnings) implements Declaration {
     }
 
     /** A declaration that cannot be read. */
-    private record Refused(String reason) implements Declaration {
+    private record Refused(String reason, List<String> warnings) implements Declaration {
     }
 
     /** Creates the source. */
@@ -126,10 +126,13 @@ public class MetadataParticipantSource implements RegistryChangeListener<Metadat
     }
 
     private static Declaration parse(String itemName, Metadata metadata) {
+        List<String> warnings = new ArrayList<>();
         try {
-            return new Accepted(EnergyMetadataParser.parse(itemName, metadata.getValue(), metadata.getConfiguration()));
+            return new Accepted(
+                    EnergyMetadataParser.parse(itemName, metadata.getValue(), metadata.getConfiguration(), warnings),
+                    warnings);
         } catch (EnergyMetadataParseException e) {
-            return new Refused(String.valueOf(e.getMessage()));
+            return new Refused(String.valueOf(e.getMessage()), warnings);
         }
     }
 
@@ -141,12 +144,12 @@ public class MetadataParticipantSource implements RegistryChangeListener<Metadat
         Map<String, EnergyParticipant> participants = new TreeMap<>();
         List<DeclarationProblem> problems = new ArrayList<>();
         declarations.forEach((itemName, declaration) -> {
+            declaration.warnings().forEach(warning -> problems.add(new DeclarationProblem(itemName, false, warning)));
             if (declaration instanceof Refused refused) {
                 problems.add(new DeclarationProblem(itemName, true, refused.reason()));
-            } else if (declaration instanceof Accepted(ParsedDeclaration parsed)) {
-                String id = parsed.participant().id();
-                parsed.warnings().forEach(warning -> problems.add(new DeclarationProblem(itemName, false, warning)));
-                EnergyParticipant owner = participants.putIfAbsent(id, parsed.participant());
+            } else if (declaration instanceof Accepted accepted) {
+                String id = accepted.participant().id();
+                EnergyParticipant owner = participants.putIfAbsent(id, accepted.participant());
                 if (owner != null) {
                     problems.add(new DeclarationProblem(itemName, true,
                             "id '" + id + "' is declared by item '" + owner.itemName() + "' too, which keeps it"));

@@ -16,6 +16,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -35,7 +36,7 @@ public class EnergyMetadataParserTest {
 
     private static EnergyParticipant parse(String itemName, String value, Map<String, Object> configuration)
             throws EnergyMetadataParseException {
-        return EnergyMetadataParser.parse(itemName, value, configuration).participant();
+        return EnergyMetadataParser.parse(itemName, value, configuration, new ArrayList<>());
     }
 
     private static String refusal(String value, Map<String, Object> configuration) {
@@ -86,7 +87,8 @@ public class EnergyMetadataParserTest {
 
     @Test
     public void anUnknownKeyIsReportedButDoesNotDropTheDeclaration() throws EnergyMetadataParseException {
-        assertThat(EnergyMetadataParser.parse("Grid_Power", "provider", Map.of("role", "grid", "Soc", "Some_Item"))
-                .warnings(), contains("unknown key 'Soc' is ignored"));
+        List<String> warnings = new ArrayList<>();
+        EnergyMetadataParser.parse("Grid_Power", "provider", Map.of("role", "grid", "Soc", "Some_Item"), warnings);
+        assertThat(warnings, contains("unknown key 'Soc' is ignored"));
     }
 }

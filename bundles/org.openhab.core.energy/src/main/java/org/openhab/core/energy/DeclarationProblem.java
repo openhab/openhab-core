@@ -15,10 +15,10 @@ package org.openhab.core.energy;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
- * What is wrong with the energy declaration of one Item.
+ * One thing that is wrong with the energy declaration of an Item. An Item can have several.
  *
  * @param itemName the name of the Item that carries the declaration
- * @param refused whether the declaration is not used at all; otherwise the message is a warning
+ * @param refused whether this is why the declaration is not used; otherwise it is a warning
  * @param message what is wrong, in English
  *
  * @author Stamate Viorel - Initial contribution
