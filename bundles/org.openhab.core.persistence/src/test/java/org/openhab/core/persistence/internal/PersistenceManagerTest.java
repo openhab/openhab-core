@@ -69,6 +69,7 @@ import org.openhab.core.persistence.config.PersistenceItemConfig;
 import org.openhab.core.persistence.config.PersistenceItemExcludeConfig;
 import org.openhab.core.persistence.filter.PersistenceFilter;
 import org.openhab.core.persistence.filter.PersistenceThresholdFilter;
+import org.openhab.core.persistence.internal.PersistenceManagerForecastTest.MutableClock;
 import org.openhab.core.persistence.registry.PersistenceServiceConfiguration;
 import org.openhab.core.persistence.registry.PersistenceServiceConfigurationRegistry;
 import org.openhab.core.persistence.strategy.PersistenceCronStrategy;
@@ -910,12 +911,18 @@ public class PersistenceManagerTest {
     }
 
     @Test
-    public void storeTimeSeriesSchedulesForecastIfPreviousJobIsDoneOrOverdue() {
+    public void storeTimeSeriesSchedulesForecastIfPreviousJobIsDoneOrOverdue() throws Exception {
+        MutableClock clock = new MutableClock(Instant.now());
+        manager = new PersistenceManagerImpl(cronSchedulerMock, schedulerMock, itemRegistryMock, safeCallerMock,
+                readyServiceMock, persistenceServiceConfigurationRegistryMock, clock);
+        List<SchedulerRunnable> runnables = new ArrayList<>();
         List<ScheduledCompletableFuture<?>> futures = new ArrayList<>();
         TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
         manager.addPersistenceService(service);
+        mockSafeCallerFor(service);
 
         when(schedulerMock.at(any(SchedulerRunnable.class), any(Instant.class))).thenAnswer(i -> {
+            runnables.add(i.getArgument(0));
             ScheduledCompletableFuture<?> future = mock(ScheduledCompletableFuture.class);
             when(future.getScheduledTime()).thenReturn(((Instant) i.getArgument(1)).atZone(ZoneId.systemDefault()));
             futures.add(future);
@@ -925,18 +932,17 @@ public class PersistenceManagerTest {
         addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
                 PersistenceStrategy.Globals.FORECAST, null);
 
-        Instant time1 = Instant.now().plusSeconds(1000);
+        Instant time1 = clock.instant().plusSeconds(1000);
         TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
         timeSeries.add(time1, new StringType("one"));
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
         verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time1));
 
-        // the job ran and is done, but is still known to the manager
-        ScheduledCompletableFuture<?> firstJob = futures.getFirst();
-        when(firstJob.isDone()).thenReturn(true);
-        when(firstJob.getScheduledTime()).thenReturn(ZonedDateTime.now().minusSeconds(10));
+        // the job ran and did not find a further forecast
+        clock.set(time1);
+        runnables.getFirst().run();
 
-        Instant time2 = Instant.now().plusSeconds(2000);
+        Instant time2 = clock.instant().plusSeconds(2000);
         TimeSeries timeSeries2 = new TimeSeries(TimeSeries.Policy.ADD);
         timeSeries2.add(time2, new StringType("two"));
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries2);
@@ -946,9 +952,9 @@ public class PersistenceManagerTest {
         // an overdue job that is not done yet is still queued or running, it may have missed this time series. A new
         // forecast must be scheduled, but the overdue job must not be cancelled
         ScheduledCompletableFuture<?> secondJob = futures.getLast();
-        when(secondJob.getScheduledTime()).thenReturn(ZonedDateTime.now().minusSeconds(10));
+        clock.set(time2.plusSeconds(10));
 
-        Instant time3 = Instant.now().plusSeconds(3000);
+        Instant time3 = clock.instant().plusSeconds(3000);
         TimeSeries timeSeries3 = new TimeSeries(TimeSeries.Policy.ADD);
         timeSeries3.add(time3, new StringType("three"));
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries3);
@@ -1061,6 +1067,15 @@ public class PersistenceManagerTest {
         verify(persistenceServiceMock, times(1)).store(TEST_ITEM3, null);
 
         verifyNoMoreInteractions(persistenceServiceMock);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void mockSafeCallerFor(QueryablePersistenceService service) {
+        SafeCallerBuilder<@NonNull QueryablePersistenceService> builder = mock(SafeCallerBuilder.class);
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(builder);
+        when(builder.onTimeout(any())).thenReturn(builder);
+        when(builder.onException(any())).thenReturn(builder);
+        when(builder.build()).thenReturn(service);
     }
 
     /**
