@@ -32,7 +32,7 @@ import org.osgi.service.component.annotations.Reference;
  * @author Stamate Viorel - Initial contribution
  */
 @NonNullByDefault
-@Component(immediate = true, service = EnergyParticipantRegistry.class)
+@Component(immediate = true)
 public class EnergyParticipantRegistryImpl implements EnergyParticipantRegistry {
 
     private final MetadataParticipantSource source;
