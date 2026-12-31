@@ -118,6 +118,7 @@ import org.slf4j.LoggerFactory;
  * @author Yordan Zhelev - Added thing disabling mechanism
  * @author Björn Lange - Ignore illegal thing status transitions instead of throwing IllegalArgumentException
  * @author Jan N. Klug - Add thing update mechanism
+ * @author Arne Seime - Ignore status updates from disposed handlers
  */
 @NonNullByDefault
 @Component(immediate = true, service = { ThingTypeMigrationService.class, ThingManager.class })
@@ -149,6 +150,12 @@ public class ThingManagerImpl implements ReadyTracker, ThingManager, ThingTracke
     private final Map<ThingUID, Thing> things = new ConcurrentHashMap<>();
     private final Map<ThingUID, Lock> thingLocks = new ConcurrentHashMap<>();
     private final Set<ThingUID> thingUpdatedLock = ConcurrentHashMap.newKeySet();
+    // Things whose handler the framework has disposed, from the moment disposal starts until a handler for the thing
+    // is initialized again. Status updates from their handler are ignored, see doDisposeHandler() and
+    // ThingHandlerCallbackImpl.statusUpdated(). Like thingLocks, entries are kept when a thing is removed: removing
+    // the mark would let late updates post status events for a thing that no longer exists.
+    private final Set<ThingUID> thingsWithDisposedHandler = ConcurrentHashMap.newKeySet();
+    private final Map<ThingUID, Object> thingStatusLocks = new ConcurrentHashMap<>();
 
     protected final ChannelGroupTypeRegistry channelGroupTypeRegistry;
     protected final ChannelTypeRegistry channelTypeRegistry;
@@ -492,11 +499,11 @@ public class ThingManagerImpl implements ReadyTracker, ThingManager, ThingTracke
     private @Nullable ThingHandler replaceThing(Thing oldThing, Thing newThing) {
         final ThingHandler thingHandler = thingHandlers.get(newThing.getUID());
         if (oldThing != newThing) {
-            if (!oldThing.equals(things.remove(oldThing.getUID()))) {
+            // a single put keeps the UID tracked throughout, e.g. for a handler acknowledging a removal meanwhile
+            if (!oldThing.equals(things.put(newThing.getUID(), newThing))) {
                 logger.error("Thing '{}' is different from thing tracked by ThingManager. This is a bug.",
                         oldThing.getUID());
             }
-            things.put(newThing.getUID(), newThing);
         }
         return thingHandler;
     }
@@ -629,13 +636,16 @@ public class ThingManagerImpl implements ReadyTracker, ThingManager, ThingTracke
             try {
                 validate(thing, thingType);
 
-                if (ThingStatus.REMOVING.equals(thing.getStatus())) {
-                    // preserve REMOVING state so the callback can later decide to remove the thing after it has been
-                    // initialized
-                    logger.debug("Not setting status to INITIALIZING because thing '{}' is in REMOVING status.",
-                            thing.getUID());
-                } else {
-                    setThingStatus(thing, buildStatusInfo(ThingStatus.INITIALIZING, ThingStatusDetail.NONE));
+                synchronized (getStatusLockForThing(thingUID)) {
+                    thingsWithDisposedHandler.remove(thingUID);
+                    if (ThingStatus.REMOVING.equals(thing.getStatus())) {
+                        // preserve REMOVING state so the callback can later decide to remove the thing after it has
+                        // been initialized
+                        logger.debug("Not setting status to INITIALIZING because thing '{}' is in REMOVING status.",
+                                thing.getUID());
+                    } else {
+                        setThingStatus(thing, buildStatusInfo(ThingStatus.INITIALIZING, ThingStatusDetail.NONE));
+                    }
                 }
                 doInitializeHandler(handler);
             } catch (ConfigValidationException e) {
@@ -814,7 +824,15 @@ public class ThingManagerImpl implements ReadyTracker, ThingManager, ThingTracke
 
     private void doDisposeHandler(final ThingHandler thingHandler) {
         logger.debug("Calling dispose handler for thing '{}' at '{}'.", thingHandler.getThing().getUID(), thingHandler);
-        setThingStatus(thingHandler.getThing(), buildStatusInfo(ThingStatus.UNINITIALIZED, ThingStatusDetail.NONE));
+        Thing thing = thingHandler.getThing();
+        // The handler keeps its callback until it is unregistered after dispose(), and its own threads may still
+        // report a status until then, also before dispose() is called. Marking the thing in the same critical section
+        // as setting UNINITIALIZED makes ThingHandlerCallbackImpl ignore every such update, so it cannot bring back a
+        // status for a thing that is no longer initialized.
+        synchronized (getStatusLockForThing(thing.getUID())) {
+            thingsWithDisposedHandler.add(thing.getUID());
+            setThingStatus(thing, buildStatusInfo(ThingStatus.UNINITIALIZED, ThingStatusDetail.NONE));
+        }
         safeCaller.create(thingHandler, ThingHandler.class) //
                 .onTimeout(() -> logger.warn("Disposing handler for thing '{}' takes more than {}ms.",
                         thingHandler.getThing().getUID(), SafeCaller.DEFAULT_TIMEOUT)) //
@@ -984,6 +1002,31 @@ public class ThingManagerImpl implements ReadyTracker, ThingManager, ThingTracke
 
     private Lock getLockForThing(ThingUID thingUID) {
         return Objects.requireNonNull(thingLocks.computeIfAbsent(thingUID, k -> new ReentrantLock()));
+    }
+
+    /**
+     * Returns the lock that orders status updates from a handler with the framework disposing that handler. It is
+     * only held while a status is checked and set, never while calling into a handler, so a handler blocking in
+     * {@link ThingHandler#dispose()} cannot deadlock with its own status updates.
+     */
+    Object getStatusLockForThing(ThingUID thingUID) {
+        return Objects.requireNonNull(thingStatusLocks.computeIfAbsent(thingUID, k -> new Object()));
+    }
+
+    /**
+     * Whether the framework has started to dispose the handler of the given thing and not initialized a handler for it
+     * again since. Must be called while holding {@link #getStatusLockForThing(ThingUID)}.
+     */
+    boolean isHandlerDisposed(ThingUID thingUID) {
+        return thingsWithDisposedHandler.contains(thingUID);
+    }
+
+    /**
+     * The thing with the given UID as currently tracked, which is not necessarily the instance its handler holds.
+     */
+    @Nullable
+    Thing getTrackedThing(ThingUID thingUID) {
+        return things.get(thingUID);
     }
 
     private ThingStatusInfo buildStatusInfo(ThingStatus thingStatus, ThingStatusDetail thingStatusDetail,
