@@ -85,7 +85,8 @@ public interface DialogManager {
     /**
      * Executes a simple dialog sequence without keyword spotting.
      * <p>
-     * If a compatible dialog is already started for the audio source, the sequence runs on that dialog.
+     * Nothing is executed if the dialog group of the context is already active. Otherwise, if a compatible dialog is
+     * already started for the audio source, the sequence runs on that dialog.
      * <p>
      * Meant for fire-and-forget use: the listener of the given context is not supported and may not be notified.
      *
