@@ -37,11 +37,11 @@ import org.openhab.core.voice.tts.Voice;
  * @author Miguel Álvarez - Initial contribution
  */
 @NonNullByDefault
-public record DialogContext(@Nullable DTService dt, @Nullable String keyword, STTService stt, TTSService tts,
-        @Nullable Voice voice, List<HumanLanguageInterpreter> hlis, AudioSource source, AudioSink sink, Locale locale,
-        @Nullable String dialogGroup, @Nullable String locationItem, @Nullable String listeningItem,
-        @Nullable String listeningMelody, Conversation conversation, Collection<LLMTool> llmTools,
-        @Nullable String systemPrompt) {
+public record DialogContext(@Nullable DialogListener listener, @Nullable DTService dt, @Nullable String keyword,
+        STTService stt, TTSService tts, @Nullable Voice voice, List<HumanLanguageInterpreter> hlis, AudioSource source,
+        AudioSink sink, Locale locale, @Nullable String dialogGroup, @Nullable String locationItem,
+        @Nullable String listeningItem, @Nullable String listeningMelody, Conversation conversation,
+        Collection<LLMTool> llmTools, @Nullable String systemPrompt) {
 
     /**
      * Builder for {@link DialogContext}
@@ -67,10 +67,26 @@ public record DialogContext(@Nullable DTService dt, @Nullable String keyword, ST
         private String keyword;
         private Locale locale;
         private @Nullable String systemPrompt;
+        private @Nullable DialogListener listener;
 
         public Builder(String keyword, Locale locale) {
             this.keyword = keyword;
             this.locale = locale;
+        }
+
+        /**
+         * Sets the listener for the events of the dialog started with this context.
+         * <p>
+         * Only dialogs started with {@link org.openhab.core.voice.VoiceManager#startDialog(DialogContext)} support a
+         * listener. {@link org.openhab.core.voice.VoiceManager#listenAndAnswer(DialogContext)} does not, so the
+         * listener may not be notified there.
+         *
+         * @param listener the listener, or null for none
+         * @return this builder
+         */
+        public Builder withListener(@Nullable DialogListener listener) {
+            this.listener = listener;
+            return this;
         }
 
         public Builder withSource(@Nullable AudioSource source) {
@@ -230,9 +246,9 @@ public record DialogContext(@Nullable DTService dt, @Nullable String keyword, ST
                 }
                 throw new IllegalStateException("Cannot build dialog context: " + String.join(", ", errors) + ".");
             } else {
-                return new DialogContext(dtService, keyword, sttService, ttsService, voice, hliServices, audioSource,
-                        audioSink, locale, dialogGroup, locationItem, listeningItem, listeningMelody, conversation,
-                        llmTools, systemPrompt);
+                return new DialogContext(listener, dtService, keyword, sttService, ttsService, voice, hliServices,
+                        audioSource, audioSink, locale, dialogGroup, locationItem, listeningItem, listeningMelody,
+                        conversation, llmTools, systemPrompt);
             }
         }
     }
