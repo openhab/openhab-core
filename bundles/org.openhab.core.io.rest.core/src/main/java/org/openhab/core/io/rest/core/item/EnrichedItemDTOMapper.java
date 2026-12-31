@@ -217,6 +217,13 @@ public class EnrichedItemDTOMapper {
                     String type = matcher.group(1);
                     String function = matcher.group(2);
                     String value = matcher.group(3);
+                    if (ItemDisplayStateUtil.exceedsFormatLimits(value)) {
+                        // the pattern is not logged, as a binding can build it from what a device supplied
+                        LOGGER.warn(
+                                "Not transforming the state of item '{}': its format pattern is longer or uses more conversions or a larger width or precision than supported",
+                                item.getName());
+                        return null;
+                    }
                     TransformationService transformation = TransformationHelper.getTransformationService(type);
                     if (transformation != null) {
                         String format = state instanceof UnDefType ? "%s" : value;

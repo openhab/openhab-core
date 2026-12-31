@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 import java.text.DecimalFormatSymbols;
+import java.time.Duration;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -367,6 +368,46 @@ public class ItemUIRegistryImplTest {
         when(itemMock.getStateAs(DecimalType.class)).thenReturn(new DecimalType(20));
         String label = uiRegistry.getLabel(widgetMock);
         assertEquals("Label [ 20]", label);
+    }
+
+    @Test
+    public void getLabelItemLabelWithHugeWidthIsNotFormatted() {
+        when(itemMock.getLabel()).thenReturn("Name [%999999999s]");
+        when(itemMock.getState()).thenReturn(new StringType("State"));
+        String label = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> uiRegistry.getLabel(widgetMock));
+        assertEquals("Name [State]", label);
+    }
+
+    @Test
+    public void getLabelItemLabelWithHugeWidthForUndefinedStateIsNotFormatted() {
+        when(itemMock.getLabel()).thenReturn("Name [%999999999%]");
+        when(itemMock.getState()).thenReturn(UnDefType.NULL);
+        String label = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> uiRegistry.getLabel(widgetMock));
+        assertEquals("Name [-]", label);
+        assertEquals("-", assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> uiRegistry.formatUndefined("%-999999999% %.1f")));
+    }
+
+    @Test
+    public void getLabelItemLabelWithTooLongPatternIsNotFormatted() {
+        when(itemMock.getLabel()).thenReturn("Name [%" + "0".repeat(100_000) + "]");
+        when(itemMock.getState()).thenReturn(new StringType("State"));
+        assertEquals("Name [State]",
+                assertTimeoutPreemptively(Duration.ofSeconds(10), () -> uiRegistry.getLabel(widgetMock)));
+        when(itemMock.getState()).thenReturn(UnDefType.NULL);
+        assertEquals("Name [-]",
+                assertTimeoutPreemptively(Duration.ofSeconds(10), () -> uiRegistry.getLabel(widgetMock)));
+    }
+
+    @Test
+    public void getLabelNumberItemLabelWithTooLongPatternIsNotFormatted() throws ItemNotFoundException {
+        NumberItem item = mock(NumberItem.class);
+        doReturn(Temperature.class).when(item).getDimension();
+        when(item.getLabel()).thenReturn("Name [%" + "0".repeat(100_000) + "]");
+        when(item.getState()).thenReturn(new QuantityType<>("20 °C"));
+        when(registryMock.getItem(ITEM_NAME)).thenReturn(item);
+        assertEquals("Name [20 °C]",
+                assertTimeoutPreemptively(Duration.ofSeconds(10), () -> uiRegistry.getLabel(widgetMock)));
     }
 
     @Test

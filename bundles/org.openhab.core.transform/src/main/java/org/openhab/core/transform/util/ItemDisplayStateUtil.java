@@ -45,11 +45,49 @@ import org.slf4j.LoggerFactory;
  * @author Florian Hotze - Initial contribution (extracted from SseItemStatesEventBuilder)
  * @author Kai Kreuzer - Linear-time transformation matching
  * @author Dan Cunningham - Remove the transformation from a pattern
+ * @author Kai Kreuzer - Bound the width, precision and number of conversions of patterns
  */
 @NonNullByDefault
 public class ItemDisplayStateUtil {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ItemDisplayStateUtil.class);
+
+    /**
+     * The largest length of a pattern that is applied. {@link java.util.Formatter} parses it with a regular expression
+     * whose run time grows with the square of the length for a long run of zeros, which can be flags as well as digits
+     * of the width.
+     */
+    private static final int MAX_PATTERN_LENGTH = 500;
+
+    /**
+     * The largest width and precision of a conversion in a pattern that is applied. A pattern can come from an item
+     * label that a device supplied, and {@link java.util.Formatter} pads the result to the width and adds as many
+     * digits as the precision asks for, so {@code %999999999s} would build a string of a billion characters.
+     */
+    private static final int MAX_WIDTH_OR_PRECISION = 100;
+
+    /**
+     * The largest number of conversions in a pattern that is applied. Each conversion adds up to its width or the
+     * length of its argument, and {@code %1$s} adds the whole value again, so without this limit the result would
+     * still grow with the length of the pattern.
+     */
+    private static final int MAX_CONVERSIONS = 20;
+
+    /**
+     * Finds the conversions of a pattern, with the width in group 1 and the precision in group 2, as
+     * {@link java.util.Formatter} parses them: up to and including the conversion character, which can also be
+     * {@code %}. {@code %%} is such a conversion, and so is {@code %5%}, which pads a percent sign to the width.
+     * The possessive quantifiers keep the run time linear.
+     */
+    private static final Pattern CONVERSION_PATTERN = Pattern
+            .compile("%(?:\\d++\\$)?[-#+ 0,(<]*+(\\d++)?(?:\\.(\\d++))?[tT]?[a-zA-Z%]");
+
+    // QuantityType replaces %unit% with this conversion before it formats its value
+    private static final String UNIT_CONVERSION = "%2$s";
+
+    // HSBType replaces one of them with %s before it formats its value
+    private static final String HSB_PLACEHOLDER = "%hsb%";
+    private static final String RGB_PLACEHOLDER = "%rgb%";
 
     /**
      * RegEx to extract and parse a transformation function call, e.g., <code>MAP(en.map):%s</code>
@@ -113,11 +151,17 @@ public class ItemDisplayStateUtil {
      * @param format the format to apply to the state before applying the transformation function
      * @param state the state to transform
      * @return the transformed state, can be null if the transformation function returns null
-     * @throws TransformationException when state formatting failed, the transformation service is unavailable, or the
+     * @throws TransformationException when state formatting failed, the format exceeds the limits of
+     *             {@link #exceedsFormatLimits(String)}, the transformation service is unavailable, or the
      *             transformation failed
      */
     public static @Nullable String transform(String serviceName, String function, String format, State state,
             ZoneId zoneId) throws TransformationException {
+        if (exceedsFormatLimits(format)) {
+            throw new TransformationException("The format has more than " + MAX_PATTERN_LENGTH
+                    + " characters, more than " + MAX_CONVERSIONS + " conversions or a width or precision above "
+                    + MAX_WIDTH_OR_PRECISION + ", which is not supported");
+        }
         String effectiveFormat = state instanceof UnDefType ? "%s" : format;
         try {
             if (state instanceof DateTimeType dtt) {
@@ -161,7 +205,8 @@ public class ItemDisplayStateUtil {
     }
 
     /**
-     * Format a state with the provided pattern.
+     * Format a state with the provided pattern. A pattern that exceeds the limits of
+     * {@link #exceedsFormatLimits(String)} is not applied, and the state is returned as it is.
      *
      * @param pattern the pattern to format
      * @param state the state
@@ -175,10 +220,14 @@ public class ItemDisplayStateUtil {
         // First check if the pattern is a transformation
         Matcher matcher;
         if (pattern != null && (matcher = EXTRACT_TRANSFORM_FUNCTION_PATTERN.matcher(pattern)).find()) {
+            String format = matcher.group(3);
+            if (exceedsFormatLimits(format)) {
+                logFormatLimitsExceeded(itemName);
+                return displayState;
+            }
             try {
                 String type = matcher.group(1);
                 String function = matcher.group(2);
-                String format = matcher.group(3);
 
                 displayState = transform(type, function, format, state, zoneId);
                 if (displayState == null) {
@@ -191,6 +240,10 @@ public class ItemDisplayStateUtil {
         }
         // If no transformation, NULL/UNDEF state is returned as "NULL"/"UNDEF" without considering anything else
         else if (!(state instanceof UnDefType)) {
+            if (pattern != null && exceedsFormatLimits(pattern)) {
+                logFormatLimitsExceeded(itemName);
+                return displayState;
+            }
             boolean optionMatched = false;
             if (!options.isEmpty()) {
                 // Prefer an exact match over the numeric fallback, regardless of the option order
@@ -248,6 +301,52 @@ public class ItemDisplayStateUtil {
         }
 
         return displayState;
+    }
+
+    /**
+     * Checks whether formatting a value with the pattern can take long or make the result much longer than the pattern
+     * and the value: through a pattern of more than 500 characters, through a conversion with a width or precision
+     * above 100, which pads the result or adds digits up to that number of characters, or through more than 20
+     * conversions, each of which can add the whole value again. The pattern is checked as {@link java.util.Formatter}
+     * parses it, and also as the state types change it before they format their value: {@link QuantityType} replaces
+     * {@code %unit%} with {@code %2$s}, and {@code HSBType} replaces {@code %hsb%} or {@code %rgb%} with {@code %s}.
+     * Such a replacement can make the following text a conversion of its own.
+     *
+     * @param pattern the pattern, only its format part if it contains a transformation
+     * @return true if the pattern must not be applied
+     * @since 5.3.1
+     */
+    public static boolean exceedsFormatLimits(String pattern) {
+        return pattern.length() > MAX_PATTERN_LENGTH //
+                || exceedsLimitsAsParsed(pattern)
+                || exceedsLimitsAsParsed(pattern.replace(UnitUtils.UNIT_PLACEHOLDER, UNIT_CONVERSION))
+                || exceedsLimitsAsParsed(pattern.replace(HSB_PLACEHOLDER, "%s"))
+                || exceedsLimitsAsParsed(pattern.replace(RGB_PLACEHOLDER, "%s"));
+    }
+
+    private static boolean exceedsLimitsAsParsed(String pattern) {
+        // A percent sign that does not start a valid conversion makes Formatter reject the whole pattern before it
+        // formats anything, so skipping it cannot miss a conversion that is applied.
+        Matcher matcher = CONVERSION_PATTERN.matcher(pattern);
+        int conversions = 0;
+        while (matcher.find()) {
+            if (++conversions > MAX_CONVERSIONS || exceedsLimit(matcher.group(1)) || exceedsLimit(matcher.group(2))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void logFormatLimitsExceeded(String itemName) {
+        // neither the pattern nor the state is logged, as both can be long and come from a device
+        LOGGER.warn(
+                "Unable to format the state of item {}: its format pattern has more than {} characters, more than {} conversions or a width or precision above {}, displaying raw state",
+                itemName, MAX_PATTERN_LENGTH, MAX_CONVERSIONS, MAX_WIDTH_OR_PRECISION);
+    }
+
+    private static boolean exceedsLimit(@Nullable String number) {
+        // more than three digits would be too large anyway, and parsing them could overflow
+        return number != null && (number.length() > 3 || Integer.parseInt(number) > MAX_WIDTH_OR_PRECISION);
     }
 
     /**

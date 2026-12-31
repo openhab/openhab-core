@@ -152,7 +152,7 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
     protected static final String CONFIG_URI = "system:sitemap";
 
     /* RegEx to identify format patterns. See java.util.Formatter#formatSpecifier (without the '%' at the very end). */
-    protected static final String IDENTIFY_FORMAT_PATTERN_PATTERN = "%(?:(unit%)|(?:(?:\\d+\\$)?(?:[-#+ 0,(<]*)?(?:\\d+)?(?:\\.\\d+)?(?:[tT])?(?:[a-zA-Z])))";
+    protected static final String IDENTIFY_FORMAT_PATTERN_PATTERN = "%(?:(unit%)|(?:(?:\\d++\\$)?(?:[-#+ 0,(<]*+)(?:\\d++)?(?:\\.\\d++)?(?:[tT])?(?:[a-zA-Z])))";
     private static final Pattern FORMAT_PATTERN = Pattern.compile("(?:^|[^%])" + IDENTIFY_FORMAT_PATTERN_PATTERN);
 
     private static final int MAX_BUTTONS = 4;
@@ -786,6 +786,13 @@ public class ItemUIRegistryImpl implements ItemUIRegistry, RegistryChangeListene
      */
     protected String formatUndefined(String formatPattern) {
         String undefinedFormatPattern = formatPattern.replaceAll(IDENTIFY_FORMAT_PATTERN_PATTERN, "%1\\$s");
+        // Conversions that the replacement does not recognize, e.g. a width for a percent sign, are kept, and the
+        // pattern can come from an item label that a device supplied.
+        if (ItemDisplayStateUtil.exceedsFormatLimits(undefinedFormatPattern)) {
+            logger.debug(
+                    "Not formatting an undefined value, its format pattern is longer or uses more conversions or a larger width or precision than supported");
+            return "-";
+        }
         try {
             return String.format(undefinedFormatPattern, "-");
         } catch (Exception e) {
