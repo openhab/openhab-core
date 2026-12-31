@@ -27,6 +27,9 @@ import org.eclipse.jdt.annotation.Nullable;
  * provide a timeout to a CompletableFutures.
  * <p>
  * This scheduler has a millisecond resolution.
+ * <p>
+ * A scheduled job that throws a {@link java.util.concurrent.CancellationException} is handled as
+ * cancellation and is logged at debug level. Other exceptions are logged as scheduled-job failures.
  *
  * @author Peter Kriens - Initial contribution
  * @author Simon Kaufmann - adapted to CompletableFutures

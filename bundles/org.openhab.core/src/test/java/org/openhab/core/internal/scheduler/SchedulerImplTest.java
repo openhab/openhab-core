@@ -125,6 +125,32 @@ public class SchedulerImplTest extends JavaTest {
 
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    public void testAfterCancelledWithException() throws InterruptedException {
+        Logger logger = (Logger) LoggerFactory.getLogger(SchedulerImpl.class);
+        logger.setLevel(Level.DEBUG);
+        ListAppender<ILoggingEvent> listAppender = new ListAppender<>();
+        listAppender.start();
+        logger.addAppender(listAppender);
+
+        ScheduledCompletableFuture<Void> after = scheduler.after(() -> {
+            throw new CancellationException("job cancelled");
+        }, Duration.ofMillis(100));
+
+        assertThrows(CancellationException.class, () -> after.get(5, TimeUnit.SECONDS));
+
+        logger.detachAppender(listAppender);
+
+        assertTrue(after.isDone(), "Scheduled job should be done");
+        assertTrue(after.getPromise().isCompletedExceptionally(),
+                "After CompletableFuture should have completed with an exception");
+        assertEquals(1, listAppender.list.size());
+        ILoggingEvent loggingEvent = listAppender.list.getFirst();
+        assertEquals(Level.DEBUG, loggingEvent.getLevel());
+        assertEquals("Scheduled job '<unknown>' was cancelled", loggingEvent.getFormattedMessage());
+    }
+
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
     public void testBeforeTimeoutException() throws InterruptedException, ExecutionException {
         CompletableFuture<Integer> d = new CompletableFuture<>();
         ScheduledCompletableFuture<Integer> before = scheduler.before(d, Duration.ofMillis(100));

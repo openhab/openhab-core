@@ -90,8 +90,13 @@ public class SchedulerImpl implements Scheduler {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (Exception e) {
-                logger.warn("Scheduled job '{}' failed and stopped",
-                        Objects.requireNonNullElse(deferred.identifier, "<unknown>"), e);
+                if (e instanceof CancellationException) {
+                    logger.debug("Scheduled job '{}' was cancelled",
+                            Objects.requireNonNullElse(deferred.identifier, "<unknown>"));
+                } else {
+                    logger.warn("Scheduled job '{}' failed and stopped",
+                            Objects.requireNonNullElse(deferred.identifier, "<unknown>"), e);
+                }
                 deferred.completeExceptionally(e);
             }
         }, duration, TimeUnit.MILLISECONDS);
