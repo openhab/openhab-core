@@ -73,6 +73,16 @@ public record DialogContext(@Nullable DialogListener listener, @Nullable DTServi
             this.locale = locale;
         }
 
+        /**
+         * Sets the listener for the events of the dialog started with this context.
+         * <p>
+         * Only dialogs started with {@link org.openhab.core.voice.VoiceManager#startDialog(DialogContext)} support a
+         * listener. {@link org.openhab.core.voice.VoiceManager#listenAndAnswer(DialogContext)} does not, so the
+         * listener may not be notified there.
+         *
+         * @param listener the listener, or null for none
+         * @return this builder
+         */
         public Builder withListener(@Nullable DialogListener listener) {
             this.listener = listener;
             return this;

@@ -233,7 +233,12 @@ public interface VoiceManager {
      * command (Speech to Text service), interpretation and handling of the command, and finally playback of the
      * answer on the audio sink (Text to Speech service).
      *
-     * Only possible if no dialog processor is already started for the audio source.
+     * If a dialog was already started for the audio source with {@link #startDialog(DialogContext)}, this is only
+     * possible if that dialog uses the same services, audio sink, voice, locale and listening item. The sequence then
+     * runs on that dialog.
+     * <p>
+     * This method is meant for fire-and-forget use and does not support a
+     * {@link org.openhab.core.voice.dialog.DialogListener}: the listener of the given context may not be notified.
      *
      * @param context with the configured services and options for the dialog
      * @throws IllegalStateException the provided locale is not supported by all these services or a dialog is already
