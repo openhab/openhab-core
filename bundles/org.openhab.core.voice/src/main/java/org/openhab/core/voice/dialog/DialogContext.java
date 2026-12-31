@@ -12,6 +12,7 @@
  */
 package org.openhab.core.voice.dialog;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -57,7 +58,7 @@ public record DialogContext(@Nullable DTService dt, @Nullable String keyword, ST
         private List<HumanLanguageInterpreter> hlis = List.of();
         private Collection<LLMTool> llmTools = List.of();
         // state
-        private Conversation conversation = new Conversation("");
+        private Conversation conversation = new Conversation("", null, Clock.systemUTC());
         // options
         private @Nullable String dialogGroup;
         private @Nullable String locationItem;

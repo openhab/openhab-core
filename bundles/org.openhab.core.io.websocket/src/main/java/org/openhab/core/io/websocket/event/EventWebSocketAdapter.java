@@ -12,6 +12,7 @@
  */
 package org.openhab.core.io.websocket.event;
 
+import java.security.Principal;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
 
@@ -92,7 +93,8 @@ public class EventWebSocketAdapter implements EventSubscriber, WebSocketAdapter 
     @Override
     public @Nullable Object createWebSocket(JettyServerUpgradeRequest servletUpgradeRequest,
             JettyServerUpgradeResponse servletUpgradeResponse, SecurityContext securityContext) {
+        Principal principal = securityContext.getUserPrincipal();
         return new EventWebSocket(gson, EventWebSocketAdapter.this, itemEventUtility, eventPublisher,
-                securityContext.isUserInRole(Role.ADMIN));
+                securityContext.isUserInRole(Role.ADMIN), principal != null ? principal.getName() : null);
     }
 }

@@ -25,12 +25,14 @@ import org.eclipse.jdt.annotation.Nullable;
  * The {@link Conversation} class contains a list of messages in between the user and a LanguageInterpreter.
  *
  * @author Miguel Álvarez Díez - Initial contribution
+ * @author Dan Cunningham - Add owner
  */
 @NonNullByDefault
 public class Conversation {
     public static final int DEFAULT_MAX_MESSAGES = 50;
 
     private final String id;
+    private final @Nullable ConversationOwner owner;
     private final Instant created;
     private Instant lastUpdated;
     private final List<Message> messages;
@@ -38,34 +40,41 @@ public class Conversation {
     private final Clock clock;
     private int maxMessages = DEFAULT_MAX_MESSAGES;
 
-    public Conversation(String id) {
-        this(id, Clock.systemUTC());
-    }
-
     /**
-     * Creates a new conversation using the given clock for its timestamps.
+     * Creates a new conversation for the given owner, using the given clock for its timestamps.
      *
      * @param id the identifier of the conversation
+     * @param owner the owner, or null if the conversation belongs to no one
      * @param clock the clock used for {@link #getCreated()} and {@link #getLastUpdated()}
+     * @since 5.3.1
      */
-    public Conversation(String id, Clock clock) {
+    public Conversation(String id, @Nullable ConversationOwner owner, Clock clock) {
         this.id = id;
+        this.owner = owner;
         this.created = clock.instant();
         this.lastUpdated = created;
         this.messages = new ArrayList<>();
         this.clock = clock;
     }
 
-    public Conversation(String id, Instant created, Instant lastUpdated, List<Message> messages) {
-        this(id, created, lastUpdated, messages, Clock.systemUTC());
-    }
-
-    private Conversation(String id, Instant created, Instant lastUpdated, List<Message> messages, Clock clock) {
+    /**
+     * Creates a conversation with existing messages, for example one loaded from storage.
+     *
+     * @param id the identifier of the conversation
+     * @param owner the owner, or null if the conversation belongs to no one
+     * @param created the time the conversation was created
+     * @param lastUpdated the time the conversation was last changed
+     * @param messages the messages of the conversation
+     * @since 5.3.1
+     */
+    public Conversation(String id, @Nullable ConversationOwner owner, Instant created, Instant lastUpdated,
+            List<Message> messages) {
         this.id = id;
+        this.owner = owner;
         this.created = created;
         this.lastUpdated = lastUpdated;
         this.messages = new ArrayList<>(messages);
-        this.clock = clock;
+        this.clock = Clock.systemUTC();
     }
 
     /**
@@ -111,6 +120,18 @@ public class Conversation {
 
     public String getId() {
         return id;
+    }
+
+    /**
+     * Gets the owner of the conversation. A conversation is identified by its owner and its ID.
+     *
+     * @return the owner, which is a user or the clients without credentials, or null if the conversation belongs to no
+     *         one, because a rule, the console or a dialog registration uses it
+     * @since 5.3.1
+     * @see ConversationManager#getConversation(String, ConversationOwner, boolean)
+     */
+    public @Nullable ConversationOwner getOwner() {
+        return owner;
     }
 
     public Instant getCreated() {

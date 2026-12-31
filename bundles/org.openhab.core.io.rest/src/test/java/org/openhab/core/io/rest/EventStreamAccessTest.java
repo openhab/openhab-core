@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openhab.core.events.AbstractEvent;
+import org.openhab.core.events.Event;
 
 /**
  * Tests {@link EventStreamAccess}. The allowed event types are grouped by the client that needs them, so a test that
@@ -36,8 +38,52 @@ public class EventStreamAccessTest {
     @ParameterizedTest
     @ValueSource(strings = { "ConversationCreatedEvent", "ConversationRemovedEvent", "ConversationMessageAddedEvent",
             "ConversationMessagesRemovedEvent" })
-    public void userReceivesEventsOfMainUiChat(String eventType) {
-        assertReceivedByEveryone(eventType);
+    public void onlyOwnerAndAdminReceiveEventsOfConversation(String eventType) {
+        Event event = event(eventType, "{\"conversationId\":\"chat\",\"owner\":\"user:alice\",\"text\":\"secret\"}");
+
+        assertTrue(EventStreamAccess.mayReceive(event, false, "alice"));
+        assertFalse(EventStreamAccess.mayReceive(event, false, "bob"));
+        assertFalse(EventStreamAccess.mayReceive(event, false, null));
+        assertTrue(EventStreamAccess.mayReceive(event, true, "admin"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "ConversationCreatedEvent", "ConversationRemovedEvent", "ConversationMessageAddedEvent",
+            "ConversationMessagesRemovedEvent" })
+    public void everyClientReceivesEventsOfConversationOfClientsWithoutCredentials(String eventType) {
+        Event event = event(eventType, "{\"conversationId\":\"chat\",\"owner\":\"anonymous\",\"text\":\"hello\"}");
+
+        assertTrue(EventStreamAccess.mayReceive(event, false, null));
+        assertTrue(EventStreamAccess.mayReceive(event, false, "alice"));
+        assertTrue(EventStreamAccess.mayReceive(event, true, "admin"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "user:anonymous", "user:none", "user:a:b" })
+    public void userWithNameOfOtherOwnerFormReceivesOnlyOwnConversation(String owner) {
+        Event event = event("ConversationMessageAddedEvent", "{\"owner\":\"" + owner + "\"}");
+
+        assertTrue(EventStreamAccess.mayReceive(event, false, owner.substring("user:".length())));
+        assertFalse(EventStreamAccess.mayReceive(event, false, "alice"));
+        assertFalse(EventStreamAccess.mayReceive(event, false, null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{\"conversationId\":\"chat\",\"owner\":\"none\",\"text\":\"secret\"}",
+            "{\"conversationId\":\"chat\",\"text\":\"secret\"}", "{\"conversationId\":\"chat\",\"owner\":null}",
+            "{\"owner\":{\"name\":\"alice\"}}", "{\"owner\":123}", "{\"owner\":true}", "{\"owner\":[\"anonymous\"]}",
+            "[\"alice\"]", "not json", "{\"owner\":\"alice\"}", "{\"owner\":\"Anonymous\"}",
+            "{\"owner\":\"anonymous \"}", "{\"owner\":\"User:alice\"}", "{\"owner\":\"user:\"}", "{\"anonymous\":true}",
+            "{\"owner\":null,\"anonymous\":true}", "[{\"owner\":\"anonymous\"}]" })
+    public void onlyAdminReceivesEventsOfConversationWithoutOwner(String payload) {
+        Event event = event("ConversationMessageAddedEvent", payload);
+
+        assertFalse(EventStreamAccess.mayReceive(event, false, "alice"));
+        assertFalse(EventStreamAccess.mayReceive(event, false, "none"));
+        assertFalse(EventStreamAccess.mayReceive(event, false, "123"));
+        assertFalse(EventStreamAccess.mayReceive(event, false, "true"));
+        assertFalse(EventStreamAccess.mayReceive(event, false, null));
+        assertTrue(EventStreamAccess.mayReceive(event, true, "admin"));
     }
 
     @ParameterizedTest
@@ -88,12 +134,26 @@ public class EventStreamAccessTest {
             "ItemChannelLinkAddedEvent", "ConfigStatusInfoEvent", "ChannelDescriptionChangedEvent", "AddonEvent",
             "SomeFutureEvent" })
     public void onlyAdminReceivesOtherEvents(String eventType) {
-        assertFalse(EventStreamAccess.mayReceive(eventType, false));
-        assertTrue(EventStreamAccess.mayReceive(eventType, true));
+        Event event = event(eventType, "{}");
+
+        assertFalse(EventStreamAccess.mayReceive(event, false, "alice"));
+        assertTrue(EventStreamAccess.mayReceive(event, true, "admin"));
     }
 
     private void assertReceivedByEveryone(String eventType) {
-        assertTrue(EventStreamAccess.mayReceive(eventType, false));
-        assertTrue(EventStreamAccess.mayReceive(eventType, true));
+        Event event = event(eventType, "{}");
+
+        assertTrue(EventStreamAccess.mayReceive(event, false, null));
+        assertTrue(EventStreamAccess.mayReceive(event, false, "alice"));
+        assertTrue(EventStreamAccess.mayReceive(event, true, "admin"));
+    }
+
+    private static Event event(String type, String payload) {
+        return new AbstractEvent("openhab/test", payload, null) {
+            @Override
+            public String getType() {
+                return type;
+            }
+        };
     }
 }

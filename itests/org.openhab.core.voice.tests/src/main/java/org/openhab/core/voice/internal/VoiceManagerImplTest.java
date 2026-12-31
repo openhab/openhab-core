@@ -26,6 +26,7 @@ import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -240,7 +241,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         // Verify conversation was updated
         var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
-        var conversation = conversationManager.getConversation(convId);
+        var conversation = Objects.requireNonNull(conversationManager.getConversation(convId, null, true));
         assertThat(conversation.getMessages().size(), is(2));
         assertThat(conversation.getMessages().get(0).role(), is(ConversationRole.USER));
         assertThat(conversation.getMessages().get(0).content(), is("hello"));
@@ -258,7 +259,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
 
         var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
-        assertNull(conversationManager.getConversation("kitchen.panel", false));
+        assertNull(conversationManager.getConversation("kitchen.panel", null, false));
         assertThat(hliStub.getQuestion(), is(""));
     }
 
@@ -273,13 +274,13 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
 
         var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
-        assertNull(conversationManager.getConversation(tooLongId, false));
+        assertNull(conversationManager.getConversation(tooLongId, null, false));
         assertThat(hliStub.getQuestion(), is(""));
 
         String maxLengthId = "a".repeat(128);
         voiceManager.interpret("hello", new InterpretationArguments(hliStub.getId(), maxLengthId, "", "", null));
-        assertNotNull(conversationManager.getConversation(maxLengthId, false));
-        conversationManager.removeConversation(maxLengthId);
+        assertNotNull(conversationManager.getConversation(maxLengthId, null, false));
+        conversationManager.removeConversation(maxLengthId, null);
     }
 
     @Test
@@ -294,7 +295,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
 
         var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
-        var conversation = conversationManager.getConversation(convId);
+        var conversation = Objects.requireNonNull(conversationManager.getConversation(convId, null, true));
         assertThat(conversation.getMessages().size(), is(4));
         assertThat(conversation.getMessages().get(0).role(), is(ConversationRole.USER));
         assertThat(conversation.getMessages().get(0).content(), is("turn on light"));
@@ -318,7 +319,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
 
         var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
-        assertNull(conversationManager.getConversation(convId, false));
+        assertNull(conversationManager.getConversation(convId, null, false));
         assertThat(hliStub.getQuestion(), is(""));
     }
 
@@ -811,7 +812,8 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         assertTrue(sink.getIsStreamProcessed());
         var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
-        var conversation = conversationManager.getConversation("registered-dialog-conversation");
+        var conversation = Objects
+                .requireNonNull(conversationManager.getConversation("registered-dialog-conversation", null, true));
         assertThat(conversation.getMessages().size(), is(2));
         assertThat(conversation.getMessages().get(0).role(), is(ConversationRole.USER));
         assertThat(conversation.getMessages().get(0).content(), is("Recognized text"));

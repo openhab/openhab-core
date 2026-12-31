@@ -19,6 +19,7 @@ import java.net.InetSocketAddress;
 import java.util.Objects;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.ee10.websocket.server.JettyServerUpgradeRequest;
 import org.eclipse.jetty.ee10.websocket.server.JettyServerUpgradeResponse;
 import org.eclipse.jetty.websocket.api.Session;
@@ -29,6 +30,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.auth.GenericUser;
 import org.openhab.core.auth.Role;
 import org.openhab.core.events.AbstractEvent;
 import org.openhab.core.events.Event;
@@ -61,6 +63,9 @@ public class EventWebSocketAdapterTest {
         }
     };
     private static final Event STATE_EVENT = ItemEventFactory.createStateEvent("item", DecimalType.ZERO, null);
+    private static final Event ALICE_MESSAGE_EVENT = messageAddedEvent("alice-chat", "user:alice");
+    private static final Event BOB_MESSAGE_EVENT = messageAddedEvent("bob-chat", "user:bob");
+    private static final Event VISITOR_MESSAGE_EVENT = messageAddedEvent("visitor-chat", "anonymous");
 
     private final Gson gson = new Gson();
 
@@ -158,14 +163,56 @@ public class EventWebSocketAdapterTest {
         verify(failingSession).sendText(any(), any());
     }
 
+    @Test
+    public void userReceivesOnlyEventsOfOwnConversation() {
+        openWebSocketAs("alice");
+
+        adapter.receive(BOB_MESSAGE_EVENT);
+        verify(session, never()).sendText(any(), any());
+
+        adapter.receive(ALICE_MESSAGE_EVENT);
+        verify(session).sendText(eq(gson.toJson(new EventDTO(ALICE_MESSAGE_EVENT))), any());
+    }
+
+    @Test
+    public void clientWithoutCredentialsReceivesOnlyEventsOfConversationsWithoutCredentials() {
+        openWebSocketAs(null);
+
+        adapter.receive(ALICE_MESSAGE_EVENT);
+        verify(session, never()).sendText(any(), any());
+
+        adapter.receive(VISITOR_MESSAGE_EVENT);
+        verify(session).sendText(eq(gson.toJson(new EventDTO(VISITOR_MESSAGE_EVENT))), any());
+    }
+
     private void openWebSocket(boolean admin) {
-        openWebSocket(admin, session);
+        openWebSocket(admin, null, session);
     }
 
     private void openWebSocket(boolean admin, Session webSocketSession) {
+        openWebSocket(admin, null, webSocketSession);
+    }
+
+    private void openWebSocketAs(@Nullable String userName) {
+        openWebSocket(false, userName, session);
+    }
+
+    private void openWebSocket(boolean admin, @Nullable String userName, Session webSocketSession) {
         when(securityContext.isUserInRole(Role.ADMIN)).thenReturn(admin);
+        when(securityContext.getUserPrincipal()).thenReturn(userName != null ? new GenericUser(userName) : null);
         EventWebSocket webSocket = (EventWebSocket) Objects
                 .requireNonNull(adapter.createWebSocket(request, response, securityContext));
         webSocket.onOpen(webSocketSession);
+    }
+
+    private static Event messageAddedEvent(String conversationId, String owner) {
+        return new AbstractEvent("openhab/conversations/" + conversationId + "/messageadded",
+                "{\"conversationId\":\"" + conversationId + "\",\"owner\":\"" + owner + "\",\"text\":\"secret\"}",
+                null) {
+            @Override
+            public String getType() {
+                return "ConversationMessageAddedEvent";
+            }
+        };
     }
 }

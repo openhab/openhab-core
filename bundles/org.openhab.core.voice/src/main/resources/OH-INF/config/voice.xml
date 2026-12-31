@@ -92,8 +92,9 @@
 		</parameter>
 		<parameter name="conversationLimit" type="integer" min="1">
 			<label>Conversation Limit</label>
-			<description>The maximum number of conversations to keep. If exceeded, the least recently updated conversations are
-				deleted.</description>
+			<description>The maximum number of conversations to keep for each owner: each user, the clients without credentials,
+				and rules, the console and dialogs together. If an owner exceeds it, the least recently updated conversations of
+				that owner are deleted.</description>
 			<default>100</default>
 		</parameter>
 		<parameter name="maxUserTextLength" type="integer" min="1000">
