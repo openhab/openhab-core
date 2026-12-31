@@ -88,6 +88,7 @@
     <jbbp.version>3.0.3</jbbp.version>
     <!-- overrides the older Jersey 3.1.x osgitech.rest depends on, see bom/runtime and bom/test -->
     <jersey.version>3.1.12</jersey.version>
+    <jmdns.version>3.6.6</jmdns.version>
     <jupnp.version>4.0.1</jupnp.version>
     <karaf.compile.version>4.5.1</karaf.compile.version>
     <karaf.tooling.version>4.5.1</karaf.tooling.version>
