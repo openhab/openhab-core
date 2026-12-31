@@ -23,11 +23,13 @@ import org.openhab.core.automation.handler.BaseTriggerModuleHandler;
 import org.openhab.core.automation.handler.TriggerHandlerCallback;
 import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.events.Event;
+import org.openhab.core.events.EventFilter;
 import org.openhab.core.events.EventSubscriber;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.events.GroupItemStateChangedEvent;
 import org.openhab.core.items.events.ItemAddedEvent;
+import org.openhab.core.items.events.ItemEvent;
 import org.openhab.core.items.events.ItemRemovedEvent;
 import org.openhab.core.items.events.ItemStateChangedEvent;
 import org.openhab.core.items.events.ItemStateUpdatedEvent;
@@ -62,6 +64,7 @@ public class GroupStateTriggerHandler extends BaseTriggerModuleHandler implement
     private final String ruleUID;
     private final Set<String> types;
     private final ItemRegistry itemRegistry;
+    private final EventFilter eventFilter = this::isRelevant;
 
     private final ServiceRegistration<?> eventSubscriberRegistration;
 
@@ -94,6 +97,28 @@ public class GroupStateTriggerHandler extends BaseTriggerModuleHandler implement
     @Override
     public Set<String> getSubscribedEventTypes() {
         return types;
+    }
+
+    @Override
+    public @Nullable EventFilter getEventFilter() {
+        return eventFilter;
+    }
+
+    private boolean isRelevant(Event event) {
+        if (event instanceof ItemAddedEvent addedEvent) {
+            return groupName.equals(addedEvent.getItem().name);
+        } else if (event instanceof ItemRemovedEvent removedEvent) {
+            return groupName.equals(removedEvent.getItem().name);
+        } else if (event instanceof ItemEvent itemEvent) {
+            try {
+                Item item = itemRegistry.get(itemEvent.getItemName());
+                return item != null && item.getGroupNames().contains(groupName);
+            } catch (RuntimeException e) {
+                // An exception in a filter would stop the event for other subscribers, so let receive() decide.
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
