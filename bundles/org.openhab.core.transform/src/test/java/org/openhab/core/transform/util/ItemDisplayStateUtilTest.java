@@ -14,13 +14,18 @@ package org.openhab.core.transform.util;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.*;
 
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,9 +33,11 @@ import org.junit.jupiter.api.Test;
 import org.openhab.core.items.Item;
 import org.openhab.core.library.types.DateTimeType;
 import org.openhab.core.library.types.DecimalType;
+import org.openhab.core.library.types.HSBType;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.types.StringType;
+import org.openhab.core.test.java.JavaTest;
 import org.openhab.core.transform.TransformationException;
 import org.openhab.core.transform.TransformationHelper;
 import org.openhab.core.transform.TransformationService;
@@ -46,8 +53,9 @@ import org.osgi.framework.ServiceReference;
  *
  * @author Florian Hotze - Initial contribution
  * @author Dan Cunningham - Tests for removing the transformation from a pattern
+ * @author Kai Kreuzer - Tests for the bound on width and precision
  */
-public class ItemDisplayStateUtilTest {
+public class ItemDisplayStateUtilTest extends JavaTest {
 
     private Item item;
     private StateDescription stateDescription;
@@ -413,5 +421,185 @@ public class ItemDisplayStateUtilTest {
             ItemDisplayStateUtil.transform("MAP", "test.map", "%d", state, zoneId);
         });
         assertThat(exception.getMessage(), is("Cannot format state 'ON' to format '%d'"));
+    }
+
+    @Test
+    public void formatStateDoesNotApplyHugeWidth() {
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            assertThat(ItemDisplayStateUtil.formatState("item", "%999999999s", List.of(), new StringType("x"), zoneId),
+                    is("x"));
+            assertThat(ItemDisplayStateUtil.formatState("item", "%-0101d", List.of(), new DecimalType(5), zoneId),
+                    is("5"));
+            assertThat(ItemDisplayStateUtil.formatState("item", "%1$99999999999999999999s", List.of(),
+                    new StringType("x"), zoneId), is("x"));
+        });
+    }
+
+    @Test
+    public void formatStateDoesNotApplyHugePrecision() {
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            assertThat(ItemDisplayStateUtil.formatState("item", "%.99999999f", List.of(), new DecimalType(1.5), zoneId),
+                    is("1.5"));
+        });
+    }
+
+    @Test
+    public void formatStateDoesNotApplyHugeWidthAfterPaddedPercentSign() {
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            // %1% pads a percent sign, so the % after it starts a conversion of its own
+            assertThat(
+                    ItemDisplayStateUtil.formatState("item", "%1%%999999999s", List.of(), new StringType("x"), zoneId),
+                    is("x"));
+            assertThat(ItemDisplayStateUtil.formatState("item", "%999999999%", List.of(), new StringType("x"), zoneId),
+                    is("x"));
+        });
+    }
+
+    @Test
+    public void formatStateDoesNotApplyHugeWidthAfterUnitPlaceholder() {
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            // %unit% is replaced before the value is formatted, so the % after it starts a conversion
+            assertThat(ItemDisplayStateUtil.formatState("item", "%unit%%999999999s", List.of(),
+                    new QuantityType<>("20 °C"), zoneId), is("20 °C"));
+            assertThat(ItemDisplayStateUtil.formatState("item", "%unit%%999999999s", List.of(),
+                    new QuantityType<>("20 %"), zoneId), is("20 %"));
+        });
+    }
+
+    @Test
+    public void formatStateDoesNotApplyHugeWidthFromUnitSymbol() {
+        QuantityType<?> state = new QuantityType<>("50 %");
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            // the state is converted to the unit at the end of the pattern, and the symbol of this unit is %+99999
+            for (String pattern : List.of("%unit%100f one/100+99999", "%%unit%100f one/100+99999",
+                    "%%%unit%100f one/100+99999", "%1$%unit%100f one/100+99999")) {
+                String result = ItemDisplayStateUtil.formatState("item", pattern, List.of(), state, zoneId);
+                assertThat(pattern, Objects.requireNonNull(result).length(), is(lessThan(200)));
+            }
+        });
+    }
+
+    @Test
+    public void formatStateDoesNotApplyHugeWidthAfterColorPlaceholder() {
+        HSBType state = new HSBType("1,2,3");
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            assertThat(ItemDisplayStateUtil.formatState("item", "%hsb%%1$999999999s", List.of(), state, zoneId),
+                    is(state.toString()));
+            assertThat(ItemDisplayStateUtil.formatState("item", "%rgb%%1$999999999s", List.of(), state, zoneId),
+                    is(state.toString()));
+        });
+    }
+
+    @Test
+    public void exceedsFormatLimitsFindsConversionsAboveTheLimit() {
+        for (String pattern : List.of("%101s", "%.101f", "%-101%", "%1%%101s", "%1$101s", "%<101s", "%0101d", "%101tY",
+                "%unit%%101s", "%hsb%%1$101s", "%rgb%%1$101s", "%1$99999999999999999999s")) {
+            assertThat(pattern, ItemDisplayStateUtil.exceedsFormatLimits(pattern), is(true));
+        }
+        for (String pattern : List.of("%100s", "%.100f", "%%101s", "%.1f %unit%", "%d %%", "%1$tY-%1$tm-%1$td", "%hsb%",
+                "MAP(x.map):%s", "100%")) {
+            assertThat(pattern, ItemDisplayStateUtil.exceedsFormatLimits(pattern), is(false));
+        }
+    }
+
+    @Test
+    public void exceedsFormatLimitsFindsMoreThanTwentyConversions() {
+        for (String pattern : List.of("%s".repeat(21), "%1$s".repeat(21), "%<s".repeat(21), "%%".repeat(21),
+                "%n".repeat(21), "%s".repeat(20) + "%unit%", "%s".repeat(20) + "%hsb%")) {
+            assertThat(pattern, ItemDisplayStateUtil.exceedsFormatLimits(pattern), is(true));
+        }
+        for (String pattern : List.of("%1$s".repeat(20), "%%".repeat(20), "%s".repeat(19) + "%unit%",
+                "%1$tA, %1$td.%1$tm.%1$tY %1$tH:%1$tM:%1$tS %1$tZ")) {
+            assertThat(pattern, ItemDisplayStateUtil.exceedsFormatLimits(pattern), is(false));
+        }
+    }
+
+    @Test
+    public void exceedsFormatLimitsFindsTooLongPatterns() {
+        assertThat(ItemDisplayStateUtil.exceedsFormatLimits("x".repeat(500)), is(false));
+        assertThat(ItemDisplayStateUtil.exceedsFormatLimits("x".repeat(501)), is(true));
+    }
+
+    @Test
+    public void formatStateDoesNotApplyTooLongPattern() {
+        // Formatter needs minutes for this pattern, as a zero can be a flag as well as a digit of the width
+        String pattern = "%" + "0".repeat(100_000);
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            assertThat(ItemDisplayStateUtil.formatState("item", pattern, List.of(), new StringType("ON"), zoneId),
+                    is("ON"));
+            assertThat(ItemDisplayStateUtil.formatState("item", "MAP(test.map):" + pattern, List.of(),
+                    new StringType("ON"), zoneId), is("ON"));
+        });
+        verifyNoInteractions(mapTransformationService);
+    }
+
+    @Test
+    public void formatStateAppliesTransformationWithLongFunction() throws Exception {
+        // only the format part is limited, as the function can be an inline script
+        String function = "|" + "x".repeat(5000);
+        when(mapTransformationService.transform(function, "ON")).thenReturn("On");
+        assertThat(ItemDisplayStateUtil.formatState("item", "MAP(" + function + "):%s", List.of(), new StringType("ON"),
+                zoneId), is("On"));
+    }
+
+    @Test
+    public void formatStateDoesNotApplyMoreThanTwentyConversions() {
+        State state = new StringType("value");
+        assertThat(ItemDisplayStateUtil.formatState("item", "%1$s".repeat(20), List.of(), state, zoneId),
+                is("value".repeat(20)));
+        assertThat(ItemDisplayStateUtil.formatState("item", "%1$s".repeat(21), List.of(), state, zoneId), is("value"));
+        assertThat(ItemDisplayStateUtil.formatState("item", "MAP(test.map):" + "%1$s".repeat(21), List.of(), state,
+                zoneId), is("value"));
+        verifyNoInteractions(mapTransformationService);
+    }
+
+    @Test
+    public void formatStateDoesNotLogTransformationPatternAboveTheLimits() {
+        setupInterceptedLogger(ItemDisplayStateUtil.class, LogLevel.WARN);
+        try {
+            assertThat(ItemDisplayStateUtil.formatState("item", "MAP(test.map):%999999999s", List.of(),
+                    new StringType("ON"), zoneId), is("ON"));
+            assertLogMessage(ItemDisplayStateUtil.class, LogLevel.WARN,
+                    "Unable to format the state of item item: its format pattern has more than 500 characters, more than 20 conversions or a width or precision above 100, displaying raw state");
+        } finally {
+            stopInterceptedLogger(ItemDisplayStateUtil.class);
+        }
+    }
+
+    @Test
+    public void formatStateDoesNotApplyHugeWidthToStateOptionLabel() {
+        State state = new StringType("ON");
+        String result = ItemDisplayStateUtil.formatState("item", "%999999999s", List.of(new StateOption("ON", "On")),
+                state, zoneId);
+        assertThat(result, is("ON"));
+    }
+
+    @Test
+    public void formatStateAppliesWidthAndPrecisionUpToTheLimit() {
+        assertThat(ItemDisplayStateUtil.formatState("item", "%100s", List.of(), new StringType("x"), zoneId),
+                is(" ".repeat(99) + "x"));
+        assertThat(ItemDisplayStateUtil.formatState("item", "%.100f", List.of(), new DecimalType(1.5), zoneId),
+                is(String.format("%.100f", new BigDecimal("1.5"))));
+        assertThat(ItemDisplayStateUtil.formatState("item", "%05.1f %%", List.of(), new DecimalType(1.25), zoneId),
+                is(String.format("%05.1f %%", new BigDecimal("1.25"))));
+        // the digits after an escaped percent sign are text, not a width
+        assertThat(ItemDisplayStateUtil.formatState("item", "%%5000s %s", List.of(), new StringType("x"), zoneId),
+                is("%5000s x"));
+    }
+
+    @Test
+    public void formatStateDoesNotTransformWithHugeWidth() throws Exception {
+        State state = new StringType("ON");
+        String result = ItemDisplayStateUtil.formatState("item", "MAP(test.map):%999999999s", List.of(), state, zoneId);
+        assertThat(result, is("ON"));
+        verifyNoInteractions(mapTransformationService);
+    }
+
+    @Test
+    public void transformStateThrowsOnHugeWidth() {
+        State state = new StringType("ON");
+        assertThrows(TransformationException.class,
+                () -> ItemDisplayStateUtil.transform("MAP", "test.map", "%999999999s", state, zoneId));
+        verifyNoInteractions(mapTransformationService);
     }
 }

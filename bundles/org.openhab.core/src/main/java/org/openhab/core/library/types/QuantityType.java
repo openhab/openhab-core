@@ -16,6 +16,7 @@ import static org.eclipse.jdt.annotation.DefaultLocation.*;
 
 import java.io.Serial;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.text.DecimalFormat;
 import java.text.NumberFormat;
 import java.text.ParsePosition;
@@ -486,14 +487,9 @@ public class QuantityType<T extends Quantity<T>> extends Number
         }
 
         boolean unitPlaceholder = pattern.contains(UnitUtils.UNIT_PLACEHOLDER);
-        final String formatPattern;
-
-        if (unitPlaceholder) {
-            String unitSymbol = getUnit().equals(Units.PERCENT) ? "%%" : getUnit().toString();
-            formatPattern = pattern.replace(UnitUtils.UNIT_PLACEHOLDER, unitSymbol);
-        } else {
-            formatPattern = pattern;
-        }
+        // The unit symbol is passed as an argument, as it can contain a percent sign: the symbol of one/100+5 is %+5,
+        // which would become a format of its own within the pattern.
+        final String formatPattern = pattern.replace(UnitUtils.UNIT_PLACEHOLDER, "%2$s");
 
         // The dimension could be a time value thus we want to support patterns to format.
         // Wile time is representing a duration (Scale.RELATIVE), formatting patterns mimic String format patterns for
@@ -579,7 +575,8 @@ public class QuantityType<T extends Quantity<T>> extends Number
         // order to have access to more conversion formats.
         BigDecimal bd = toBigDecimal();
         try {
-            return String.format(formatPattern, bd.toBigIntegerExact());
+            BigInteger bi = bd.toBigIntegerExact();
+            return unitPlaceholder ? String.format(formatPattern, bi, getUnit()) : String.format(formatPattern, bi);
         } catch (ArithmeticException ae) {
             // Could not convert to integer value without loss of
             // information. Fall through to default behavior.
@@ -589,7 +586,7 @@ public class QuantityType<T extends Quantity<T>> extends Number
             // integer. Fall through to default behavior.
         }
 
-        return String.format(formatPattern, bd);
+        return unitPlaceholder ? String.format(formatPattern, bd, getUnit()) : String.format(formatPattern, bd);
     }
 
     @Override
