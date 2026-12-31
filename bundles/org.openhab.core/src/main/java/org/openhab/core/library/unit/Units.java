@@ -207,7 +207,7 @@ public final class Units extends CustomUnits {
             new TransformedUnit<>("kn", tech.units.indriya.unit.Units.KILOMETRE_PER_HOUR,
                     MultiplyConverter.ofRational(BigInteger.valueOf(1852), BigInteger.valueOf(1000))));
     public static final Unit<Length> NAUTICAL_MILE = addUnit(
-            new TransformedUnit<>("nmi", tech.units.indriya.unit.Units.METRE,
+            new TransformedUnit<>("NM", tech.units.indriya.unit.Units.METRE,
                     MultiplyConverter.ofRational(BigInteger.valueOf(1852), BigInteger.ONE)));
     public static final Unit<SolidAngle> STERADIAN = addUnit(tech.units.indriya.unit.Units.STERADIAN);
     public static final Unit<RadiantExposure> WATT_HOUR_PER_SQUARE_METRE = addUnit(
@@ -329,6 +329,7 @@ public final class Units extends CustomUnits {
         SimpleUnitFormat.getInstance().label(MILLIMETRE_OF_MERCURY, MILLIMETRE_OF_MERCURY.getSymbol());
         SimpleUnitFormat.getInstance().label(MIRED, "MK⁻¹");
         SimpleUnitFormat.getInstance().label(NAUTICAL_MILE, NAUTICAL_MILE.getSymbol());
+        SimpleUnitFormat.getInstance().alias(NAUTICAL_MILE, "nmi");
         SimpleUnitFormat.getInstance().alias(MIRED, "mired");
         SimpleUnitFormat.getInstance().alias(MIRED, "mirek");
         SimpleUnitFormat.getInstance().label(PARTS_PER_BILLION, "ppb");

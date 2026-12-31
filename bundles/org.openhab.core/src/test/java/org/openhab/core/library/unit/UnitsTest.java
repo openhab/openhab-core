@@ -242,16 +242,21 @@ public class UnitsTest {
 
     @Test
     public void testNauticalMileUnitSymbol() {
-        assertThat(Units.NAUTICAL_MILE.getSymbol(), is("nmi"));
-        assertThat(Units.NAUTICAL_MILE.toString(), is("nmi"));
+        assertThat(Units.NAUTICAL_MILE.getSymbol(), is("NM"));
+        assertThat(Units.NAUTICAL_MILE.toString(), is("NM"));
     }
 
     @Test
     public void testNauticalMileParsing() {
-        QuantityType<?> distance = new QuantityType<>("16.7 nmi");
+        QuantityType<?> distance = new QuantityType<>("16.7 NM");
 
         assertThat(distance.getUnit(), is(Units.NAUTICAL_MILE));
         assertThat(distance.doubleValue(), is(closeTo(16.7, DEFAULT_ERROR)));
+
+        QuantityType<?> aliasDistance = new QuantityType<>("16.7 nmi");
+
+        assertThat(aliasDistance, is(distance));
+        assertThat(aliasDistance.toString(), is("16.7 NM"));
     }
 
     @Test
