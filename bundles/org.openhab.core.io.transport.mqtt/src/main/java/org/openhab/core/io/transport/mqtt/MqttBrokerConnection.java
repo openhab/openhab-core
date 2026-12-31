@@ -61,6 +61,7 @@ import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
  * @author Mark Herwege - Added flag for hostname validation
  * @author Mark Herwege - Added parameter for cleanSession/cleanStart
  * @author Mark Herwege - Added parameter for WebSocket path
+ * @author Cody Cutrer - Support message expiry on publishes
  */
 @NonNullByDefault
 public class MqttBrokerConnection {
@@ -912,6 +913,23 @@ public class MqttBrokerConnection {
      *         exceptionally on an error or with a result of false if no broker connection is established.
      */
     public CompletableFuture<Boolean> publish(String topic, byte[] payload, int qos, boolean retain) {
+        return publish(topic, payload, qos, retain, null);
+    }
+
+    /**
+     * Publish a message with an optional MQTT 5 Message Expiry Interval.
+     *
+     * @param topic the topic
+     * @param payload the message payload
+     * @param qos the quality of service
+     * @param retain whether to retain the message on the broker
+     * @param messageExpiryInterval expiry in seconds (0 to 4294967295), or null to omit the property.
+     *            Ignored on MQTT 3 connections.
+     * @return a future that completes with true on success, false if there is no connection,
+     *         or exceptionally on error
+     */
+    public CompletableFuture<Boolean> publish(String topic, byte[] payload, int qos, boolean retain,
+            @Nullable Long messageExpiryInterval) {
         final MqttAsyncClientWrapper client = this.client;
         if (client == null) {
             return CompletableFuture.completedFuture(false);
@@ -919,7 +937,7 @@ public class MqttBrokerConnection {
 
         // publish message asynchronously
         CompletableFuture<Boolean> future = new CompletableFuture<>();
-        client.publish(topic, payload, retain, qos).whenComplete((m, t) -> {
+        client.publish(topic, payload, retain, qos, messageExpiryInterval).whenComplete((m, t) -> {
             if (t == null) {
                 future.complete(true);
             } else {
