@@ -13,17 +13,26 @@
 package org.openhab.core.voice.text.conversation.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
+import java.util.List;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.events.Event;
+import org.openhab.core.voice.text.conversation.ConversationOwner;
 import org.openhab.core.voice.text.conversation.ConversationRole;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Test class for {@link ConversationEventFactory}.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Add tests for the owner
  */
 @NonNullByDefault
 public class ConversationEventFactoryTest {
@@ -152,5 +161,58 @@ public class ConversationEventFactoryTest {
         assertEquals(convId, ((ConversationMessagesRemovedEvent) deserialized).getConversationId());
         assertEquals(removedSinceMessagesId,
                 ((ConversationMessagesRemovedEvent) deserialized).getRemovedSinceMessagesId());
+    }
+
+    @Test
+    public void payloadNamesUserOwner() {
+        for (Event event : eventsOfAllTypes(ConversationOwner.user("alice"))) {
+            assertOwner("user:alice", event);
+        }
+    }
+
+    @Test
+    public void payloadMarksConversationOfClientsWithoutCredentials() {
+        for (Event event : eventsOfAllTypes(ConversationOwner.ANONYMOUS)) {
+            assertOwner("anonymous", event);
+        }
+    }
+
+    @Test
+    public void payloadWithoutOwner() {
+        List<Event> events = List.of(ConversationEventFactory.createConversationCreatedEvent("conv-1", null),
+                ConversationEventFactory.createConversationRemovedEvent("conv-1", null),
+                ConversationEventFactory.createConversationMessageAddedEvent("conv-1", 1, ConversationRole.USER,
+                        "Hello", null),
+                ConversationEventFactory.createConversationMessagesRemovedEvent("conv-1", 1, null));
+
+        for (Event event : events) {
+            assertOwner("none", event);
+        }
+        for (Event event : eventsOfAllTypes(null)) {
+            assertOwner("none", event);
+        }
+    }
+
+    /**
+     * Checks the owner in the payload, and that it is the only owner field and survives the event factory.
+     */
+    private void assertOwner(String owner, Event event) {
+        assertEquals(owner, payload(event).get("owner").getAsString(), event.getType());
+        assertFalse(payload(event).has("anonymous"), event.getType());
+        Event deserialized = factory.createEventByType(event.getType(), event.getTopic(), event.getPayload(),
+                event.getSource());
+        assertEquals(owner, payload(deserialized).get("owner").getAsString(), event.getType());
+    }
+
+    private static List<Event> eventsOfAllTypes(@Nullable ConversationOwner owner) {
+        return List.of(ConversationEventFactory.createConversationCreatedEvent("conv-1", owner, null),
+                ConversationEventFactory.createConversationRemovedEvent("conv-1", owner, null),
+                ConversationEventFactory.createConversationMessageAddedEvent("conv-1", owner, 1, ConversationRole.USER,
+                        "Hello", null),
+                ConversationEventFactory.createConversationMessagesRemovedEvent("conv-1", owner, 1, null));
+    }
+
+    private static JsonObject payload(Event event) {
+        return JsonParser.parseString(event.getPayload()).getAsJsonObject();
     }
 }

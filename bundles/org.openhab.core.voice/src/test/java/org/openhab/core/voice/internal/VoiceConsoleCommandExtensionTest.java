@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.audio.AudioManager;
+import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.io.console.Console;
@@ -60,7 +61,7 @@ public class VoiceConsoleCommandExtensionTest {
     public void setUp() {
         doReturn(storageMock).when(storageServiceMock).getStorage(eq(Conversation.class.getName()), any());
         ConversationManagerImpl conversationManager = new ConversationManagerImpl(storageServiceMock,
-                eventPublisherMock, Map.of());
+                eventPublisherMock, mock(UserRegistry.class), Map.of());
         extension = new VoiceConsoleCommandExtension(conversationManager, mock(VoiceManager.class),
                 mock(AudioManager.class), mock(LocaleProvider.class), mock(ItemRegistry.class),
                 mock(LLMToolRegistry.class), mock(ItemPermissionResolver.class));
@@ -69,12 +70,13 @@ public class VoiceConsoleCommandExtensionTest {
     @ParameterizedTest
     @ValueSource(strings = { "kitchen.panel", "kitchen panel", "kitchen/panel" })
     public void conversationRemoveRemovesStoredConversationWithInvalidId(String id) {
-        when(storageMock.get(id)).thenReturn(new PersistedConversationDTO(id, Instant.now(), Instant.now(),
-                new ArrayList<>(List.of(new PersistedMessageDTO(1, ConversationRole.USER, "Hello")))));
+        // stored before conversations had owners, and moved to the key of the clients without credentials on activation
+        when(storageMock.get("anonymous:" + id)).thenReturn(new PersistedConversationDTO(id, "anonymous", Instant.now(),
+                Instant.now(), new ArrayList<>(List.of(new PersistedMessageDTO(1, ConversationRole.USER, "Hello")))));
 
-        extension.execute(new String[] { "conversationremove", id }, consoleMock);
+        extension.execute(new String[] { "conversationremove", "--owner", "anonymous", id }, consoleMock);
 
-        verify(storageMock).remove(id);
+        verify(storageMock).remove("anonymous:" + id);
         verify(storageMock, never()).put(anyString(), any());
         verify(eventPublisherMock).post(any(ConversationRemovedEvent.class));
         verifyNoInteractions(consoleMock);

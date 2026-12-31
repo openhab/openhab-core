@@ -19,6 +19,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.events.AbstractEventFactory;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventFactory;
+import org.openhab.core.voice.text.conversation.ConversationOwner;
 import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.osgi.service.component.annotations.Component;
 
@@ -27,6 +28,7 @@ import org.osgi.service.component.annotations.Component;
  *
  * @author Miguel Álvarez Díez - Initial contribution
  * @author Florian Hotze - Differentiate between created, removed, message added and messages removed events
+ * @author Dan Cunningham - Add the owner of the conversation
  */
 @Component(immediate = true, service = EventFactory.class)
 @NonNullByDefault
@@ -47,9 +49,9 @@ public class ConversationEventFactory extends AbstractEventFactory {
     @Override
     protected Event createEventByType(String eventType, String topic, String payload, @Nullable String source) {
         if (ConversationCreatedEvent.TYPE.equals(eventType)) {
-            return createConversationCreatedEvent(topic, payload, source);
+            return createConversationCreatedEventFromPayload(topic, payload, source);
         } else if (ConversationRemovedEvent.TYPE.equals(eventType)) {
-            return createConversationRemovedEvent(topic, payload, source);
+            return createConversationRemovedEventFromPayload(topic, payload, source);
         } else if (ConversationMessageAddedEvent.TYPE.equals(eventType)) {
             return createConversationMessageAddedEvent(topic, payload, source);
         } else if (ConversationMessagesRemovedEvent.TYPE.equals(eventType)) {
@@ -59,13 +61,13 @@ public class ConversationEventFactory extends AbstractEventFactory {
         throw new IllegalArgumentException("The event type '" + eventType + "' is not supported by this factory.");
     }
 
-    private Event createConversationCreatedEvent(String topic, String payload, @Nullable String source) {
+    private Event createConversationCreatedEventFromPayload(String topic, String payload, @Nullable String source) {
         ConversationEvent.ConversationDTO conversationDTO = deserializePayload(payload,
                 ConversationEvent.ConversationDTO.class);
         return new ConversationCreatedEvent(topic, payload, source, conversationDTO.conversationId);
     }
 
-    private Event createConversationRemovedEvent(String topic, String payload, @Nullable String source) {
+    private Event createConversationRemovedEventFromPayload(String topic, String payload, @Nullable String source) {
         ConversationEvent.ConversationDTO conversationDTO = deserializePayload(payload,
                 ConversationEvent.ConversationDTO.class);
         return new ConversationRemovedEvent(topic, payload, source, conversationDTO.conversationId);
@@ -89,32 +91,100 @@ public class ConversationEventFactory extends AbstractEventFactory {
         return template.replace("{id}", id);
     }
 
+    private static String serializePayload(ConversationEvent.ConversationDTO dto, @Nullable ConversationOwner owner) {
+        dto.owner = ConversationOwner.format(owner);
+        return serializePayload(dto);
+    }
+
     public static ConversationCreatedEvent createConversationCreatedEvent(String conversationId,
             @Nullable String source) {
-        String payload = serializePayload(new ConversationEvent.ConversationDTO().withConversationId(conversationId));
+        return createConversationCreatedEvent(conversationId, null, source);
+    }
+
+    /**
+     * Creates a conversation created event.
+     *
+     * @param conversationId the unique ID of the conversation
+     * @param owner the owner of the conversation, or null if it belongs to no one
+     * @param source the source of the event
+     * @return the event
+     * @since 5.3.1
+     */
+    public static ConversationCreatedEvent createConversationCreatedEvent(String conversationId,
+            @Nullable ConversationOwner owner, @Nullable String source) {
+        String payload = serializePayload(new ConversationEvent.ConversationDTO().withConversationId(conversationId),
+                owner);
         return new ConversationCreatedEvent(buildTopic(CONVERSATION_ADDED_TOPIC, conversationId), payload, source,
                 conversationId);
     }
 
     public static ConversationRemovedEvent createConversationRemovedEvent(String conversationId,
             @Nullable String source) {
-        String payload = serializePayload(new ConversationEvent.ConversationDTO().withConversationId(conversationId));
+        return createConversationRemovedEvent(conversationId, null, source);
+    }
+
+    /**
+     * Creates a conversation removed event.
+     *
+     * @param conversationId the unique ID of the conversation
+     * @param owner the owner of the conversation, or null if it belongs to no one
+     * @param source the source of the event
+     * @return the event
+     * @since 5.3.1
+     */
+    public static ConversationRemovedEvent createConversationRemovedEvent(String conversationId,
+            @Nullable ConversationOwner owner, @Nullable String source) {
+        String payload = serializePayload(new ConversationEvent.ConversationDTO().withConversationId(conversationId),
+                owner);
         return new ConversationRemovedEvent(buildTopic(CONVERSATION_REMOVED_TOPIC, conversationId), payload, source,
                 conversationId);
     }
 
     public static ConversationMessageAddedEvent createConversationMessageAddedEvent(String conversationId,
             int messageId, ConversationRole role, String text, @Nullable String source) {
+        return createConversationMessageAddedEvent(conversationId, null, messageId, role, text, source);
+    }
+
+    /**
+     * Creates a conversation message added event.
+     *
+     * @param conversationId the unique ID of the conversation
+     * @param owner the owner of the conversation, or null if it belongs to no one
+     * @param messageId the ID of the message
+     * @param role the role that authored the message
+     * @param text the content of the message
+     * @param source the source of the event
+     * @return the event
+     * @since 5.3.1
+     */
+    public static ConversationMessageAddedEvent createConversationMessageAddedEvent(String conversationId,
+            @Nullable ConversationOwner owner, int messageId, ConversationRole role, String text,
+            @Nullable String source) {
         String payload = serializePayload(new ConversationMessageAddedEvent.ConversationMessageAddedDTO()
-                .withConversationId(conversationId).withId(messageId).withParticipant(role).withText(text));
+                .withConversationId(conversationId).withId(messageId).withParticipant(role).withText(text), owner);
         return new ConversationMessageAddedEvent(buildTopic(CONVERSATION_MESSAGE_ADDED_TOPIC, conversationId), payload,
                 source, conversationId, messageId, role, text);
     }
 
     public static ConversationMessagesRemovedEvent createConversationMessagesRemovedEvent(String conversationId,
             int removedSinceMessagesId, @Nullable String source) {
+        return createConversationMessagesRemovedEvent(conversationId, null, removedSinceMessagesId, source);
+    }
+
+    /**
+     * Creates a conversation messages removed event.
+     *
+     * @param conversationId the unique ID of the conversation
+     * @param owner the owner of the conversation, or null if it belongs to no one
+     * @param removedSinceMessagesId the ID of the first removed message
+     * @param source the source of the event
+     * @return the event
+     * @since 5.3.1
+     */
+    public static ConversationMessagesRemovedEvent createConversationMessagesRemovedEvent(String conversationId,
+            @Nullable ConversationOwner owner, int removedSinceMessagesId, @Nullable String source) {
         String payload = serializePayload(new ConversationMessagesRemovedEvent.ConversationMessagesRemovedDTO()
-                .withConversationId(conversationId).withRemovedSinceMessagesId(removedSinceMessagesId));
+                .withConversationId(conversationId).withRemovedSinceMessagesId(removedSinceMessagesId), owner);
         return new ConversationMessagesRemovedEvent(buildTopic(CONVERSATION_MESSAGES_REMOVED_TOPIC, conversationId),
                 payload, source, conversationId, removedSinceMessagesId);
     }

@@ -163,7 +163,7 @@ public class SseUtilTest {
         String topicFilter = "*".repeat(32) + "-, openhab/items/*/state";
         assertThat(SseUtil.isValidTopicFilter(topicFilter), is(true));
 
-        SseSinkTopicInfo info = new SseSinkTopicInfo(topicFilter, false);
+        SseSinkTopicInfo info = new SseSinkTopicInfo(topicFilter, false, null);
         assertTimeoutPreemptively(TIMEOUT, () -> {
             assertThat(SseSinkTopicInfo.matchesTopic("openhab/items/Kitchen_Light/state").test(info), is(true));
             assertThat(SseSinkTopicInfo.matchesTopic("openhab/items/Kitchen_Light/statechanged").test(info), is(false));

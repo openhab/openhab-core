@@ -14,6 +14,7 @@ package org.openhab.core.io.rest.voice.internal;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.voice.text.conversation.Conversation;
+import org.openhab.core.voice.text.conversation.ConversationOwner;
 
 /**
  * Mapper class that maps {@link Conversation} instances to their respective DTOs.
@@ -31,8 +32,8 @@ public class ConversationMapper {
      * @return the corresponding DTO
      */
     public static ConversationDTO map(Conversation conversation) {
-        return new ConversationDTO(conversation.getId(), conversation.getCreated(), conversation.getLastUpdated(),
-                conversation.getMessages().stream()
+        return new ConversationDTO(conversation.getId(), ConversationOwner.format(conversation.getOwner()),
+                conversation.getCreated(), conversation.getLastUpdated(), conversation.getMessages().stream()
                         .map(m -> new ConversationDTO.MessageDTO(m.id(), m.role(), m.content())).toList());
     }
 
@@ -44,6 +45,7 @@ public class ConversationMapper {
      * @return the corresponding DTO
      */
     public static ConversationInfoDTO mapInfo(Conversation conversation) {
-        return new ConversationInfoDTO(conversation.getId(), conversation.getCreated(), conversation.getLastUpdated());
+        return new ConversationInfoDTO(conversation.getId(), ConversationOwner.format(conversation.getOwner()),
+                conversation.getCreated(), conversation.getLastUpdated());
     }
 }

@@ -12,6 +12,8 @@
  */
 package org.openhab.core.io.rest.voice.internal;
 
+import java.security.Principal;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -35,6 +37,7 @@ import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
+import org.openhab.core.voice.text.conversation.ConversationOwner;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
@@ -66,10 +69,12 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
+import jakarta.ws.rs.core.SecurityContext;
 
 /**
  * This class acts as a REST resource for voice features.
@@ -78,6 +83,7 @@ import jakarta.ws.rs.core.Response.Status;
  * @author Laurent Garnier - add TTS feature to the REST API
  * @author Markus Rathgeb - Migrated to JAX-RS Whiteboard Specification
  * @author Wouter Born - Migrated to OpenAPI annotations
+ * @author Dan Cunningham - Conversations of their owner
  */
 @Component
 @JakartarsResource
@@ -92,6 +98,12 @@ public class VoiceResource implements RESTResource {
 
     /** The URI path to this resource */
     public static final String PATH_VOICE = "voice";
+
+    static final String OWNER_VALUES_DESCRIPTION = "Owner of the conversation: 'anonymous' for clients without credentials, 'user:' followed by a user name, or 'none' for rules, the console and dialogs";
+
+    static final String OWNER_DESCRIPTION = OWNER_VALUES_DESCRIPTION + ". "
+            + "Defaults to the caller: the signed-in user, or 'anonymous' for clients without credentials. "
+            + "Every caller may choose 'anonymous' and its own user; only administrators may choose other users and 'none'.";
 
     private final LocaleService localeService;
     private final AudioManager audioManager;
@@ -116,11 +128,14 @@ public class VoiceResource implements RESTResource {
     @GET
     @Path("/conversations")
     @Produces(MediaType.APPLICATION_JSON)
-    @Operation(operationId = "listConversations", summary = "Get the metadata of all conversations.", responses = {
+    @Operation(operationId = "listConversations", summary = "Get the metadata of the caller's conversations and those of clients without credentials, or of all conversations for administrators.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = ConversationInfoDTO.class)))) })
-    public Response listConversations() {
+    public Response listConversations(@Context SecurityContext securityContext) {
         List<ConversationInfoDTO> dtos = conversationManager.getConversations().stream()
-                .sorted(java.util.Comparator.comparing(Conversation::getId)).map(ConversationMapper::mapInfo).toList();
+                .filter(conversation -> maySee(securityContext, conversation.getOwner()))
+                .sorted(Comparator.comparing(Conversation::getId)
+                        .thenComparing(conversation -> ConversationOwner.format(conversation.getOwner())))
+                .map(ConversationMapper::mapInfo).toList();
         return Response.ok(dtos).build();
     }
 
@@ -129,9 +144,16 @@ public class VoiceResource implements RESTResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "getConversationById", summary = "Get a conversation.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = ConversationDTO.class))),
-            @ApiResponse(responseCode = "404", description = "Conversation not found") })
-    public Response getConversation(@PathParam("id") @Parameter(description = "conversation id") String id) {
-        Conversation conversation = conversationManager.getConversation(id, false);
+            @ApiResponse(responseCode = "400", description = "Invalid owner"),
+            @ApiResponse(responseCode = "404", description = "Conversation not found, or the caller may not see the conversations of the owner") })
+    public Response getConversation(@Context SecurityContext securityContext,
+            @PathParam("id") @Parameter(description = "conversation id") String id,
+            @QueryParam("owner") @Parameter(description = OWNER_DESCRIPTION) @Nullable String owner) {
+        OwnerChoice choice = chooseOwner(securityContext, owner, "No conversation found");
+        if (choice.error() instanceof Response error) {
+            return error;
+        }
+        Conversation conversation = conversationManager.getConversation(id, choice.owner(), false);
         if (conversation == null) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "No conversation found");
         }
@@ -142,19 +164,26 @@ public class VoiceResource implements RESTResource {
     @Path("/conversations/{id: " + ConversationManager.CONVERSATION_ID_REGEX + "}")
     @Operation(operationId = "deleteConversationById", summary = "Deletes a full conversation or its messages since a given message id.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
-            @ApiResponse(responseCode = "404", description = "Conversation or message not found") })
-    public Response deleteConversation(@PathParam("id") @Parameter(description = "conversation id") String id,
-            @QueryParam("messageId") @Parameter(description = "Optional message ID") @Nullable Integer messageID) {
-        Conversation conversation = conversationManager.getConversation(id, false);
-        if (conversation == null) {
-            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "Conversation not found");
+            @ApiResponse(responseCode = "400", description = "Invalid owner"),
+            @ApiResponse(responseCode = "404", description = "Conversation or message not found, or the caller may not see the conversations of the owner") })
+    public Response deleteConversation(@Context SecurityContext securityContext,
+            @PathParam("id") @Parameter(description = "conversation id") String id,
+            @QueryParam("messageId") @Parameter(description = "Optional message ID") @Nullable Integer messageID,
+            @QueryParam("owner") @Parameter(description = OWNER_DESCRIPTION) @Nullable String owner) {
+        OwnerChoice choice = chooseOwner(securityContext, owner, "Conversation not found");
+        if (choice.error() instanceof Response error) {
+            return error;
         }
         if (messageID != null) {
+            Conversation conversation = conversationManager.getConversation(id, choice.owner(), false);
+            if (conversation == null) {
+                return JSONResponse.createErrorResponse(Status.NOT_FOUND, "Conversation not found");
+            }
             if (!conversation.removeSinceMessage(messageID)) {
                 return JSONResponse.createErrorResponse(Status.NOT_FOUND, "Message not found");
             }
-        } else {
-            conversationManager.removeConversation(id);
+        } else if (!conversationManager.removeConversation(id, choice.owner())) {
+            return JSONResponse.createErrorResponse(Status.NOT_FOUND, "Conversation not found");
         }
         return Response.ok().build();
     }
@@ -197,13 +226,14 @@ public class VoiceResource implements RESTResource {
     @Produces(MediaType.TEXT_PLAIN)
     @Operation(operationId = "interpretText", summary = "Sends a text to a given human language interpreter(s).", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = String.class))),
-            @ApiResponse(responseCode = "404", description = "No human language interpreter was found."),
-            @ApiResponse(responseCode = "400", description = "Invalid conversation id or interpretation exception occurs") })
-    public Response interpret(
+            @ApiResponse(responseCode = "404", description = "No human language interpreter was found, or the caller may not use the conversations of the owner."),
+            @ApiResponse(responseCode = "400", description = "Invalid conversation id or owner, or interpretation exception occurs") })
+    public Response interpret(@Context SecurityContext securityContext,
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
             @QueryParam("conversation") @Parameter(description = "Conversation id, if not blank it must match "
                     + ConversationManager.CONVERSATION_ID_REGEX
                     + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
+            @QueryParam("owner") @Parameter(description = OWNER_DESCRIPTION) @Nullable String owner,
             @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text,
@@ -211,10 +241,14 @@ public class VoiceResource implements RESTResource {
         if (voiceManager.getHLIsByIds(ids).isEmpty()) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "No interpreter found");
         }
+        OwnerChoice choice = chooseOwner(securityContext, owner, "Conversation not found");
+        if (choice.error() instanceof Response error) {
+            return error;
+        }
 
         final Locale locale = localeService.getLocale(language);
         InterpretationArguments args = new InterpretationArguments(ids, Objects.requireNonNullElse(conversationId, ""),
-                llmToolIds == null ? "*" : String.join(",", llmToolIds), locationItem, locale);
+                llmToolIds == null ? "*" : String.join(",", llmToolIds), locationItem, locale, choice.owner());
         try {
             String answer = voiceManager.interpret(text, args);
             return Response.ok(answer, MediaType.TEXT_PLAIN).build();
@@ -229,13 +263,14 @@ public class VoiceResource implements RESTResource {
     @Produces(MediaType.TEXT_PLAIN)
     @Operation(operationId = "interpretTextByDefaultInterpreter", summary = "Sends a text to the default human language interpreter(s).", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = String.class))),
-            @ApiResponse(responseCode = "404", description = "No human language interpreter was found."),
-            @ApiResponse(responseCode = "400", description = "Invalid conversation id or interpretation exception occurs") })
-    public Response interpret(
+            @ApiResponse(responseCode = "404", description = "No human language interpreter was found, or the caller may not use the conversations of the owner."),
+            @ApiResponse(responseCode = "400", description = "Invalid conversation id or owner, or interpretation exception occurs") })
+    public Response interpret(@Context SecurityContext securityContext,
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
             @QueryParam("conversation") @Parameter(description = "Conversation id, if not blank it must match "
                     + ConversationManager.CONVERSATION_ID_REGEX
                     + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
+            @QueryParam("owner") @Parameter(description = OWNER_DESCRIPTION) @Nullable String owner,
             @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text) {
@@ -243,9 +278,13 @@ public class VoiceResource implements RESTResource {
         if (voiceManager.getDefaultHLIs().isEmpty()) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "No interpreter found");
         }
+        OwnerChoice choice = chooseOwner(securityContext, owner, "Conversation not found");
+        if (choice.error() instanceof Response error) {
+            return error;
+        }
 
         InterpretationArguments args = new InterpretationArguments("", Objects.requireNonNullElse(conversationId, ""),
-                llmToolIds == null ? "*" : String.join(",", llmToolIds), locationItem, locale);
+                llmToolIds == null ? "*" : String.join(",", llmToolIds), locationItem, locale, choice.owner());
         try {
             String answer = voiceManager.interpret(text, args);
             return Response.ok(answer, MediaType.TEXT_PLAIN).build();
@@ -260,9 +299,9 @@ public class VoiceResource implements RESTResource {
     @Produces(MediaType.TEXT_PLAIN)
     @Operation(operationId = "interpretJson", summary = "Sends a text to human language interpreter(s).", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = String.class))),
-            @ApiResponse(responseCode = "400", description = "Invalid request, invalid conversation id or interpretation exception occurs"),
-            @ApiResponse(responseCode = "404", description = "No human language interpreter was found.") })
-    public Response interpret(
+            @ApiResponse(responseCode = "400", description = "Invalid request, invalid conversation id or owner, or interpretation exception occurs"),
+            @ApiResponse(responseCode = "404", description = "No human language interpreter was found, or the caller may not use the conversations of the owner.") })
+    public Response interpret(@Context SecurityContext securityContext,
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
             @Parameter(description = "interpretation request", required = true) @Nullable InterpretationRequestDTO request) {
         String text = request != null ? request.text() : null;
@@ -285,6 +324,10 @@ public class VoiceResource implements RESTResource {
             }
             hliIds = String.join(",", interpreters);
         }
+        OwnerChoice choice = chooseOwner(securityContext, request.conversationOwner(), "Conversation not found");
+        if (choice.error() instanceof Response error) {
+            return error;
+        }
 
         final Locale locale = localeService.getLocale(language);
         List<String> llmTools = request.llmTools() != null
@@ -293,7 +336,7 @@ public class VoiceResource implements RESTResource {
         InterpretationArguments args = new InterpretationArguments(hliIds,
                 Objects.requireNonNullElse(request.conversationId(), ""),
                 llmTools == null || llmTools.isEmpty() ? "*" : String.join(",", llmTools), request.locationItem(),
-                locale);
+                locale, choice.owner());
         try {
             String answer = voiceManager.interpret(text, args);
             return Response.ok(answer, MediaType.TEXT_PLAIN).build();
@@ -534,5 +577,47 @@ public class VoiceResource implements RESTResource {
 
     private @Nullable Voice getVoice(String id) {
         return voiceManager.getAllVoices().stream().filter(voice -> voice.getUID().equals(id)).findAny().orElse(null);
+    }
+
+    /**
+     * The owner whose conversation a request uses, or the response if the caller may not use the owner it chose.
+     */
+    private record OwnerChoice(@Nullable ConversationOwner owner, @Nullable Response error) {
+    }
+
+    /**
+     * Chooses the owner whose conversation a request uses: the given one, or the caller if none is given. A caller
+     * that may not see the conversations of the given owner gets the same response as for a missing conversation.
+     */
+    private static OwnerChoice chooseOwner(SecurityContext securityContext, @Nullable String owner,
+            String notFoundMessage) {
+        if (owner == null) {
+            return new OwnerChoice(getCaller(securityContext), null);
+        }
+        ConversationOwner conversationOwner;
+        try {
+            conversationOwner = ConversationOwner.parse(owner);
+        } catch (IllegalArgumentException e) {
+            return new OwnerChoice(null, JSONResponse.createErrorResponse(Status.BAD_REQUEST, e.getMessage()));
+        }
+        if (!maySee(securityContext, conversationOwner)) {
+            return new OwnerChoice(null, JSONResponse.createErrorResponse(Status.NOT_FOUND, notFoundMessage));
+        }
+        return new OwnerChoice(conversationOwner, null);
+    }
+
+    /**
+     * Every caller may see the conversations of clients without credentials, as they belong to no single person, and
+     * its own. Only administrators may see the conversations of other users and those without an owner, which belong
+     * to rules, the console and dialog registrations.
+     */
+    private static boolean maySee(SecurityContext securityContext, @Nullable ConversationOwner owner) {
+        return securityContext.isUserInRole(Role.ADMIN)
+                || owner != null && (owner.anonymous() || owner.equals(getCaller(securityContext)));
+    }
+
+    private static ConversationOwner getCaller(SecurityContext securityContext) {
+        Principal principal = securityContext.getUserPrincipal();
+        return principal != null ? ConversationOwner.user(principal.getName()) : ConversationOwner.ANONYMOUS;
     }
 }

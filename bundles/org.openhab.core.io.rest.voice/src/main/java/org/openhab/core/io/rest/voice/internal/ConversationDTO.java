@@ -28,7 +28,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
  */
 @Schema(name = "Conversation")
 @NonNullByDefault
-public record ConversationDTO(String id, Instant created, Instant lastUpdated, List<MessageDTO> messages) {
+public record ConversationDTO(String id, @Schema(description = VoiceResource.OWNER_VALUES_DESCRIPTION) String owner,
+        Instant created, Instant lastUpdated, List<MessageDTO> messages) {
     @Schema(name = "Message")
     public record MessageDTO(int id, ConversationRole role, String content) {
     }

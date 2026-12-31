@@ -16,13 +16,22 @@ import java.util.Locale;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.voice.text.conversation.ConversationOwner;
 
 /**
  * Arguments for {@link org.openhab.core.voice.VoiceManager} interpretation.
  *
+ * @param owner the owner whose conversation with the given ID is used, or null for the conversations of callers that
+ *            act for no user, such as rules. Since 5.3.1.
  * @author Miguel Álvarez Díez - Initial contribution
+ * @author Dan Cunningham - Add owner
  */
 @NonNullByDefault
 public record InterpretationArguments(String hliIdList, String conversationId, String toolIdList,
-        @Nullable String locationItem, @Nullable Locale locale) {
+        @Nullable String locationItem, @Nullable Locale locale, @Nullable ConversationOwner owner) {
+
+    public InterpretationArguments(String hliIdList, String conversationId, String toolIdList,
+            @Nullable String locationItem, @Nullable Locale locale) {
+        this(hliIdList, conversationId, toolIdList, locationItem, locale, null);
+    }
 }
