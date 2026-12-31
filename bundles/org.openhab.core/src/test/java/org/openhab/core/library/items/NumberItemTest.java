@@ -12,6 +12,7 @@
  */
 package org.openhab.core.library.items;
 
+import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -340,6 +341,29 @@ public class NumberItemTest {
         // an incompatible unit is rejected, as NumberItem.setState rejects it
         assertThat(item.toAcceptedState(new QuantityType<>("5 m")), is(nullValue()));
         assertThat(item.toAcceptedState(OnOffType.ON), is(nullValue()));
+    }
+
+    @Test
+    public void testToAcceptedStateRejectsADecimalBeyondTheDoubleRange() {
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
+
+        // the double value is infinite and cannot be a quantity, so it is rejected instead of throwing
+        assertThat(item.toAcceptedState(new DecimalType("1e309")), is(nullValue()));
+        assertThat(item.toAcceptedState(new DecimalType("-1e309")), is(nullValue()));
+        // a large finite double still converts
+        State converted = item.toAcceptedState(new DecimalType("1e308"));
+        assertThat(converted, is(instanceOf(QuantityType.class)));
+        assertThat(((QuantityType<?>) Objects.requireNonNull(converted)).doubleValue(), is(1e308));
+    }
+
+    @Test
+    public void testSetStateRejectsADecimalBeyondTheDoubleRange() {
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
+        item.setState(new DecimalType(20));
+
+        item.setState(new DecimalType("1e309"));
+
+        assertThat(item.getState(), is(new QuantityType<>("20 °C")));
     }
 
     private Metadata getUnitMetadata(Unit<?> unit) {
