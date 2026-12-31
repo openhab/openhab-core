@@ -261,6 +261,11 @@
 		<bundle>mvn:org.eclipse.kura/org.eclipse.soda.dk.comm.x86_64/1.2.201</bundle>
 	</feature>
 
+	<feature name="openhab.tp-serial-jserialcomm" version="${project.version}">
+		<capability>openhab.tp;feature=serial;impl=jserialcomm</capability>
+		<bundle>mvn:com.fazecast/jSerialComm/2.11.4</bundle>
+	</feature>
+
 	<feature name="openhab.tp-serial-rxtx" version="${project.version}">
 		<capability>openhab.tp;feature=serial;impl=rxtx</capability>
 		<bundle>mvn:com.neuronrobotics/nrjavaserial/5.2.1.OH2</bundle>

@@ -301,6 +301,16 @@
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.transport.serial.javacomm/${project.version}</bundle>
 	</feature>
 
+	<feature name="openhab-core-io-transport-serial-jserialcomm" version="${project.version}">
+		<feature>openhab-core-base</feature>
+
+		<requirement>openhab.tp;filter:="(&amp;(feature=serial)(impl=jserialcomm))"</requirement>
+		<feature dependency="true">openhab.tp-serial-jserialcomm</feature>
+
+		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.transport.serial/${project.version}</bundle>
+		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.transport.serial.jserialcomm/${project.version}</bundle>
+	</feature>
+
 	<feature name="openhab-core-io-transport-upnp" version="${project.version}">
 		<feature>openhab-core-base</feature>
 
