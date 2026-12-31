@@ -1274,8 +1274,9 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
     }
 
     /**
-     * Records that the given one-shot rule is triggered. This is persisted before the rule is executed, so that the
-     * rule is not executed again if the execution is interrupted, e.g. because an action restarts the system.
+     * Records that the given one-shot rule is triggered. This is stored before the rule is executed, so that it is not
+     * executed again if the execution is interrupted, e.g. because an action restarts the system. The storage might
+     * write to disk with a delay, so this is not guaranteed if the system terminates abnormally.
      *
      * @return false if the rule must not be executed, because it has been triggered already or has been replaced since
      *         the execution was requested
@@ -1373,8 +1374,8 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
     /**
      * Handles a one-shot rule that has been activated although its point in time has passed already. If the rule was
      * triggered before, but not removed, it is removed now. If it was not triggered, it is triggered now if it is
-     * overdue for no longer than {@link #ONE_SHOT_GRACE_PERIOD}. Otherwise it is removed, unless another trigger can
-     * still fire.
+     * overdue for no longer than {@link #ONE_SHOT_GRACE_PERIOD}. Otherwise it is kept without being triggered, so that
+     * it can be rescheduled or removed manually.
      *
      * @param wrappedRule the activated rule to check
      */
@@ -1390,15 +1391,12 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             }
             Instant now = Instant.now();
             InstantTriggerHandler latest = null;
-            boolean canStillFire = false;
             for (WrappedTrigger trigger : wrappedRule.getTriggers()) {
                 if (trigger.getModuleHandler() instanceof InstantTriggerHandler handler
                         && !handler.getInstant().isAfter(now)) {
                     if (latest == null || handler.getInstant().isAfter(latest.getInstant())) {
                         latest = handler;
                     }
-                } else {
-                    canStillFire = true;
                 }
             }
             if (latest == null) {
@@ -1406,11 +1404,9 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             }
             if (!latest.getInstant().isBefore(now.minus(ONE_SHOT_GRACE_PERIOD))) {
                 latest.run();
-            } else if (!canStillFire) {
-                logger.info("Removing one-shot rule '{}' without executing it, because it was missed at {}",
-                        rule.getUID(), latest.getInstant());
-                consumeOneShot(wrappedRule);
-                scheduleOneShotRemovalAfterExecution(rule.getUID());
+            } else {
+                logger.info("One-shot rule '{}' was missed at {} and is not triggered belatedly", rule.getUID(),
+                        latest.getInstant());
             }
         } catch (RuntimeException e) {
             // e.g. if the rule is disabled or removed at the same time

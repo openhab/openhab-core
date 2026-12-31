@@ -284,11 +284,11 @@ public class RuntimeRuleTest extends JavaOSGiTest {
     }
 
     @Test
-    public void addingMissedOneShotRuleSucceeds() {
+    public void addingOverdueOneShotRuleSucceeds() {
         for (int i = 0; i < 100; i++) {
             Configuration triggerConfig = new Configuration(
-                    Map.of(InstantTriggerHandler.CFG_DATE_TIME, Instant.now().minusSeconds(3600).toString()));
-            Rule rule = RuleBuilder.create("missedRule" + i)
+                    Map.of(InstantTriggerHandler.CFG_DATE_TIME, Instant.now().minusSeconds(1).toString()));
+            Rule rule = RuleBuilder.create("overdueRule" + i)
                     .withTriggers(ModuleBuilder.createTrigger().withId("InstantTrigger")
                             .withTypeUID(InstantTriggerHandler.MODULE_TYPE_ID).withConfiguration(triggerConfig).build())
                     .withConfiguration(new Configuration(Map.of(Rule.ONE_SHOT, true))).build();

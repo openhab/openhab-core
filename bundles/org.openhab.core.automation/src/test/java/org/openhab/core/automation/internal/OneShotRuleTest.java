@@ -207,6 +207,8 @@ public class OneShotRuleTest extends JavaTest {
             assertNull(rules.get(RULE_UID));
             assertNull(ruleEngine.getStatus(RULE_UID));
         });
+        // The status is cleared before the callback and the handlers of the rule are unregistered
+        assertDoesNotThrow(this::waitForPendingRemovals);
     }
 
     /**
@@ -365,12 +367,26 @@ public class OneShotRuleTest extends JavaTest {
     }
 
     @Test
-    public void longMissedRuleIsRemovedWithoutExecution() {
+    public void longMissedRuleIsKeptWithoutExecution() throws Exception {
+        Rule missed = rule(true, instantTrigger("trigger", in(Duration.ofHours(-1))));
+        addRule(missed);
+        startEngine();
+
+        assertNotRemoved();
+        // Only the manual run done by assertNotRemoved()
+        verify(actionHandler).execute(any());
+        assertFalse(ruleEngine.isOneShotConsumed(missed));
+    }
+
+    @Test
+    public void longMissedRuleCanBeRescheduled() {
         addRule(rule(true, instantTrigger("trigger", in(Duration.ofHours(-1)))));
         startEngine();
 
+        updateRule(rule(true, instantTrigger("trigger", in(Duration.ofSeconds(-1)))));
+
         waitForRemoval();
-        verify(actionHandler, never()).execute(any());
+        verify(actionHandler).execute(any());
     }
 
     @Test
@@ -384,12 +400,14 @@ public class OneShotRuleTest extends JavaTest {
     }
 
     @Test
-    public void longMissedRuleIsKeptIfOtherTriggerCanFire() throws Exception {
+    public void longMissedRuleCanBeTriggeredByOtherTrigger() {
         startEngine();
-        addRule(rule(true, instantTrigger("trigger", in(Duration.ofHours(-1))),
-                ModuleBuilder.createTrigger().withId("other").withTypeUID(OTHER_TRIGGER_TYPE).build()));
+        Runnable execution = addRuleAndTrigger(instantTrigger("trigger", in(Duration.ofHours(-1))));
 
-        assertNotRemoved();
+        execution.run();
+
+        waitForRemoval();
+        verify(actionHandler).execute(any());
     }
 
     @Test
@@ -397,7 +415,7 @@ public class OneShotRuleTest extends JavaTest {
         startEngine();
         addFutureRule(true);
         ruleEngine.setEnabled(RULE_UID, false);
-        Rule missed = rule(true, instantTrigger("trigger", in(Duration.ofHours(-1))));
+        Rule missed = rule(true, instantTrigger("trigger", in(Duration.ofMinutes(-1))));
         updateRule(missed);
 
         waitForPendingRemovals();
@@ -405,7 +423,7 @@ public class OneShotRuleTest extends JavaTest {
 
         ruleEngine.setEnabled(RULE_UID, true);
         waitForRemoval();
-        verify(actionHandler, never()).execute(any());
+        verify(actionHandler).execute(any());
     }
 
     @Test
