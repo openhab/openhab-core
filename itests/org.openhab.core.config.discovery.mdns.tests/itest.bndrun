@@ -15,7 +15,7 @@ Fragment-Host: org.openhab.core.config.discovery.mdns
 	si-units;version='[2.2.3,2.2.4)',\
 	si-quantity;version='[2.2.3,2.2.4)',\
 	org.osgi.util.function;version='[1.2.0,1.2.1)',\
-	javax.jmdns;version='[3.6.5,3.6.6)',\
+	javax.jmdns;version='[3.6.6,3.6.7)',\
 	org.apache.felix.configadmin;version='[1.10.0,1.10.1)',\
 	jakarta.servlet-api;version='[6.1.0,6.1.1)',\
 	org.osgi.service.component;version='[1.5.1,1.5.2)',\
@@ -23,6 +23,7 @@ Fragment-Host: org.openhab.core.config.discovery.mdns
 	net.bytebuddy.byte-buddy;version='[1.18.17,1.18.18)',\
 	net.bytebuddy.byte-buddy-agent;version='[1.18.17,1.18.18)',\
 	org.mockito.mockito-core;version='[5.25.0,5.25.1)',\
+	jakarta.servlet-api;version='[6.1.0,6.1.1)',\
 	javax.measure.unit-api;version='[2.2.0,2.2.1)',\
 	tech.units.indriya;version='[2.2.4,2.2.5)',\
 	uom-lib-common;version='[2.2.0,2.2.1)',\
