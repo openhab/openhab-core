@@ -33,6 +33,7 @@ import org.openhab.core.types.StateDescription;
  * Item instances are used for all stateful services and are especially important for the {@link ItemRegistry}.
  *
  * @author Kai Kreuzer - Initial contribution
+ * @author Michael Weger - Added toAcceptedState
  */
 @NonNullByDefault
 public interface Item extends Identifiable<String> {
@@ -109,6 +110,27 @@ public interface Item extends Identifiable<String> {
      * @return a list of data types that can be used to update the item state
      */
     List<Class<? extends State>> getAcceptedDataTypes();
+
+    /**
+     * Converts a state to the state this item would hold.
+     *
+     * <p>
+     * A state whose type is not one of {@link #getAcceptedDataTypes()} is rejected, the others are converted the way
+     * the item converts a state in {@code setState}, e.g. {@code ON} for a Dimmer item to {@code 100 %} and a quantity
+     * for a Number item to the item unit. A group item converts through its base item; a group item without base item
+     * accepts any state.
+     *
+     * <p>
+     * Unlike {@code setState}, the conversion does not use the current state of the item and has no side effect, so it
+     * can be used for a state that belongs to another time, such as a state stored with a timestamp by a persistence
+     * service. Converting an already converted state returns an equal state.
+     *
+     * @param state the state to convert
+     * @return the state this item would hold, or {@code null} if the item does not accept the state
+     */
+    default @Nullable State toAcceptedState(State state) {
+        return getAcceptedDataTypes().stream().anyMatch(type -> type.isInstance(state)) ? state : null;
+    }
 
     /**
      * <p>

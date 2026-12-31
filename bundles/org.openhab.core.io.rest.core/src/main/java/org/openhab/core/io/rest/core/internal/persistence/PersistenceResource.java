@@ -130,6 +130,7 @@ import jakarta.ws.rs.core.UriInfo;
  * @author Mark Herwege - Implement aliases
  * @author Mark Herwege - Make default strategy to be only a configuration suggestion
  * @author Martin Littkovsky - Do not report a missing store strategy when another configuration stores the items
+ * @author Michael Weger - Convert the stored state to the item state type
  */
 @Component
 @JakartarsResource
@@ -936,6 +937,13 @@ public class PersistenceResource implements RESTResource {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "State could not be parsed: " + value);
         }
 
+        // Convert it to the state the item would hold, so the service receives it as it does the item state
+        State itemState = item.toAcceptedState(state);
+        if (itemState == null) {
+            logger.warn("Can't persist Item {} with state '{}' that the Item does not accept.", itemName, value);
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "State is not accepted by the Item: " + value);
+        }
+
         ZonedDateTime dateTime = null;
         if (time != null && !time.isEmpty()) {
             dateTime = convertTime(time);
@@ -948,7 +956,7 @@ public class PersistenceResource implements RESTResource {
         ModifiablePersistenceService mService = (ModifiablePersistenceService) service;
         PersistenceServiceConfiguration config = persistenceServiceConfigurationRegistry.get(effectiveServiceId);
         String alias = config != null ? config.getAliases().get(itemName) : null;
-        mService.store(item, dateTime, state, alias);
+        mService.store(item, dateTime, itemState, alias);
 
         persistenceManager.handleExternalPersistenceDataChange(mService, item);
 

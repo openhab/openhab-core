@@ -18,6 +18,7 @@ import static org.hamcrest.collection.IsCollectionWithSize.hasSize;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 import java.io.ByteArrayOutputStream;
@@ -32,6 +33,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import javax.measure.quantity.Temperature;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,16 +45,19 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openhab.core.i18n.TimeZoneProvider;
+import org.openhab.core.i18n.UnitProvider;
 import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.io.rest.core.config.ConfigurationService;
 import org.openhab.core.io.rest.core.internal.persistence.PersistenceResource.PersistenceItemInfoDTO;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.SIUnits;
 import org.openhab.core.persistence.HistoricItem;
@@ -90,6 +96,7 @@ import jakarta.ws.rs.core.StreamingOutput;
  *
  * @author Stefan Triller - Initial contribution
  * @author Mark Herwege - Implement aliases
+ * @author Michael Weger - tests for the state conversion when storing
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -112,6 +119,7 @@ public class PersistenceResourceTest {
     private @Mock @NonNullByDefault({}) PersistenceServiceConfigurationRegistry persistenceServiceConfigurationRegistryMock;
     private @Mock @NonNullByDefault({}) ManagedPersistenceServiceConfigurationProvider managedPersistenceServiceConfigurationProviderMock;
     private @Mock @NonNullByDefault({}) TimeZoneProvider timeZoneProviderMock;
+    private @Mock @NonNullByDefault({}) UnitProvider unitProviderMock;
     private @Mock @NonNullByDefault({}) ConfigurationService configurationServiceMock;
     private @Mock @NonNullByDefault({}) PersistenceServiceConfiguration persistenceServiceConfigurationMock;
     private @Mock @NonNullByDefault({}) Item itemMock;
@@ -351,6 +359,35 @@ public class PersistenceResourceTest {
                 "0");
 
         verify(persistenceManagerMock).handleExternalPersistenceDataChange(eq(pServiceMock), eq(item));
+    }
+
+    @Test
+    public void testPutPersistenceItemDataConvertsTheState() throws ItemNotFoundException {
+        HttpHeaders headersMock = mock(HttpHeaders.class);
+        Item item = new DimmerItem(ITEM_NAME);
+        when(itemRegistryMock.getItem(ITEM_NAME)).thenReturn(item);
+
+        Response response = pResource.httpPutPersistenceItemData(headersMock, PERSISTENCE_SERVICE_ID, ITEM_NAME,
+                "2024-02-01T00:00:00.000Z", "ON");
+
+        assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+        // ON is stored as 100 %, as the item would hold it
+        verify(pServiceMock).store(eq(item), any(ZonedDateTime.class), eq(PercentType.HUNDRED), isNull());
+    }
+
+    @Test
+    public void testPutPersistenceItemDataRejectsNotAcceptedState() throws ItemNotFoundException {
+        HttpHeaders headersMock = mock(HttpHeaders.class);
+        // a Number:Temperature item does not accept a quantity of another dimension
+        when(unitProviderMock.getUnit(Temperature.class)).thenReturn(SIUnits.CELSIUS);
+        Item item = new NumberItem("Number:Temperature", ITEM_NAME, unitProviderMock);
+        when(itemRegistryMock.getItem(ITEM_NAME)).thenReturn(item);
+
+        Response response = pResource.httpPutPersistenceItemData(headersMock, PERSISTENCE_SERVICE_ID, ITEM_NAME,
+                "2024-02-01T00:00:00.000Z", "5 m");
+
+        assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+        verify(pServiceMock, never()).store(any(Item.class), any(ZonedDateTime.class), any(State.class), any());
     }
 
     @Test

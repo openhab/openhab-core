@@ -13,6 +13,7 @@
 package org.openhab.core.library.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
@@ -20,11 +21,14 @@ import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
+import org.openhab.core.library.types.StringType;
+import org.openhab.core.types.UnDefType;
 
 /**
  *
  * @author Simon Kaufmann - Initial contribution
  * @author Stefan Triller - test with on/off type
+ * @author Michael Weger - tests for toAcceptedState
  */
 @NonNullByDefault
 public class ColorItemTest {
@@ -71,5 +75,36 @@ public class ColorItemTest {
 
         item.setState(new PercentType(50));
         assertEquals(new HSBType(new DecimalType(75), new PercentType(75), new PercentType(50)), item.getState());
+    }
+
+    @Test
+    public void testToAcceptedStateConvertsToHSBType() {
+        ColorItem item = new ColorItem("test");
+        HSBType hsb = new HSBType(new DecimalType(75), new PercentType(75), new PercentType(75));
+
+        assertEquals(hsb, item.toAcceptedState(hsb));
+        assertEquals(new HSBType("0,0,100"), item.toAcceptedState(OnOffType.ON));
+        assertEquals(new HSBType("0,0,0"), item.toAcceptedState(OnOffType.OFF));
+        assertEquals(new HSBType("0,0,50"), item.toAcceptedState(new PercentType(50)));
+        assertEquals(UnDefType.UNDEF, item.toAcceptedState(UnDefType.UNDEF));
+    }
+
+    @Test
+    public void testToAcceptedStateIgnoresTheCurrentState() {
+        ColorItem item = new ColorItem("test");
+        item.setState(new HSBType(new DecimalType(75), new PercentType(75), new PercentType(75)));
+
+        // setState keeps the current hue and saturation, toAcceptedState must not, as the state belongs to another
+        // point in time
+        assertEquals(new HSBType("0,0,50"), item.toAcceptedState(new PercentType(50)));
+        assertEquals(new HSBType(new DecimalType(75), new PercentType(75), new PercentType(75)), item.getState());
+    }
+
+    @Test
+    public void testToAcceptedStateRejectsNotAcceptedState() {
+        ColorItem item = new ColorItem("test");
+
+        assertNull(item.toAcceptedState(new DecimalType(50)));
+        assertNull(item.toAcceptedState(new StringType("test")));
     }
 }

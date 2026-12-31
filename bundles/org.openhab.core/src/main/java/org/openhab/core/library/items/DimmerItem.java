@@ -32,6 +32,7 @@ import org.openhab.core.types.UnDefType;
  *
  * @author Kai Kreuzer - Initial contribution
  * @author Markus Rathgeb - Support more types for getStateAs
+ * @author Michael Weger - Moved the state conversion to toAcceptedState
  */
 @NonNullByDefault
 public class DimmerItem extends SwitchItem {
@@ -100,15 +101,19 @@ public class DimmerItem extends SwitchItem {
     }
 
     @Override
+    public @Nullable State toAcceptedState(State state) {
+        if (!isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
+            return null;
+        }
+        State convertedState = state.as(PercentType.class);
+        return convertedState != null ? convertedState : state;
+    }
+
+    @Override
     public void setState(State state, @Nullable String source) {
-        if (isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
-            // try conversion
-            State convertedState = state.as(PercentType.class);
-            if (convertedState != null) {
-                applyState(convertedState, source);
-            } else {
-                applyState(state, source);
-            }
+        State convertedState = toAcceptedState(state);
+        if (convertedState != null) {
+            applyState(convertedState, source);
         } else {
             logSetTypeError(state);
         }

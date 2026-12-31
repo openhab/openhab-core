@@ -48,6 +48,7 @@ import org.slf4j.LoggerFactory;
  * as a number.
  *
  * @author Kai Kreuzer - Initial contribution
+ * @author Michael Weger - Added toAcceptedState
  */
 @NonNullByDefault
 public class NumberItem extends GenericItem implements MetadataAwareItem {
@@ -177,15 +178,9 @@ public class NumberItem extends GenericItem implements MetadataAwareItem {
             } else {
                 // QuantityType update to a NumberItem with unit, convert to item unit (if possible)
                 Unit<?> stateUnit = quantityType.getUnit();
-                State convertedState = (stateUnit.isCompatible(unit) || stateUnit.inverse().isCompatible(unit))
+                return (stateUnit.isCompatible(unit) || stateUnit.inverse().isCompatible(unit))
                         ? quantityType.toInvertibleUnit(unit)
                         : null;
-                if (convertedState != null) {
-                    return convertedState;
-                } else {
-                    logger.warn("Failed to update item '{}' because '{}' could not be converted to the item unit '{}'",
-                            name, state, unit);
-                }
             }
         } else if (state instanceof DecimalType decimalType) {
             if (dimension == null) {
@@ -205,12 +200,20 @@ public class NumberItem extends GenericItem implements MetadataAwareItem {
             State internalState = getInternalState(state);
             if (internalState != null) {
                 applyState(internalState, source);
+            } else {
+                logger.warn("Failed to update item '{}' because '{}' could not be converted to the item unit '{}'",
+                        name, state, unit);
             }
         } else if (state instanceof UnDefType) {
             applyState(state, source);
         } else {
             logSetTypeError(state);
         }
+    }
+
+    @Override
+    public @Nullable State toAcceptedState(State state) {
+        return state instanceof UnDefType ? state : getInternalState(state);
     }
 
     @Override

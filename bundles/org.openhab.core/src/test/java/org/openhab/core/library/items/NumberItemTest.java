@@ -13,6 +13,7 @@
 package org.openhab.core.library.items;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -40,6 +41,7 @@ import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.events.ItemCommandEvent;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.MetricPrefix;
@@ -54,6 +56,7 @@ import org.openhab.core.types.util.UnitUtils;
 /**
  *
  * @author Stefan Triller - Initial contribution
+ * @author Michael Weger - tests for toAcceptedState
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -294,6 +297,49 @@ public class NumberItemTest {
         item.setState(new QuantityType<>("2700 K"));
 
         assertThat(item.getState().format("%.0f mired"), is("370 mired"));
+    }
+
+    @Test
+    public void testToAcceptedStateConvertsQuantityToTheItemUnit() {
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
+
+        assertThat(item.toAcceptedState(new QuantityType<>("68 °F")), is(new QuantityType<>("20 °C")));
+        assertThat(item.toAcceptedState(new QuantityType<>("20 °C")), is(new QuantityType<>("20 °C")));
+        assertThat(item.toAcceptedState(UnDefType.UNDEF), is(UnDefType.UNDEF));
+    }
+
+    @Test
+    public void testToAcceptedStateConvertsNumberToTheItemUnit() {
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
+
+        assertThat(item.toAcceptedState(new DecimalType(20)), is(new QuantityType<>("20 °C")));
+    }
+
+    @Test
+    public void testToAcceptedStateConvertsInvertibleUnit() {
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
+        item.addedMetadata(getUnitMetadata(Units.KELVIN));
+
+        State state = item.toAcceptedState(new QuantityType<>("370 mired"));
+
+        assertThat(Objects.requireNonNull(state).format("%.0f K"), is("2703 K"));
+    }
+
+    @Test
+    public void testToAcceptedStateStripsTheUnitWithoutDimension() {
+        NumberItem item = new NumberItem(ITEM_NAME);
+
+        assertThat(item.toAcceptedState(new QuantityType<>("68 °F")), is(new DecimalType(68)));
+        assertThat(item.toAcceptedState(new DecimalType(68)), is(new DecimalType(68)));
+    }
+
+    @Test
+    public void testToAcceptedStateRejectsNotAcceptedState() {
+        NumberItem item = new NumberItem("Number:Temperature", ITEM_NAME, unitProvider);
+
+        // an incompatible unit is rejected, as NumberItem.setState rejects it
+        assertThat(item.toAcceptedState(new QuantityType<>("5 m")), is(nullValue()));
+        assertThat(item.toAcceptedState(OnOffType.ON), is(nullValue()));
     }
 
     private Metadata getUnitMetadata(Unit<?> unit) {

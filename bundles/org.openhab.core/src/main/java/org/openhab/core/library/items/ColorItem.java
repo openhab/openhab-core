@@ -12,13 +12,11 @@
  */
 package org.openhab.core.library.items;
 
-import java.math.BigDecimal;
 import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.library.CoreItemFactory;
-import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.core.library.types.IncreaseDecreaseType;
 import org.openhab.core.library.types.OnOffType;
@@ -33,6 +31,7 @@ import org.openhab.core.types.UnDefType;
  * A ColorItem can be used for color values, e.g. for LED lights
  *
  * @author Kai Kreuzer - Initial contribution
+ * @author Michael Weger - Moved the state conversion to toAcceptedState
  */
 @NonNullByDefault
 public class ColorItem extends DimmerItem {
@@ -77,40 +76,27 @@ public class ColorItem extends DimmerItem {
     }
 
     @Override
-    public void setState(State state, @Nullable String source) {
-        if (isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
-            State currentState = this.state;
-
-            if (currentState instanceof HSBType hsbType) {
-                DecimalType hue = hsbType.getHue();
-                PercentType saturation = hsbType.getSaturation();
-                // we map ON/OFF values to dark/bright, so that the hue and saturation values are not changed
-                if (state == OnOffType.OFF) {
-                    applyState(new HSBType(hue, saturation, PercentType.ZERO), source);
-                } else if (state == OnOffType.ON) {
-                    applyState(new HSBType(hue, saturation, PercentType.HUNDRED), source);
-                } else if (state instanceof PercentType percentType && !(state instanceof HSBType)) {
-                    applyState(new HSBType(hue, saturation, percentType), source);
-                } else if (state instanceof DecimalType decimalType && !(state instanceof HSBType)) {
-                    applyState(
-                            new HSBType(hue, saturation,
-                                    new PercentType(decimalType.toBigDecimal().multiply(BigDecimal.valueOf(100)))),
-                            source);
-                } else {
-                    applyState(state, source);
-                }
-            } else {
-                // try conversion
-                State convertedState = state.as(HSBType.class);
-                if (convertedState != null) {
-                    applyState(convertedState, source);
-                } else {
-                    applyState(state, source);
-                }
-            }
-        } else {
-            logSetTypeError(state);
+    public @Nullable State toAcceptedState(State state) {
+        if (!isAcceptedState(ACCEPTED_DATA_TYPES, state)) {
+            return null;
         }
+        State convertedState = state.as(HSBType.class);
+        return convertedState != null ? convertedState : state;
+    }
+
+    @Override
+    public void setState(State state, @Nullable String source) {
+        State convertedState = toAcceptedState(state);
+        if (convertedState == null) {
+            logSetTypeError(state);
+            return;
+        }
+        if (this.state instanceof HSBType currentState && convertedState instanceof HSBType hsbType
+                && !(state instanceof HSBType)) {
+            // we map ON/OFF and brightness values to dark/bright, so that the hue and saturation values are not changed
+            convertedState = new HSBType(currentState.getHue(), currentState.getSaturation(), hsbType.getBrightness());
+        }
+        applyState(convertedState, source);
     }
 
     @Override
