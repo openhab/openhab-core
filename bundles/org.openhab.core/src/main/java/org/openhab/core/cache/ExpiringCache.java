@@ -12,7 +12,6 @@
  */
 package org.openhab.core.cache;
 
-import java.lang.ref.SoftReference;
 import java.time.Duration;
 import java.util.function.Supplier;
 
@@ -27,6 +26,7 @@ import org.eclipse.jdt.annotation.Nullable;
  *
  * @author Christoph Weitkamp - Initial contribution
  * @author Martin van Wingerden - Add Duration constructor
+ * @author Laurent Garnier - Remove soft reference in favor of a hard reference
  *
  * @param <V> the type of the value
  */
@@ -35,7 +35,7 @@ public class ExpiringCache<V> {
     private final long expiry;
     private final Supplier<@Nullable V> action;
 
-    private SoftReference<@Nullable V> value = new SoftReference<>(null);
+    private @Nullable V value;
     private long expiresAt;
 
     /**
@@ -49,6 +49,7 @@ public class ExpiringCache<V> {
         if (expiry.isNegative() || expiry.isZero()) {
             throw new IllegalArgumentException("Cache expire time must be greater than 0");
         }
+        this.value = null;
         this.expiry = expiry.toNanos();
         this.action = action;
     }
@@ -68,7 +69,7 @@ public class ExpiringCache<V> {
      */
     public synchronized @Nullable V getValue() {
         @Nullable
-        V cachedValue = value.get();
+        V cachedValue = value;
         if (cachedValue == null || isExpired()) {
             return refreshValue();
         }
@@ -81,7 +82,7 @@ public class ExpiringCache<V> {
      * @param value the new value
      */
     public final synchronized void putValue(@Nullable V value) {
-        this.value = new SoftReference<>(value);
+        this.value = value;
         expiresAt = calcExpiresAt();
     }
 
@@ -89,7 +90,7 @@ public class ExpiringCache<V> {
      * Invalidates the value in the cache.
      */
     public final synchronized void invalidateValue() {
-        value = new SoftReference<>(null);
+        value = null;
         expiresAt = 0;
     }
 
@@ -101,7 +102,7 @@ public class ExpiringCache<V> {
     public synchronized @Nullable V refreshValue() {
         @Nullable
         V freshValue = action.get();
-        value = new SoftReference<>(freshValue);
+        value = freshValue;
         expiresAt = calcExpiresAt();
         return freshValue;
     }
