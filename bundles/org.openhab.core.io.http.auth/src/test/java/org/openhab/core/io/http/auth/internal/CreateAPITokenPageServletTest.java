@@ -17,7 +17,6 @@ import static org.mockito.Mockito.*;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -26,6 +25,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationProvider;
+import org.openhab.core.auth.LoginLimiter;
 import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.UserRegistry;
@@ -46,6 +46,8 @@ public class CreateAPITokenPageServletTest {
 
     private final UserRegistry userRegistry = mock(UserRegistry.class);
     private final AuthenticationProvider authProvider = mock(AuthenticationProvider.class);
+    private final LoginLimiter loginLimiter = LoginLimiterStub.passingChecks();
+    private final CsrfTokens csrfTokens = new CsrfTokens();
 
     @Test
     public void refusedTokenShowsTheLimitMessage() throws Exception {
@@ -65,26 +67,70 @@ public class CreateAPITokenPageServletTest {
         assertFalse(body.toString().contains("New token created"));
     }
 
+    @Test
+    public void postWithoutParametersDoesNotReachTheLoginLimiter() throws Exception {
+        HttpServletRequest req = request("mytoken");
+        req.getParameterMap().clear();
+        StringWriter body = new StringWriter();
+        HttpServletResponse resp = mock(HttpServletResponse.class);
+        when(resp.getWriter()).thenReturn(new PrintWriter(body));
+
+        servlet().doPost(req, resp);
+
+        verifyNoInteractions(loginLimiter, authProvider);
+        assertTrue(body.toString().contains("Please try again."));
+    }
+
+    @Test
+    public void loginRefusedByTheLoginLimiterCreatesNoToken() throws Exception {
+        LoginLimiterStub.refuseChecks(loginLimiter);
+        HttpServletResponse resp = mock(HttpServletResponse.class);
+        when(resp.getWriter()).thenReturn(new PrintWriter(new StringWriter()));
+
+        servlet().doPost(request("mytoken"), resp);
+
+        verify(loginLimiter).check(eq("192.0.2.1"), eq("bob"), eq("secret"), any());
+        verify(authProvider, never()).authenticate(any());
+        verify(userRegistry, never()).addUserApiToken(any(), any(), any());
+    }
+
+    @Test
+    public void missingScopeCreatesATokenWithoutScope() throws Exception {
+        when(authProvider.authenticate(any())).thenReturn(new Authentication("bob", Role.USER));
+        when(userRegistry.get("bob")).thenReturn(new ManagedUser("bob", "salt", "hash"));
+        when(userRegistry.addUserApiToken(any(), any(), any())).thenReturn("oh.mytoken.secret");
+        HttpServletRequest req = request("mytoken");
+        req.getParameterMap().remove("token_scope");
+        StringWriter body = new StringWriter();
+        HttpServletResponse resp = mock(HttpServletResponse.class);
+        when(resp.getWriter()).thenReturn(new PrintWriter(body));
+
+        servlet().doPost(req, resp);
+
+        verify(userRegistry).addUserApiToken(any(), eq("mytoken"), eq(""));
+        assertTrue(body.toString().contains("New token created"));
+    }
+
     private CreateAPITokenPageServlet servlet() {
         BundleContext bundleContext = mock(BundleContext.class);
         when(bundleContext.getBundle()).thenReturn(mock(Bundle.class));
         LocaleProvider localeProvider = mock(LocaleProvider.class);
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
         CreateAPITokenPageServlet servlet = new CreateAPITokenPageServlet(bundleContext, userRegistry, authProvider,
-                localeProvider);
-        servlet.csrfTokens.put("csrf", Instant.now());
+                localeProvider, loginLimiter);
+        servlet.csrfTokens = csrfTokens;
         // the real template isn't loaded in tests, so render just the message and the form fields
         servlet.pageTemplate = "{message}|{form_fields}";
         return servlet;
     }
 
-    private static HttpServletRequest request(String tokenName) {
+    private HttpServletRequest request(String tokenName) {
         Map<String, String[]> params = new HashMap<>();
         params.put("username", new String[] { "bob" });
         params.put("password", new String[] { "secret" });
         params.put("token_name", new String[] { tokenName });
         params.put("token_scope", new String[] { "" });
-        params.put("csrf_token", new String[] { "csrf" });
+        params.put("csrf_token", new String[] { csrfTokens.create() });
         HttpServletRequest req = mock(HttpServletRequest.class);
         when(req.getParameterMap()).thenReturn(params);
         when(req.getRemoteAddr()).thenReturn("192.0.2.1");

@@ -17,7 +17,6 @@ import static org.mockito.Mockito.*;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -27,6 +26,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -38,6 +39,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
+import org.openhab.core.auth.LoginLimiter;
 import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.UserRegistry;
@@ -56,6 +58,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * @author Holger Friedrich - Initial contribution
  * @author Dan Cunningham - Confirmation of redirect URIs on other origins
  * @author Dan Cunningham - Length limits and first administrator sign-up
+ * @author Dan Cunningham - Tests for limiting failed logins
  */
 @NonNullByDefault
 public class AuthorizePageServletTest {
@@ -372,20 +375,22 @@ public class AuthorizePageServletTest {
 
     @Test
     public void wrongHostUsesUpTheCsrfToken() throws Exception {
-        AuthorizePageServlet servlet = servlet(true);
+        HttpServletRequest req = loginRequest("bob", "claude-ai.com");
+        String csrfToken = req.getParameterMap().get("csrf_token")[0];
+        assertTrue(csrfTokens.isValid(csrfToken));
 
-        servlet.doPost(loginRequest("bob", "claude-ai.com"), response(new StringWriter()));
+        servlet(true).doPost(req, response(new StringWriter()));
 
-        assertFalse(servlet.csrfTokens.containsKey("csrf"));
+        assertFalse(csrfTokens.isValid(csrfToken));
     }
 
     @Test
     public void missingCsrfTokenIsAFailedLoginThatStillAsksForTheSite() throws Exception {
-        AuthorizePageServlet servlet = servlet(true);
-        servlet.csrfTokens.clear();
+        HttpServletRequest req = loginRequest("bob", "claude-ai.com");
+        req.getParameterMap().remove("csrf_token");
         StringWriter body = new StringWriter();
 
-        servlet.doPost(loginRequest("bob", "claude-ai.com"), response(body));
+        servlet(true).doPost(req, response(body));
 
         assertTrue(body.toString().contains("Please try again."));
         assertFalse(body.toString().contains("doesn't match"));
@@ -490,6 +495,8 @@ public class AuthorizePageServletTest {
 
     private static final String CLAUDE = "https://claude.ai/api/mcp/auth_callback";
 
+    private final LoginLimiter loginLimiter = LoginLimiterStub.passingChecks();
+    private final CsrfTokens csrfTokens = new CsrfTokens();
     private final UserRegistry userRegistry = mock(UserRegistry.class);
     private final AuthenticationProvider authProvider = mock(AuthenticationProvider.class);
 
@@ -500,9 +507,9 @@ public class AuthorizePageServletTest {
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
         when(userRegistry.isFirstUserSignupAllowed()).thenReturn(false);
         AuthorizePageServlet servlet = new AuthorizePageServlet(bundleContext, userRegistry, authProvider,
-                localeProvider,
+                localeProvider, loginLimiter,
                 Map.<String, Object> of(AuthorizePageServlet.CONFIG_ALLOW_EXTERNAL_SITES, allowExternalSites));
-        servlet.csrfTokens.put("csrf", Instant.now());
+        servlet.csrfTokens = csrfTokens;
         // the real template isn't loaded in tests, so render just the message and the form fields
         servlet.pageTemplate = "{message}|{form_fields}";
         return servlet;
@@ -515,12 +522,12 @@ public class AuthorizePageServletTest {
         when(authProvider.authenticate(any())).thenReturn(new Authentication(name, role));
     }
 
-    private static HttpServletRequest loginRequest(String username, @Nullable String typedHost) {
+    private HttpServletRequest loginRequest(String username, @Nullable String typedHost) {
         HttpServletRequest req = request("https", "myopenhab.org", 443);
         Map<String, String[]> params = params(CLAUDE, CLAUDE, "code", CHALLENGE, "S256");
         params.put("username", new String[] { username });
         params.put("password", new String[] { "secret" });
-        params.put("csrf_token", new String[] { "csrf" });
+        params.put("csrf_token", new String[] { csrfTokens.create() });
         if (typedHost != null) {
             params.put(AuthorizePageServlet.CONFIRM_HOST_PARAM, new String[] { typedHost });
         }
@@ -593,6 +600,84 @@ public class AuthorizePageServletTest {
         assertEquals("invalid_scope", body.toString());
     }
 
+    /**
+     * Only checks of a user name and password count as login attempts. A request that fails before, for example
+     * because it has no CSRF token, must not delay anybody's login.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = { "csrf_token", "username", "password" })
+    public void requestWithoutCredentialsDoesNotReachTheLoginLimiter(String missingParam) throws Exception {
+        givenUser("bob", Role.USER);
+        HttpServletRequest req = sameOriginLoginRequest("bob");
+        req.getParameterMap().remove(missingParam);
+        StringWriter body = new StringWriter();
+        HttpServletResponse resp = response(body);
+
+        servlet(true).doPost(req, resp);
+
+        verifyNoInteractions(loginLimiter, authProvider);
+        verify(resp, never()).addHeader(eq("Location"), any());
+        assertTrue(body.toString().contains("Please try again."));
+    }
+
+    @Test
+    public void csrfTokenOfARenderedPageCanBeUsedOnce() throws Exception {
+        givenUser("bob", Role.USER);
+        AuthorizePageServlet servlet = servlet(true);
+        StringWriter page = new StringWriter();
+        servlet.doGet(sameOriginRequest(), response(page));
+        Matcher matcher = Pattern.compile("name=\"csrf_token\" value=\"([^\"]+)\"").matcher(page.toString());
+        assertTrue(matcher.find());
+        HttpServletRequest req = sameOriginLoginRequest("bob");
+        req.getParameterMap().put("csrf_token", new String[] { matcher.group(1) });
+        HttpServletResponse firstResponse = response(new StringWriter());
+        HttpServletResponse secondResponse = response(new StringWriter());
+
+        servlet.doPost(req, firstResponse);
+        servlet.doPost(req, secondResponse);
+
+        verify(authProvider).authenticate(any());
+        verify(firstResponse).addHeader(eq("Location"), startsWith(SAME_ORIGIN + "?code="));
+        verify(secondResponse, never()).addHeader(eq("Location"), any());
+    }
+
+    @Test
+    public void loginIsCheckedThroughTheLoginLimiter() throws Exception {
+        givenUser("bob", Role.USER);
+        HttpServletResponse resp = response(new StringWriter());
+
+        servlet(true).doPost(sameOriginLoginRequest("bob"), resp);
+
+        verify(loginLimiter).check(eq("192.0.2.1"), eq("bob"), eq("secret"), any());
+        verify(authProvider).authenticate(any());
+        verify(resp).addHeader(eq("Location"), startsWith(SAME_ORIGIN + "?code="));
+    }
+
+    @Test
+    public void loginRefusedByTheLoginLimiterIssuesNoCode() throws Exception {
+        givenUser("bob", Role.USER);
+        LoginLimiterStub.refuseChecks(loginLimiter);
+        StringWriter body = new StringWriter();
+        HttpServletResponse resp = response(body);
+
+        servlet(true).doPost(sameOriginLoginRequest("bob"), resp);
+
+        verify(authProvider, never()).authenticate(any());
+        verify(resp, never()).addHeader(eq("Location"), any());
+        assertTrue(body.toString().contains("Please try again."));
+    }
+
+    private HttpServletRequest sameOriginLoginRequest(String username) {
+        HttpServletRequest req = request("http", "openhab.local", 8080);
+        Map<String, String[]> params = params(SAME_ORIGIN, SAME_ORIGIN, "code", CHALLENGE, "S256");
+        params.put("username", new String[] { username });
+        params.put("password", new String[] { "secret" });
+        params.put("csrf_token", new String[] { csrfTokens.create() });
+        when(req.getParameterMap()).thenReturn(params);
+        when(req.getRemoteAddr()).thenReturn("192.0.2.1");
+        return req;
+    }
+
     @Test
     public void newInstallationOffersTheFirstAdministratorAccount() throws Exception {
         AuthorizePageServlet servlet = servlet(true);
@@ -605,7 +690,7 @@ public class AuthorizePageServletTest {
         assertTrue(page.toString().contains("Create a first administrator account"));
 
         HttpServletResponse resp = response(new StringWriter());
-        servlet.doPost(signupRequest("admin", "csrf"), resp);
+        servlet.doPost(signupRequest("admin", csrfTokens.create()), resp);
 
         verify(userRegistry).register("admin", "secret", Set.of(Role.ADMIN));
         verify(resp).addHeader(eq("Location"), startsWith(SAME_ORIGIN + "?code="));
@@ -627,7 +712,7 @@ public class AuthorizePageServletTest {
 
         StringWriter body = new StringWriter();
         HttpServletResponse resp = response(body);
-        servlet.doPost(signupRequest("intruder", "csrf"), resp);
+        servlet.doPost(signupRequest("intruder", csrfTokens.create()), resp);
 
         verify(userRegistry, never()).register(any(), any(), any());
         verify(resp, never()).addHeader(eq("Location"), any());
@@ -641,7 +726,6 @@ public class AuthorizePageServletTest {
     @Test
     public void concurrentFirstSignupsCreateOneAdministrator() throws Exception {
         AuthorizePageServlet servlet = servlet(true);
-        servlet.csrfTokens.put("csrf2", Instant.now());
         AtomicBoolean accountCreated = new AtomicBoolean();
         CountDownLatch firstRegistrationStarted = new CountDownLatch(1);
         CountDownLatch secondSignupChecked = new CountDownLatch(1);
@@ -667,10 +751,10 @@ public class AuthorizePageServletTest {
         HttpServletResponse secondResponse = response(secondBody);
 
         FutureTask<@Nullable Void> first = startThread("first-signup",
-                () -> servlet.doPost(signupRequest("first", "csrf"), firstResponse));
+                () -> servlet.doPost(signupRequest("first", csrfTokens.create()), firstResponse));
         assertTrue(firstRegistrationStarted.await(10, TimeUnit.SECONDS));
         FutureTask<@Nullable Void> second = startThread("second-signup",
-                () -> servlet.doPost(signupRequest("second", "csrf2"), secondResponse));
+                () -> servlet.doPost(signupRequest("second", csrfTokens.create()), secondResponse));
         assertTrue(secondSignupChecked.await(10, TimeUnit.SECONDS));
         finishFirstRegistration.countDown();
         first.get(10, TimeUnit.SECONDS);

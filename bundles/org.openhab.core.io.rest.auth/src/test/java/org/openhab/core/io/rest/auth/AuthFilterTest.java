@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +42,8 @@ import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.Credentials;
 import org.openhab.core.auth.GenericUser;
+import org.openhab.core.auth.LoginLimiter;
+import org.openhab.core.auth.LoginLimiter.PasswordCheck;
 import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.User;
@@ -62,6 +65,7 @@ import jakarta.ws.rs.core.SecurityContext;
  * @author Gabor Bicskei - Added regression tests for auth behavior
  * @author Holger Friedrich - Add tests for forwarded header handling
  * @author Dan Cunningham - Tests for access tokens of removed or changed users
+ * @author Dan Cunningham - Tests for limiting failed Basic authentication logins
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -74,13 +78,16 @@ public class AuthFilterTest {
     // These mocks are inject into authFilter during setup
     public @Mock @NonNullByDefault({}) JwtHelper jwtHelperMock;
     public @Mock @NonNullByDefault({}) UserRegistry userRegistryMock;
+    public @Mock @NonNullByDefault({}) LoginLimiter loginLimiterMock;
 
     private @Mock @NonNullByDefault({}) ContainerRequestContext containerRequestContext;
     private @Mock @NonNullByDefault({}) HttpServletRequest servletRequest;
 
     @BeforeEach
-    public void setup() {
+    public void setup() throws Exception {
         MockitoAnnotations.openMocks(this);
+        when(loginLimiterMock.check(any(), any(), any(), any()))
+                .thenAnswer(invocation -> invocation.<PasswordCheck<?>> getArgument(3).run());
         when(servletRequest.getRemoteAddr()).thenReturn("192.168.0.100");
         // access tokens are only accepted for users that still exist
         ManagedUser testUser = new ManagedUser("testuser", "salt", "hash");
@@ -145,7 +152,7 @@ public class AuthFilterTest {
     // --- New regression tests below use a manually constructed AuthFilter to avoid mock reference issues ---
 
     private AuthFilter createAuthFilter() {
-        AuthFilter filter = new AuthFilter(jwtHelperMock, userRegistryMock);
+        AuthFilter filter = new AuthFilter(jwtHelperMock, userRegistryMock, loginLimiterMock);
         return filter;
     }
 
@@ -509,6 +516,85 @@ public class AuthFilterTest {
 
         assertNotNull(sc);
         assertInstanceOf(AnonymousUserSecurityContext.class, sc);
+    }
+
+    // --- Limiting failed Basic authentication logins ---
+
+    @Test
+    public void basicAuthIsCheckedThroughTheLoginLimiter() throws Exception {
+        AuthFilter filter = basicAuthFilter();
+
+        filter.getSecurityContext(servletRequest, false);
+
+        verify(loginLimiterMock).check(eq("192.168.0.100"), eq("testuser"), eq("testpass"), any());
+        verify(userRegistryMock).authenticate(any(Credentials.class));
+    }
+
+    @Test
+    public void basicAuthFromQueryIsCheckedThroughTheLoginLimiter() throws Exception {
+        AuthFilter filter = basicAuthFilter();
+        String base64Credentials = Base64.getEncoder()
+                .encodeToString("testuser:testpass".getBytes(StandardCharsets.UTF_8));
+        when(jwtHelperMock.verifyAndParseJwtAccessToken(base64Credentials))
+                .thenThrow(new AuthenticationException("not a JWT"));
+        when(servletRequest.getHeader("Authorization")).thenReturn(null);
+        when(servletRequest.getParameterMap()).thenReturn(Map.of("accessToken", new String[] { base64Credentials }));
+
+        filter.getSecurityContext(servletRequest, true);
+
+        verify(loginLimiterMock).check(eq("192.168.0.100"), eq("testuser"), eq("testpass"), any());
+    }
+
+    @Test
+    public void basicAuthRefusedByTheLoginLimiterIsUnauthorized() throws Exception {
+        AuthFilter filter = basicAuthFilter();
+        doThrow(new AuthenticationException("Too many consecutive login attempts")).when(loginLimiterMock).check(any(),
+                any(), any(), any());
+
+        assertThrows(AuthenticationException.class, () -> filter.getSecurityContext(servletRequest, false));
+        verify(userRegistryMock, never()).authenticate(any(Credentials.class));
+    }
+
+    @Test
+    public void cachedBasicAuthSkipsTheLoginLimiter() throws Exception {
+        AuthFilter filter = basicAuthFilter();
+
+        filter.getSecurityContext(servletRequest, false);
+        filter.getSecurityContext(servletRequest, false);
+
+        verify(loginLimiterMock, times(1)).check(any(), any(), any(), any());
+    }
+
+    /**
+     * The login limiter runs checks with the same user name one after another, so a request that waited for an accepted
+     * one must not check the password again.
+     */
+    @Test
+    public void basicAuthThatWaitedForAnAcceptedCheckUsesItsResult() throws Exception {
+        AuthFilter filter = basicAuthFilter();
+        AtomicBoolean otherRequestFirst = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            if (otherRequestFirst.getAndSet(false)) {
+                filter.getSecurityContext(servletRequest, false);
+            }
+            return invocation.<PasswordCheck<?>> getArgument(3).run();
+        }).when(loginLimiterMock).check(any(), any(), any(), any());
+
+        SecurityContext sc = filter.getSecurityContext(servletRequest, false);
+
+        assertInstanceOf(UserSecurityContext.class, sc);
+        verify(userRegistryMock, times(1)).authenticate(any(Credentials.class));
+    }
+
+    private AuthFilter basicAuthFilter() throws Exception {
+        AuthFilter filter = createAuthFilter();
+        filter.activate(Map.of(AuthFilter.CONFIG_IMPLICIT_USER_ROLE, false, AuthFilter.CONFIG_ALLOW_BASIC_AUTH, true));
+        String credentials = Base64.getEncoder().encodeToString("testuser:testpass".getBytes(StandardCharsets.UTF_8));
+        when(userRegistryMock.authenticate(any(Credentials.class)))
+                .thenReturn(new Authentication("testuser", Role.ADMIN));
+        when(servletRequest.getHeader("X-OPENHAB-TOKEN")).thenReturn(null);
+        when(servletRequest.getHeader("Authorization")).thenReturn("Basic " + credentials);
+        return filter;
     }
 
     // --- Basic Auth Caching ---
