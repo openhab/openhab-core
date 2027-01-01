@@ -30,6 +30,8 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -701,5 +703,19 @@ public class UserResourceTest {
         }
         user.setApiTokens(tokens);
         return user;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "a/b", "a\\b", "50%", "..", "sessions", "apitokens" })
+    public void createUserRefusesNamesThatCannotBeUsedInThePath(String name) {
+        CreateUserDTO dto = new CreateUserDTO();
+        dto.name = name;
+        dto.password = "password";
+        dto.roles = List.of("user");
+
+        Response response = userResource.createUser(dto);
+
+        assertThat(response.getStatus(), is(400));
+        verify(userRegistry, never()).register(any(), any(), any());
     }
 }

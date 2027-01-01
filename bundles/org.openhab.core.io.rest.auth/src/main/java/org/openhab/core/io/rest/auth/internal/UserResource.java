@@ -108,6 +108,10 @@ public class UserResource implements RESTResource {
     /** The URI path to this resource */
     public static final String PATH_USERS = "auth/users";
 
+    // users with such a name could be created, but not be changed or deleted through this resource afterwards
+    private static final Set<String> RESERVED_NAMES = Set.of(".", "..", "apitokens", "sessions");
+    private static final String UNSUPPORTED_IN_PATH = "/\\%";
+
     /** The set of valid role names that can be assigned to users */
     private static final Set<String> VALID_ROLES = Set.of(Role.ADMIN, Role.USER);
 
@@ -180,6 +184,9 @@ public class UserResource implements RESTResource {
 
         if (name == null || name.isEmpty()) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "A name is required.");
+        }
+        if (RESERVED_NAMES.contains(name) || name.chars().anyMatch(c -> UNSUPPORTED_IN_PATH.indexOf(c) >= 0)) {
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "This name cannot be used for a user.");
         }
         if (password == null || password.isEmpty()) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "A password is required.");
