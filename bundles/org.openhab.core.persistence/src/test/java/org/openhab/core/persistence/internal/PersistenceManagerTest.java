@@ -36,9 +36,12 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
@@ -632,6 +635,35 @@ public class PersistenceManagerTest {
     }
 
     @Test
+    public void replacementReschedulesForecastAtIntervalBoundary() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        Instant timestamp = Instant.now().plusSeconds(3600);
+
+        ScheduledCompletableFuture<?> first = mock(ScheduledCompletableFuture.class);
+        when(first.getScheduledTime()).thenReturn(timestamp.atZone(ZoneId.systemDefault()));
+
+        ScheduledCompletableFuture<?> second = mock(ScheduledCompletableFuture.class);
+        doReturn(first, second).when(schedulerMock).at(any(SchedulerRunnable.class), eq(timestamp));
+
+        TimeSeries original = new TimeSeries(TimeSeries.Policy.REPLACE);
+        original.add(timestamp, new StringType("original"));
+        manager.timeSeriesUpdated(TEST_ITEM, original);
+
+        TimeSeries revised = new TimeSeries(TimeSeries.Policy.REPLACE);
+        revised.add(timestamp, new StringType("revised"));
+        manager.timeSeriesUpdated(TEST_ITEM, revised);
+
+        verify(first).cancel(true);
+        verify(schedulerMock, times(2)).at(any(SchedulerRunnable.class), eq(timestamp));
+        assertEquals(new StringType("revised"), service.states.get(timestamp.atZone(ZoneId.systemDefault())));
+    }
+
+    @Test
     public void storeTimeSeriesAndForecastsScheduled() {
         List<ScheduledCompletableFuture<?>> futures = new ArrayList<>();
         TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
@@ -728,6 +760,140 @@ public class PersistenceManagerTest {
 
         // verify new restore future is properly created
         inOrder.verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time5));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    public void overdueReplacementContinuesPersistedForecasts(boolean hasLaterForecast) throws Exception {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.onTimeout(any())).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.onException(any())).thenReturn(safeCallerBuilderMock);
+        when(safeCallerBuilderMock.build()).thenReturn(service);
+
+        Instant now = Instant.now();
+        Instant firstTime = now.plusSeconds(60);
+        Instant laterTime = now.plusSeconds(3600);
+
+        ScheduledCompletableFuture<?> firstJob = mock(ScheduledCompletableFuture.class);
+        when(firstJob.getScheduledTime()).thenReturn(firstTime.atZone(ZoneId.systemDefault()));
+        ScheduledCompletableFuture<?> laterJob = mock(ScheduledCompletableFuture.class);
+        when(laterJob.getScheduledTime()).thenReturn(laterTime.atZone(ZoneId.systemDefault()));
+        doReturn(firstJob, laterJob).when(schedulerMock).at(any(SchedulerRunnable.class), any(Instant.class));
+
+        try (MockedStatic<Instant> clock = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
+            clock.when(Instant::now).thenReturn(now);
+            TimeSeries original = new TimeSeries(TimeSeries.Policy.REPLACE);
+            original.add(firstTime, new StringType("original"));
+            if (hasLaterForecast) {
+                original.add(laterTime, new StringType("later"));
+            }
+
+            manager.timeSeriesUpdated(TEST_ITEM, original);
+            verify(schedulerMock).at(any(SchedulerRunnable.class), eq(firstTime));
+            clearInvocations(service, schedulerMock);
+
+            // Advance time without executing the queued first job.
+            clock.when(Instant::now).thenReturn(now.plusSeconds(120));
+            TimeSeries replacement = new TimeSeries(TimeSeries.Policy.REPLACE);
+            replacement.add(firstTime, new StringType("revised"));
+            manager.timeSeriesUpdated(TEST_ITEM, replacement);
+
+            verify(firstJob).cancel(true);
+            assertEquals(new StringType("revised"), TEST_ITEM.getState());
+            InOrder order = inOrder(service);
+            order.verify(service).store(TEST_ITEM, firstTime.atZone(ZoneId.systemDefault()), new StringType("revised"));
+            order.verify(service).query(any(), any());
+
+            if (hasLaterForecast) {
+                ArgumentCaptor<SchedulerRunnable> callback = ArgumentCaptor.forClass(SchedulerRunnable.class);
+                verify(schedulerMock).at(callback.capture(), eq(laterTime));
+                clock.when(Instant::now).thenReturn(laterTime.plusSeconds(1));
+                callback.getValue().run();
+                assertEquals(new StringType("later"), TEST_ITEM.getState());
+            } else {
+                verifyNoInteractions(schedulerMock);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    public void overdueReplacementDoesNotResumeForecastsAfterDeactivation(boolean querySucceeds) {
+        QueryablePersistenceService safeQueryService = setupFailingForecastQuery(modifiablePersistenceServiceMock);
+        addConfiguration(TEST_MODIFIABLE_PERSISTENCE_SERVICE_ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        Instant now = Instant.now();
+        Instant firstTime = now.plusSeconds(60);
+        ScheduledCompletableFuture<?> firstJob = mock(ScheduledCompletableFuture.class);
+        when(firstJob.getScheduledTime()).thenReturn(firstTime.atZone(ZoneId.systemDefault()));
+        doReturn(firstJob).when(schedulerMock).at(any(SchedulerRunnable.class), any(Instant.class));
+        if (querySucceeds) {
+            doReturn(List.of(historicItem(now.plusSeconds(3600)))).when(safeQueryService).query(any(), any());
+        }
+
+        try (MockedStatic<Instant> clock = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
+            clock.when(Instant::now).thenReturn(now);
+            TimeSeries original = new TimeSeries(TimeSeries.Policy.REPLACE);
+            original.add(firstTime, new StringType("original"));
+            manager.timeSeriesUpdated(TEST_ITEM, original);
+            verify(schedulerMock).at(any(SchedulerRunnable.class), eq(firstTime));
+            clearInvocations(schedulerMock);
+
+            // Deactivate after replacement cancellation but before the continuation query starts.
+            doAnswer(invocation -> {
+                verify(firstJob).cancel(true);
+                manager.deactivate();
+                return null;
+            }).when(modifiablePersistenceServiceMock).store(eq(TEST_ITEM), any(ZonedDateTime.class),
+                    eq(new StringType("revised")), isNull());
+
+            clock.when(Instant::now).thenReturn(now.plusSeconds(120));
+            TimeSeries replacement = new TimeSeries(TimeSeries.Policy.REPLACE);
+            replacement.add(firstTime, new StringType("revised"));
+            manager.timeSeriesUpdated(TEST_ITEM, replacement);
+
+            verify(modifiablePersistenceServiceMock).store(eq(TEST_ITEM), any(ZonedDateTime.class),
+                    eq(new StringType("revised")), isNull());
+            verify(safeQueryService).query(any(), any());
+            verifyNoInteractions(schedulerMock);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    public void historicalReplacementWithoutRemovedJobDoesNotQueryForecasts(boolean hasScheduledForecast) {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        Instant now = Instant.now();
+        ScheduledCompletableFuture<?> job = mock(ScheduledCompletableFuture.class);
+        if (hasScheduledForecast) {
+            Instant future = now.plusSeconds(3600);
+            when(job.getScheduledTime()).thenReturn(future.atZone(ZoneId.systemDefault()));
+            doReturn(job).when(schedulerMock).at(any(SchedulerRunnable.class), eq(future));
+            TimeSeries original = new TimeSeries(TimeSeries.Policy.REPLACE);
+            original.add(future, new StringType("future"));
+            manager.timeSeriesUpdated(TEST_ITEM, original);
+        }
+        clearInvocations(schedulerMock);
+
+        TimeSeries replacement = new TimeSeries(TimeSeries.Policy.REPLACE);
+        replacement.add(now.minusSeconds(60), new StringType("historical"));
+        manager.timeSeriesUpdated(TEST_ITEM, replacement);
+
+        verify(job, never()).cancel(anyBoolean());
+        verify(service, never()).query(any(), any());
+        verifyNoInteractions(schedulerMock);
     }
 
     @Test

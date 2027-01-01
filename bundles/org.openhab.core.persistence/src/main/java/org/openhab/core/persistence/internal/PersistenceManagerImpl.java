@@ -375,6 +375,8 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                         .distinct().filter(itemConfig -> appliesToItem(itemConfig, item)).forEach(itemConfig -> {
                             ModifiablePersistenceService service = (ModifiablePersistenceService) container
                                     .getPersistenceService();
+                            long forecastGeneration = container.forecastGeneration;
+                            boolean forecastJobRemoved = false;
                             // remove old values if replace selected
                             if (timeSeries.getPolicy() == TimeSeries.Policy.REPLACE) {
                                 ZonedDateTime begin = timeSeries.getBegin().atZone(ZoneId.systemDefault());
@@ -383,10 +385,11 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                         .setBeginDate(begin).setEndDate(end);
                                 service.remove(removeFilter, container.getAlias(item));
                                 ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
-                                if (forecastJob != null && forecastJob.getScheduledTime().isAfter(begin)
-                                        && forecastJob.getScheduledTime().isBefore(end)) {
+                                if (forecastJob != null && !forecastJob.getScheduledTime().isBefore(begin)
+                                        && !forecastJob.getScheduledTime().isAfter(end)) {
                                     forecastJob.cancel(true);
                                     container.forecastJobs.remove(item.getName());
+                                    forecastJobRemoved = true;
                                 }
                             }
                             // store time series
@@ -394,7 +397,9 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                     e.timestamp().atZone(ZoneId.systemDefault()), e.state(), container.getAlias(item)));
                             // update item states in the future
                             Instant now = Instant.now();
-                            timeSeries.getStates().filter(s -> s.timestamp().isAfter(now)).findFirst().ifPresent(s -> {
+                            var nextForecast = timeSeries.getStates().filter(s -> s.timestamp().isAfter(now))
+                                    .findFirst();
+                            nextForecast.ifPresent(s -> {
                                 ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
                                 if (forecastJob != null && !forecastJob.isDone()
                                         && !forecastJob.getScheduledTime().toInstant().isAfter(now)) {
@@ -419,6 +424,11 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                             container.restoreItemStateFromTimeSeriesEntry(item, timestamp, s.state());
                                         }
                                     });
+                            if (forecastJobRemoved && nextForecast.isEmpty()) {
+                                // The cancelled job would have advanced to forecasts outside the replacement interval.
+                                container.scheduleNextPersistedForecastForItem(item, forecastGeneration, null,
+                                        FORECAST_RETRY_INITIAL_DELAY);
+                            }
                         }));
     }
 
