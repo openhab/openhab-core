@@ -13,6 +13,7 @@
 package org.openhab.core.ui.internal.chart;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.Serial;
 import java.time.Duration;
@@ -21,13 +22,14 @@ import java.time.Period;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAmount;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 
 import javax.imageio.ImageIO;
-import javax.imageio.stream.ImageOutputStream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -71,12 +73,16 @@ import jakarta.servlet.http.HttpServletResponse;
  * <li>legend: Show the legend? If not supplied, the ChartProvider should make his own decision.</li>
  * </ul>
  * Like the persisted states in the REST API, charts are only served to requests with the user role.
+ * <p>
+ * Requests for charts that are too large or cover {@value #MAX_PERIOD_YEARS} years or more are answered with status
+ * 400. If too many or too large charts are rendered at the same time, further requests are answered with status 429.
  *
  * @author Chris Jackson - Initial contribution
  * @author Holger Reichert - Support for themes, DPI, legend hiding
  * @author Laurent Garnier - Extend support to ISO8601 format for chart period parameter
  * @author Laurent Garnier - Extend support to past and future for chart period parameter
  * @author Dan Cunningham - Require the user role
+ * @author Holger Friedrich - Limit chart size and concurrent requests
  */
 @Component(immediate = true, service = { ChartServlet.class, Servlet.class }, configurationPid = "org.openhab.chart", //
         property = Constants.SERVICE_PID + "=org.openhab.chart")
@@ -95,10 +101,23 @@ public class ChartServlet extends HttpServlet {
     private static final String DATE_FORMAT = "yyyyMMddHHmm";
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern(DATE_FORMAT);
 
+    // Limit for a single chart and for all charts that are rendered at the same time.
+    // This is the size of four 4K screens, which take 135 MiB of heap.
+    static final int MAX_PIXELS = 8192 * 4320;
+    // Chart providers may add margins around the chart, so a very long and thin chart can need far more pixels than
+    // requested
+    static final int MAX_SIDE_LENGTH = 8192;
+    static final int MAX_DPI = 1200;
+    // The chart library calculates the ticks of the time axis in a loop, which does not end for very long periods
+    static final int MAX_PERIOD_YEARS = 100;
+    // Not defined by HttpServletResponse
+    static final int SC_TOO_MANY_REQUESTS = 429;
+
     private final Logger logger = LoggerFactory.getLogger(ChartServlet.class);
 
     private final TimeZoneProvider timeZoneProvider;
     private final ServletAuthorization authorization;
+    private final Semaphore pixelBudget = new Semaphore(MAX_PIXELS);
 
     private String providerName = "default";
     private int defaultHeight = CHART_HEIGHT;
@@ -272,6 +291,10 @@ public class ChartServlet extends HttpServlet {
             res.sendError(HttpServletResponse.SC_BAD_REQUEST, "The end is before the begin.");
             return;
         }
+        if (ChronoUnit.YEARS.between(beginEnd.begin(), beginEnd.end()) >= MAX_PERIOD_YEARS) {
+            res.sendError(HttpServletResponse.SC_BAD_REQUEST, "The period is too long.");
+            return;
+        }
 
         // If a persistence service is specified, find the provider
         String serviceName = req.getParameter("service");
@@ -316,17 +339,40 @@ public class ChartServlet extends HttpServlet {
             width = maxWidth;
         }
 
-        logger.debug("chart building with width {} height {} dpi {}", width, height, dpi);
+        if (width <= 0 || height <= 0 || width > MAX_SIDE_LENGTH || height > MAX_SIDE_LENGTH
+                || (long) width * height > MAX_PIXELS) {
+            logger.debug("Refusing chart with width {} and height {}", width, height);
+            res.sendError(HttpServletResponse.SC_BAD_REQUEST, "The chart size is invalid or too large.");
+            return;
+        }
+        if (dpi != null && dpi > MAX_DPI) {
+            res.sendError(HttpServletResponse.SC_BAD_REQUEST, "dpi parameter is > " + MAX_DPI);
+            return;
+        }
+
+        int pixels = width * height;
+        if (!pixelBudget.tryAcquire(pixels)) {
+            logger.debug("Refusing chart request, as too many charts are rendered at the same time");
+            res.sendError(SC_TOO_MANY_REQUESTS, "Too many charts are requested at the same time.");
+            return;
+        }
         try {
-            BufferedImage chart = provider.createChart(serviceName, req.getParameter("theme"), beginEnd.begin(),
-                    beginEnd.end(), height, width, req.getParameter("items"), req.getParameter("groups"), dpi,
-                    yAxisDecimalPattern, interpolation, legend);
+            // The image is encoded to memory, so that a client that reads slowly does not hold back other charts
+            ByteArrayOutputStream encodedChart = new ByteArrayOutputStream();
+            try {
+                logger.debug("chart building with width {} height {} dpi {}", width, height, dpi);
+                BufferedImage chart = provider.createChart(serviceName, req.getParameter("theme"), beginEnd.begin(),
+                        beginEnd.end(), height, width, req.getParameter("items"), req.getParameter("groups"), dpi,
+                        yAxisDecimalPattern, interpolation, legend);
+                ImageIO.write(chart, provider.getChartType().toString(), encodedChart);
+            } finally {
+                pixelBudget.release(pixels);
+            }
             // Set the content type to that provided by the chart provider
             res.setContentType("image/" + provider.getChartType());
-            try (ImageOutputStream imageOutputStream = ImageIO.createImageOutputStream(res.getOutputStream())) {
-                ImageIO.write(chart, provider.getChartType().toString(), imageOutputStream);
-                logger.debug("Chart successfully generated and written to the response.");
-            }
+            res.setContentLength(encodedChart.size());
+            encodedChart.writeTo(res.getOutputStream());
+            logger.debug("Chart successfully generated and written to the response.");
         } catch (ItemNotFoundException e) {
             logger.debug("{}", e.getMessage());
             res.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
