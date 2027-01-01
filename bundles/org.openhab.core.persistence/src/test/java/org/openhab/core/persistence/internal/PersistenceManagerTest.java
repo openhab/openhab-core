@@ -13,6 +13,7 @@
 package org.openhab.core.persistence.internal;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -68,6 +69,7 @@ import org.openhab.core.persistence.config.PersistenceItemConfig;
 import org.openhab.core.persistence.config.PersistenceItemExcludeConfig;
 import org.openhab.core.persistence.filter.PersistenceFilter;
 import org.openhab.core.persistence.filter.PersistenceThresholdFilter;
+import org.openhab.core.persistence.internal.PersistenceManagerForecastTest.MutableClock;
 import org.openhab.core.persistence.registry.PersistenceServiceConfiguration;
 import org.openhab.core.persistence.registry.PersistenceServiceConfigurationRegistry;
 import org.openhab.core.persistence.strategy.PersistenceCronStrategy;
@@ -667,9 +669,18 @@ public class PersistenceManagerTest {
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
         InOrder inOrder = inOrder(service, schedulerMock);
 
-        // verify elements are stored
-        timeSeries.getStates().forEach(entry -> inOrder.verify(service).store(any(Item.class),
-                eq(entry.timestamp().atZone(ZoneId.systemDefault())), eq(entry.state())));
+        // verify the time series is handed over to the service in a single call
+        inOrder.verify(service).store(TEST_ITEM, timeSeries, null);
+        // verify the default implementation of the bulk method stores every entry
+        ArgumentCaptor<ZonedDateTime> timestampCaptor = ArgumentCaptor.forClass(ZonedDateTime.class);
+        ArgumentCaptor<State> stateCaptor = ArgumentCaptor.forClass(State.class);
+        inOrder.verify(service, times(4)).store(eq(TEST_ITEM), timestampCaptor.capture(), stateCaptor.capture(),
+                isNull());
+        assertThat(timestampCaptor.getAllValues(),
+                contains(time1.atZone(ZoneId.systemDefault()), time2.atZone(ZoneId.systemDefault()),
+                        time3.atZone(ZoneId.systemDefault()), time4.atZone(ZoneId.systemDefault())));
+        assertThat(stateCaptor.getAllValues(), contains(new StringType("one"), new StringType("two"),
+                new StringType("three"), new StringType("four")));
 
         // first element not scheduled, because it is in the past, check if second is scheduled
         inOrder.verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time2));
@@ -698,11 +709,20 @@ public class PersistenceManagerTest {
         timeSeries2.add(time3, new StringType("three2"));
         timeSeries2.add(time4, new StringType("four2"));
 
+        clearInvocations(service);
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries2);
 
-        // verify removal of old elements from service
+        // the manager passes the time series without removing anything itself, the default implementation of the bulk
+        // method removes the replaced range before it stores the entries
+        InOrder replaceOrder = inOrder(service);
+        replaceOrder.verify(service).store(TEST_ITEM, timeSeries2, null);
         ArgumentCaptor<FilterCriteria> filterCaptor = ArgumentCaptor.forClass(FilterCriteria.class);
-        inOrder.verify(service).remove(filterCaptor.capture());
+        replaceOrder.verify(service).remove(filterCaptor.capture(), isNull());
+        // the default implementation of remove with alias delegates to the method without alias
+        replaceOrder.verify(service).remove(any(FilterCriteria.class));
+        replaceOrder.verify(service, times(2)).store(any(Item.class), any(ZonedDateTime.class), any(State.class),
+                isNull());
+        replaceOrder.verifyNoMoreInteractions();
         FilterCriteria filterCriteria = filterCaptor.getValue();
         assertThat(filterCriteria.getItemName(), is(TEST_ITEM_NAME));
         assertThat(filterCriteria.getBeginDate(), is(time3.atZone(ZoneId.systemDefault())));
@@ -711,29 +731,29 @@ public class PersistenceManagerTest {
         // verify restore future is not cancelled
         verify(futures.getFirst(), never()).cancel(anyBoolean());
 
-        // verify new values are stored
-        inOrder.verify(service, times(2)).store(any(Item.class), any(ZonedDateTime.class), any(State.class));
-        inOrder.verifyNoMoreInteractions();
-
         // try adding a new element in front and check it is correctly scheduled
         Instant time5 = Instant.now().plusSeconds(500);
         // add elements
         TimeSeries timeSeries3 = new TimeSeries(TimeSeries.Policy.ADD);
         timeSeries3.add(time5, new StringType("five"));
 
+        clearInvocations(service);
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries3);
+        // verify the time series is handed over to the service in a single call
+        verify(service).store(TEST_ITEM, timeSeries3, null);
+        verify(service, times(1)).store(any(Item.class), any(ZonedDateTime.class), any(State.class), isNull());
         // verify old restore future is cancelled
-        inOrder.verify(service, times(1)).store(any(Item.class), any(ZonedDateTime.class), any(State.class));
         verify(futures.getFirst()).cancel(true);
 
         // verify new restore future is properly created
-        inOrder.verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time5));
+        verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time5));
+        verifyNoMoreInteractions(service);
     }
 
     @Test
-    public void storeTimeSeriesSchedulesForecastIfPreviousJobIsDoneOrOverdue() {
+    public void timeSeriesStoredInSingleBulkCallWithOverridingService() {
         List<ScheduledCompletableFuture<?>> futures = new ArrayList<>();
-        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        TestBulkPersistenceService service = spy(new TestBulkPersistenceService());
         manager.addPersistenceService(service);
 
         when(schedulerMock.at(any(SchedulerRunnable.class), any(Instant.class))).thenAnswer(i -> {
@@ -743,21 +763,186 @@ public class PersistenceManagerTest {
             return future;
         });
 
+        addConfiguration(TestBulkPersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        Instant now = Instant.now();
+        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries.add(now.plusSeconds(2000), new StringType("one"));
+
+        manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
+
+        // the overriding service gets the time series once and is not called per entry
+        verify(service).store(TEST_ITEM, timeSeries, null);
+        verify(service, never()).store(any(Item.class), any(ZonedDateTime.class), any(State.class), any());
+        ScheduledCompletableFuture<?> forecastFuture = futures.getFirst();
+
+        // replace a range that contains the scheduled forecast
+        TimeSeries replaceTimeSeries = new TimeSeries(TimeSeries.Policy.REPLACE);
+        replaceTimeSeries.add(now.plusSeconds(1000), new StringType("two"));
+        replaceTimeSeries.add(now.plusSeconds(3000), new StringType("three"));
+
+        manager.timeSeriesUpdated(TEST_ITEM, replaceTimeSeries);
+
+        verify(service).store(TEST_ITEM, replaceTimeSeries, null);
+        verify(service, times(2)).store(any(Item.class), any(TimeSeries.class), any());
+        verify(service, never()).store(any(Item.class), any(ZonedDateTime.class), any(State.class), any());
+        // the manager does not remove anything on its own when the service overrides the bulk method
+        verify(service, never()).remove(any(FilterCriteria.class), any());
+        verify(service, never()).remove(any(FilterCriteria.class));
+        // forecast inside the replaced range is cancelled
+        verify(forecastFuture).cancel(true);
+    }
+
+    @Test
+    public void timeSeriesIsStoredOnceWhenSeveralConfigurationsMatch() {
+        TestBulkPersistenceService service = spy(new TestBulkPersistenceService());
+        manager.addPersistenceService(service);
+        manager.added(new PersistenceServiceConfiguration(TestBulkPersistenceService.ID,
+                List.of(new PersistenceItemConfiguration(List.of(new PersistenceAllConfig()),
+                        List.of(PersistenceStrategy.Globals.UPDATE), List.of()),
+                        new PersistenceItemConfiguration(List.of(new PersistenceItemConfig(TEST_ITEM_NAME)),
+                                List.of(PersistenceStrategy.Globals.FORECAST), List.of())),
+                Map.of(), List.of(), List.of()));
+
+        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries.add(Instant.now().minusSeconds(1000), new StringType("one"));
+
+        manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
+
+        verify(service, times(1)).store(TEST_ITEM, timeSeries, null);
+    }
+
+    @Test
+    public void timeSeriesIsStoredWithAlias() {
+        TestBulkPersistenceService service = spy(new TestBulkPersistenceService());
+        manager.addPersistenceService(service);
+        manager.added(new PersistenceServiceConfiguration(TestBulkPersistenceService.ID,
+                List.of(new PersistenceItemConfiguration(List.of(new PersistenceAllConfig()),
+                        List.of(PersistenceStrategy.Globals.UPDATE), List.of())),
+                Map.of(TEST_ITEM_NAME, "testAlias"), List.of(), List.of()));
+
+        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries.add(Instant.now().minusSeconds(1000), new StringType("one"));
+
+        manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
+
+        verify(service).store(TEST_ITEM, timeSeries, "testAlias");
+    }
+
+    @Test
+    public void pendingForecastIsCancelledBeforeReplacementIsStored() {
+        List<ScheduledCompletableFuture<?>> futures = mockForecastScheduler();
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
         addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
                 PersistenceStrategy.Globals.FORECAST, null);
 
-        Instant time1 = Instant.now().plusSeconds(1000);
+        Instant now = Instant.now();
+        TimeSeries addTimeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        addTimeSeries.add(now.plusSeconds(2000), new StringType("one"));
+        manager.timeSeriesUpdated(TEST_ITEM, addTimeSeries);
+        ScheduledCompletableFuture<?> forecastFuture = futures.getFirst();
+
+        TimeSeries replaceTimeSeries = new TimeSeries(TimeSeries.Policy.REPLACE);
+        replaceTimeSeries.add(now.plusSeconds(1000), new StringType("two"));
+        replaceTimeSeries.add(now.plusSeconds(3000), new StringType("three"));
+        manager.timeSeriesUpdated(TEST_ITEM, replaceTimeSeries);
+
+        // no window in which the old job can fire while the range is rewritten
+        InOrder inOrder = inOrder(forecastFuture, service);
+        inOrder.verify(forecastFuture).cancel(true);
+        inOrder.verify(service).store(TEST_ITEM, replaceTimeSeries, null);
+    }
+
+    @Test
+    public void pendingForecastAtRangeBoundaryIsCancelled() {
+        List<ScheduledCompletableFuture<?>> futures = mockForecastScheduler();
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        Instant now = Instant.now();
+        TimeSeries addTimeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        addTimeSeries.add(now.plusSeconds(1000), new StringType("one"));
+        manager.timeSeriesUpdated(TEST_ITEM, addTimeSeries);
+        ScheduledCompletableFuture<?> forecastFuture = futures.getFirst();
+
+        // the pending forecast is exactly at the begin of the replaced range
+        TimeSeries replaceTimeSeries = new TimeSeries(TimeSeries.Policy.REPLACE);
+        replaceTimeSeries.add(now.plusSeconds(1000), new StringType("two"));
+        replaceTimeSeries.add(now.plusSeconds(3000), new StringType("three"));
+        manager.timeSeriesUpdated(TEST_ITEM, replaceTimeSeries);
+
+        verify(forecastFuture).cancel(true);
+        // the replacing value is scheduled for the same time
+        verify(schedulerMock, times(2)).at(any(SchedulerRunnable.class), eq(now.plusSeconds(1000)));
+    }
+
+    @Test
+    public void otherServicesReceiveTimeSeriesWhenOneServiceFails() {
+        TestFailingPersistenceService failingService = spy(new TestFailingPersistenceService());
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(failingService);
+        manager.addPersistenceService(service);
+        addConfiguration(TestFailingPersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.UPDATE, null);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.UPDATE, null);
+
+        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries.add(Instant.now().minusSeconds(1000), new StringType("one"));
+
+        assertDoesNotThrow(() -> manager.timeSeriesUpdated(TEST_ITEM, timeSeries));
+
+        verify(service).store(TEST_ITEM, timeSeries, null);
+    }
+
+    private List<ScheduledCompletableFuture<?>> mockForecastScheduler() {
+        List<ScheduledCompletableFuture<?>> futures = new ArrayList<>();
+        when(schedulerMock.at(any(SchedulerRunnable.class), any(Instant.class))).thenAnswer(i -> {
+            ScheduledCompletableFuture<?> future = mock(ScheduledCompletableFuture.class);
+            when(future.getScheduledTime()).thenReturn(((Instant) i.getArgument(1)).atZone(ZoneId.systemDefault()));
+            futures.add(future);
+            return future;
+        });
+        return futures;
+    }
+
+    @Test
+    public void storeTimeSeriesSchedulesForecastIfPreviousJobIsDoneOrOverdue() throws Exception {
+        MutableClock clock = new MutableClock(Instant.now());
+        manager = new PersistenceManagerImpl(cronSchedulerMock, schedulerMock, itemRegistryMock, safeCallerMock,
+                readyServiceMock, persistenceServiceConfigurationRegistryMock, clock);
+        List<SchedulerRunnable> runnables = new ArrayList<>();
+        List<ScheduledCompletableFuture<?>> futures = new ArrayList<>();
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        mockSafeCallerFor(service);
+
+        when(schedulerMock.at(any(SchedulerRunnable.class), any(Instant.class))).thenAnswer(i -> {
+            runnables.add(i.getArgument(0));
+            ScheduledCompletableFuture<?> future = mock(ScheduledCompletableFuture.class);
+            when(future.getScheduledTime()).thenReturn(((Instant) i.getArgument(1)).atZone(ZoneId.systemDefault()));
+            futures.add(future);
+            return future;
+        });
+
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        Instant time1 = clock.instant().plusSeconds(1000);
         TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
         timeSeries.add(time1, new StringType("one"));
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries);
         verify(schedulerMock).at(any(SchedulerRunnable.class), eq(time1));
 
-        // the job ran and is done, but is still known to the manager
-        ScheduledCompletableFuture<?> firstJob = futures.getFirst();
-        when(firstJob.isDone()).thenReturn(true);
-        when(firstJob.getScheduledTime()).thenReturn(ZonedDateTime.now().minusSeconds(10));
+        // the job ran and did not find a further forecast
+        clock.set(time1);
+        runnables.getFirst().run();
 
-        Instant time2 = Instant.now().plusSeconds(2000);
+        Instant time2 = clock.instant().plusSeconds(2000);
         TimeSeries timeSeries2 = new TimeSeries(TimeSeries.Policy.ADD);
         timeSeries2.add(time2, new StringType("two"));
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries2);
@@ -767,9 +952,9 @@ public class PersistenceManagerTest {
         // an overdue job that is not done yet is still queued or running, it may have missed this time series. A new
         // forecast must be scheduled, but the overdue job must not be cancelled
         ScheduledCompletableFuture<?> secondJob = futures.getLast();
-        when(secondJob.getScheduledTime()).thenReturn(ZonedDateTime.now().minusSeconds(10));
+        clock.set(time2.plusSeconds(10));
 
-        Instant time3 = Instant.now().plusSeconds(3000);
+        Instant time3 = clock.instant().plusSeconds(3000);
         TimeSeries timeSeries3 = new TimeSeries(TimeSeries.Policy.ADD);
         timeSeries3.add(time3, new StringType("three"));
         manager.timeSeriesUpdated(TEST_ITEM, timeSeries3);
@@ -798,7 +983,8 @@ public class PersistenceManagerTest {
         manager.timeSeriesUpdated(TEST_ITEM3, timeSeries);
 
         // the time series entry is stored with its timestamp and decimal scale
-        verify(service).store(eq(TEST_ITEM3), eq(stateInPast.atZone(ZoneId.systemDefault())), eq(decimalState));
+        verify(service).store(eq(TEST_ITEM3), eq(stateInPast.atZone(ZoneId.systemDefault())), eq(decimalState),
+                isNull());
         // the restored item state keeps the decimal scale from the time series entry
         assertThat(TEST_ITEM3.getState(), is(decimalState));
         assertThat(TEST_ITEM3.getState().toString(), is("0.0"));
@@ -881,6 +1067,15 @@ public class PersistenceManagerTest {
         verify(persistenceServiceMock, times(1)).store(TEST_ITEM3, null);
 
         verifyNoMoreInteractions(persistenceServiceMock);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void mockSafeCallerFor(QueryablePersistenceService service) {
+        SafeCallerBuilder<@NonNull QueryablePersistenceService> builder = mock(SafeCallerBuilder.class);
+        when(safeCallerMock.create(service, QueryablePersistenceService.class)).thenReturn(builder);
+        when(builder.onTimeout(any())).thenReturn(builder);
+        when(builder.onException(any())).thenReturn(builder);
+        when(builder.build()).thenReturn(service);
     }
 
     /**
@@ -985,7 +1180,8 @@ public class PersistenceManagerTest {
 
         @Override
         public void store(Item item, ZonedDateTime date, State state, @Nullable String alias) {
-            store(item, date, state);
+            // do not delegate to store(Item, ZonedDateTime, State), that would record an additional spy invocation
+            states.put(date, state);
         }
 
         @Override
@@ -1046,6 +1242,27 @@ public class PersistenceManagerTest {
                             return "item";
                         }
                     }).toList();
+        }
+    }
+
+    private static class TestBulkPersistenceService extends TestModifiablePersistenceService {
+        @Override
+        public void store(Item item, TimeSeries timeSeries, @Nullable String alias) {
+            // a bulk implementation does not delegate to the single entry store
+        }
+    }
+
+    private static class TestFailingPersistenceService extends TestModifiablePersistenceService {
+        public static final String ID = "TFPS";
+
+        @Override
+        public String getId() {
+            return ID;
+        }
+
+        @Override
+        public void store(Item item, TimeSeries timeSeries, @Nullable String alias) {
+            throw new IllegalStateException("store failed");
         }
     }
 }
