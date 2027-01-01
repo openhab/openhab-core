@@ -695,7 +695,7 @@ public class UserResourceTest {
         when(userRegistry.getAll()).thenReturn(List.of(admin, user));
 
         assertThat(userResource.updateUserRoles("john", Set.of("user")).getStatus(), is(409));
-        assertThat(userResource.updateUserRoles("john", Set.of()).getStatus(), is(409));
+        assertThat(userResource.updateUserRoles("john", Set.of()).getStatus(), is(400));
         assertThat(userResource.deleteUser("john", securityContext).getStatus(), is(409));
 
         assertThat(admin.getRoles(), is(Set.of("administrator")));
@@ -771,6 +771,53 @@ public class UserResourceTest {
         }
         user.setApiTokens(tokens);
         return user;
+    }
+
+    @Test
+    public void testUpdateUserRolesRefusesAnEmptyList() {
+        ManagedUser admin = createManagedUser("admin", Set.of("administrator"));
+        ManagedUser user = createManagedUser("john", Set.of("user"));
+        when(userRegistry.get("john")).thenReturn(user);
+        when(userRegistry.getAll()).thenReturn(List.of(admin, user));
+
+        assertThat(userResource.updateUserRoles("john", Set.of()).getStatus(), is(400));
+        assertThat(user.getRoles(), is(Set.of("user")));
+        verify(userRegistry, never()).update(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { " ", "   ", "\t" })
+    public void createUserRefusesBlankNames(String name) {
+        CreateUserDTO dto = new CreateUserDTO();
+        dto.name = name;
+        dto.password = "password";
+        dto.roles = List.of("user");
+
+        Response response = userResource.createUser(dto);
+
+        assertThat(response.getStatus(), is(400));
+        verify(userRegistry, never()).register(any(), any(), any());
+    }
+
+    @Test
+    public void testListingsRefuseANegativePage() {
+        when(userRegistry.getAll()).thenReturn(List.of(createManagedUserWithSessions("admin", 1)));
+
+        assertThat(userResource.getAllSessions(null, -1, 10, null, null).getStatus(), is(400));
+        assertThat(userResource.getAllApiTokens(null, -1, 10, null, null).getStatus(), is(400));
+    }
+
+    @Test
+    public void testListingsFilterByPartOfTheNameIgnoringCase() throws IOException {
+        ManagedUser admin = createManagedUserWithSessions("admin", 1);
+        admin.setApiTokens(createManagedUserWithTokens("admin", 1).getApiTokens());
+        ManagedUser john = createManagedUserWithSessions("john", 1);
+        john.setApiTokens(createManagedUserWithTokens("john", 1).getApiTokens());
+        when(userRegistry.getAll()).thenReturn(List.of(admin, john));
+
+        assertThat(field(readList(userResource.getAllSessions("JO", 0, 0, null, null)), "user"), is(List.of("john")));
+        assertThat(field(readList(userResource.getAllApiTokens("oh", 0, 0, null, null)), "user"), is(List.of("john")));
+        assertThat(readList(userResource.getAllSessions("x", 0, 0, null, null)).size(), is(0));
     }
 
     @ParameterizedTest
