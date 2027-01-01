@@ -142,7 +142,8 @@ public class MagicBindingSmokeTest extends JavaOSGiTest {
                 .orElseThrow();
 
         for (AbstractRegistry<?, ?, ?> registry : List.of((AbstractRegistry<?, ?, ?>) things,
-                (AbstractRegistry<?, ?, ?>) items, links, (AbstractRegistry<?, ?, ?>) rules)) {
+                (AbstractRegistry<?, ?, ?>) items, (AbstractRegistry<?, ?, ?>) links,
+                (AbstractRegistry<?, ?, ?>) rules)) {
             registry.waitForCompletedAsyncActivationTasks();
         }
 

@@ -15,32 +15,34 @@ package org.openhab.core.automation.module.script.providersupport.shared;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.automation.module.script.providersupport.ProviderRegistry;
-import org.openhab.core.common.registry.Registry;
 import org.openhab.core.common.registry.RegistryChangeListener;
+import org.openhab.core.items.Item;
+import org.openhab.core.thing.ChannelUID;
+import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingUID;
+import org.openhab.core.thing.UID;
 import org.openhab.core.thing.link.ItemChannelLink;
 import org.openhab.core.thing.link.ItemChannelLinkRegistry;
 
 /**
- * The {@link ProviderItemChannelLinkRegistry} is implementing a {@link Registry} to provide a comfortable way to
- * provide {@link ItemChannelLink}s from scripts without worrying about the need to remove them again when the script is
- * unloaded.
+ * The {@link ProviderItemChannelLinkRegistry} is implementing an {@link ItemChannelLinkRegistry} to provide a
+ * comfortable way to provide {@link ItemChannelLink}s from scripts without worrying about the need to remove them again
+ * when the script is unloaded.
  * Nonetheless, using the {@link #addPermanent(ItemChannelLink)} method it is still possible to them permanently.
  * <p>
  * Use a new instance of this class for each {@link javax.script.ScriptEngine}.
- * <p>
- * ATTENTION: This class does not provide the same methods as {@link ItemChannelLinkRegistry}.
  *
  * @author Florian Hotze - Initial contribution
  */
 @NonNullByDefault
-public class ProviderItemChannelLinkRegistry implements Registry<ItemChannelLink, String>, ProviderRegistry {
+public class ProviderItemChannelLinkRegistry implements ItemChannelLinkRegistry, ProviderRegistry {
     private final ItemChannelLinkRegistry itemChannelLinkRegistry;
 
     private final Set<String> uids = new HashSet<>();
@@ -123,30 +125,50 @@ public class ProviderItemChannelLinkRegistry implements Registry<ItemChannelLink
         return itemChannelLinkRegistry.remove(key);
     }
 
+    @Override
+    public Set<ChannelUID> getBoundChannels(String itemName) {
+        return itemChannelLinkRegistry.getBoundChannels(itemName);
+    }
+
+    @Override
+    public Set<Item> getLinkedItems(UID uid) {
+        return itemChannelLinkRegistry.getLinkedItems(uid);
+    }
+
+    @Override
+    public Set<Thing> getBoundThings(String itemName) {
+        return itemChannelLinkRegistry.getBoundThings(itemName);
+    }
+
+    @Override
     public int removeLinksForThing(ThingUID thingUID) {
         int removedLinks = 0;
         Collection<ItemChannelLink> itemChannelLinks = getAll();
         for (ItemChannelLink itemChannelLink : itemChannelLinks) {
             if (itemChannelLink.getLinkedUID().getThingUID().equals(thingUID)) {
-                this.remove(itemChannelLink.getUID());
-                removedLinks++;
+                if (this.remove(itemChannelLink.getUID()) != null) {
+                    removedLinks++;
+                }
             }
         }
         return removedLinks;
     }
 
+    @Override
     public int removeLinksForItem(String itemName) {
         int removedLinks = 0;
         Collection<ItemChannelLink> itemChannelLinks = getAll();
         for (ItemChannelLink itemChannelLink : itemChannelLinks) {
             if (itemChannelLink.getItemName().equals(itemName)) {
-                this.remove(itemChannelLink.getUID());
-                removedLinks++;
+                if (this.remove(itemChannelLink.getUID()) != null) {
+                    removedLinks++;
+                }
             }
         }
         return removedLinks;
     }
 
+    @Override
     public int purge() {
         List<String> toRemove = itemChannelLinkRegistry.getOrphanLinks().keySet().stream().map(ItemChannelLink::getUID)
                 .filter(i -> scriptedProvider.get(i) != null).toList();
@@ -157,10 +179,45 @@ public class ProviderItemChannelLinkRegistry implements Registry<ItemChannelLink
     }
 
     @Override
+    public Map<ItemChannelLink, ItemChannelLinkProblem> getOrphanLinks() {
+        return itemChannelLinkRegistry.getOrphanLinks();
+    }
+
+    @Override
     public void removeAllAddedByScript() {
         for (String uid : uids) {
             scriptedProvider.remove(uid);
         }
         uids.clear();
+    }
+
+    @Override
+    public boolean isLinked(String itemName, UID uid) {
+        return itemChannelLinkRegistry.isLinked(itemName, uid);
+    }
+
+    @Override
+    public boolean isLinked(String itemName) {
+        return itemChannelLinkRegistry.isLinked(itemName);
+    }
+
+    @Override
+    public boolean isLinked(UID uid) {
+        return itemChannelLinkRegistry.isLinked(uid);
+    }
+
+    @Override
+    public Set<String> getLinkedItemNames(UID uid) {
+        return itemChannelLinkRegistry.getLinkedItemNames(uid);
+    }
+
+    @Override
+    public Set<ItemChannelLink> getLinks(UID uid) {
+        return itemChannelLinkRegistry.getLinks(uid);
+    }
+
+    @Override
+    public Set<ItemChannelLink> getLinks(String itemName) {
+        return itemChannelLinkRegistry.getLinks(itemName);
     }
 }
