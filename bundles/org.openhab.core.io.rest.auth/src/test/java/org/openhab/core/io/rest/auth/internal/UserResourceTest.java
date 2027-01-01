@@ -20,10 +20,16 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -339,11 +345,23 @@ public class UserResourceTest {
     public void testDeleteUserSuccess() {
         ManagedUser user = createManagedUser("john", Set.of("user"));
         when(userRegistry.get("john")).thenReturn(user);
+        when(userRegistry.remove("john")).thenReturn(user);
 
         Response response = userResource.deleteUser("john", securityContext);
 
         assertThat(response.getStatus(), is(200));
         verify(userRegistry).remove("john");
+    }
+
+    @Test
+    public void testDeleteUserReturns405WhenTheRegistryCannotRemoveTheUser() {
+        ManagedUser user = createManagedUser("john", Set.of("user"));
+        when(userRegistry.get("john")).thenReturn(user);
+        when(userRegistry.remove("john")).thenReturn(null);
+
+        Response response = userResource.deleteUser("john", securityContext);
+
+        assertThat(response.getStatus(), is(405));
     }
 
     @Test
@@ -371,67 +389,77 @@ public class UserResourceTest {
     // --- GET /auth/users/sessions (all users) ---
 
     @Test
-    public void testGetAllSessionsReturnsSessionsFromAllUsers() {
+    public void testGetAllSessionsReturnsSessionsFromAllUsers() throws IOException {
         ManagedUser user1 = createManagedUserWithSessions("admin", 2);
         ManagedUser user2 = createManagedUserWithSessions("john", 1);
         when(userRegistry.getAll()).thenReturn(List.of(user1, user2));
 
-        Response response = userResource.getAllSessions(null, 0, 0, null, null);
+        Response response = userResource.getAllSessions(null, 0, 0, "user", "asc");
 
         assertThat(response.getStatus(), is(200));
+        assertThat(field(readList(response), "user"), is(List.of("admin", "admin", "john")));
     }
 
     @Test
-    public void testGetAllSessionsReturnsEmptyWhenNoSessions() {
+    public void testGetAllSessionsReturnsEmptyWhenNoSessions() throws IOException {
         ManagedUser user = createManagedUser("admin", Set.of("administrator"));
         when(userRegistry.getAll()).thenReturn(List.of(user));
 
         Response response = userResource.getAllSessions(null, 0, 0, null, null);
 
         assertThat(response.getStatus(), is(200));
+        assertThat(readList(response).size(), is(0));
     }
 
     @Test
-    public void testGetAllSessionsPagination() {
+    public void testGetAllSessionsPagination() throws IOException {
         ManagedUser user = createManagedUserWithSessions("admin", 5);
         when(userRegistry.getAll()).thenReturn(List.of(user));
 
-        // Page 0 with length 2
-        Response response = userResource.getAllSessions(null, 0, 2, null, null);
-        assertThat(response.getStatus(), is(200));
-
-        // Page 1 with length 2
-        response = userResource.getAllSessions(null, 1, 2, null, null);
-        assertThat(response.getStatus(), is(200));
+        // newest refresh first by default
+        assertThat(field(readList(userResource.getAllSessions(null, 0, 2, null, null)), "sessionId"),
+                is(List.of("sess4", "sess3")));
+        assertThat(field(readList(userResource.getAllSessions(null, 1, 2, null, null)), "sessionId"),
+                is(List.of("sess2", "sess1")));
+        assertThat(field(readList(userResource.getAllSessions(null, 2, 2, null, null)), "sessionId"),
+                is(List.of("sess0")));
     }
 
     @Test
-    public void testGetAllSessionsNoPagingWhenPageLengthZero() {
+    public void testGetAllSessionsNoPagingWhenPageLengthZero() throws IOException {
         ManagedUser user = createManagedUserWithSessions("admin", 3);
         when(userRegistry.getAll()).thenReturn(List.of(user));
 
         // pagelength 0 means return all
         Response response = userResource.getAllSessions(null, 0, 0, null, null);
+
         assertThat(response.getStatus(), is(200));
+        assertThat(readList(response).size(), is(3));
     }
 
     @Test
-    public void testGetAllSessionsFilterByUser() {
+    public void testGetAllSessionsFilterByUser() throws IOException {
         ManagedUser user1 = createManagedUserWithSessions("admin", 2);
         ManagedUser user2 = createManagedUserWithSessions("john", 1);
         when(userRegistry.getAll()).thenReturn(List.of(user1, user2));
 
         Response response = userResource.getAllSessions("john", 0, 0, null, null);
+
         assertThat(response.getStatus(), is(200));
+        List<Map<String, Object>> sessions = readList(response);
+        assertThat(field(sessions, "user"), is(List.of("john")));
+        assertThat(field(sessions, "sessionId"), is(List.of("sess0")));
     }
 
     @Test
-    public void testGetAllSessionsOrderBy() {
+    public void testGetAllSessionsOrderBy() throws IOException {
         ManagedUser user = createManagedUserWithSessions("admin", 3);
         when(userRegistry.getAll()).thenReturn(List.of(user));
 
-        Response response = userResource.getAllSessions(null, 0, 0, "createdTime", "asc");
-        assertThat(response.getStatus(), is(200));
+        assertThat(field(readList(userResource.getAllSessions(null, 0, 0, "lastRefreshTime", "asc")), "sessionId"),
+                is(List.of("sess0", "sess1", "sess2")));
+        assertThat(field(readList(userResource.getAllSessions(null, 0, 0, "lastRefreshTime", "desc")), "sessionId"),
+                is(List.of("sess2", "sess1", "sess0")));
     }
 
     // --- GET /auth/users/{userId}/sessions ---
@@ -501,70 +529,95 @@ public class UserResourceTest {
         verify(userRegistry, never()).removeUserSession(any(), any());
     }
 
+    @Test
+    public void testRevokeUserSessionReturns409WhenTheIdMatchesSeveralSessions() {
+        ManagedUser user = createManagedUser("admin", Set.of("administrator"));
+        user.setSessions(new ArrayList<>(List.of(
+                new UserSession("12345678-1111-4111-8111-111111111111", "refresh1", "client1", "http://localhost:8080",
+                        "admin"),
+                new UserSession("12345678-2222-4222-8222-222222222222", "refresh2", "client2", "http://localhost:8080",
+                        "admin"))));
+        when(userRegistry.get("admin")).thenReturn(user);
+
+        Response response = userResource.revokeUserSession("admin", "12345678");
+
+        assertThat(response.getStatus(), is(409));
+        verify(userRegistry, never()).removeUserSession(any(), any());
+    }
+
     // --- GET /auth/users/apitokens (all users) ---
 
     @Test
-    public void testGetAllApiTokensReturnsTokensFromAllUsers() {
+    public void testGetAllApiTokensReturnsTokensFromAllUsers() throws IOException {
         ManagedUser user1 = createManagedUserWithTokens("admin", 2);
         ManagedUser user2 = createManagedUserWithTokens("john", 1);
         when(userRegistry.getAll()).thenReturn(List.of(user1, user2));
 
-        Response response = userResource.getAllApiTokens(null, 0, 0, null, null);
+        Response response = userResource.getAllApiTokens(null, 0, 0, "user", "asc");
 
         assertThat(response.getStatus(), is(200));
+        assertThat(field(readList(response), "user"), is(List.of("admin", "admin", "john")));
     }
 
     @Test
-    public void testGetAllApiTokensReturnsEmptyWhenNoTokens() {
+    public void testGetAllApiTokensReturnsEmptyWhenNoTokens() throws IOException {
         ManagedUser user = createManagedUser("admin", Set.of("administrator"));
         when(userRegistry.getAll()).thenReturn(List.of(user));
 
         Response response = userResource.getAllApiTokens(null, 0, 0, null, null);
 
         assertThat(response.getStatus(), is(200));
+        assertThat(readList(response).size(), is(0));
     }
 
     @Test
-    public void testGetAllApiTokensPagination() {
+    public void testGetAllApiTokensPagination() throws IOException {
         ManagedUser user = createManagedUserWithTokens("admin", 5);
         when(userRegistry.getAll()).thenReturn(List.of(user));
 
-        // Page 0 with length 2
-        Response response = userResource.getAllApiTokens(null, 0, 2, null, null);
-        assertThat(response.getStatus(), is(200));
-
-        // Page 1 with length 2
-        response = userResource.getAllApiTokens(null, 1, 2, null, null);
-        assertThat(response.getStatus(), is(200));
+        assertThat(field(readList(userResource.getAllApiTokens(null, 0, 2, "name", "asc")), "name"),
+                is(List.of("token-0", "token-1")));
+        assertThat(field(readList(userResource.getAllApiTokens(null, 1, 2, "name", "asc")), "name"),
+                is(List.of("token-2", "token-3")));
+        assertThat(field(readList(userResource.getAllApiTokens(null, 2, 2, "name", "asc")), "name"),
+                is(List.of("token-4")));
     }
 
     @Test
-    public void testGetAllApiTokensNoPagingWhenPageLengthZero() {
+    public void testGetAllApiTokensNoPagingWhenPageLengthZero() throws IOException {
         ManagedUser user = createManagedUserWithTokens("admin", 3);
         when(userRegistry.getAll()).thenReturn(List.of(user));
 
         // pagelength 0 means return all
         Response response = userResource.getAllApiTokens(null, 0, 0, null, null);
+
         assertThat(response.getStatus(), is(200));
+        assertThat(readList(response).size(), is(3));
     }
 
     @Test
-    public void testGetAllApiTokensFilterByUser() {
+    public void testGetAllApiTokensFilterByUser() throws IOException {
         ManagedUser user1 = createManagedUserWithTokens("admin", 2);
         ManagedUser user2 = createManagedUserWithTokens("john", 1);
         when(userRegistry.getAll()).thenReturn(List.of(user1, user2));
 
         Response response = userResource.getAllApiTokens("john", 0, 0, null, null);
+
         assertThat(response.getStatus(), is(200));
+        List<Map<String, Object>> tokens = readList(response);
+        assertThat(field(tokens, "user"), is(List.of("john")));
+        assertThat(field(tokens, "name"), is(List.of("token-0")));
     }
 
     @Test
-    public void testGetAllApiTokensOrderBy() {
+    public void testGetAllApiTokensOrderBy() throws IOException {
         ManagedUser user = createManagedUserWithTokens("admin", 3);
         when(userRegistry.getAll()).thenReturn(List.of(user));
 
-        Response response = userResource.getAllApiTokens(null, 0, 0, "name", "asc");
-        assertThat(response.getStatus(), is(200));
+        assertThat(field(readList(userResource.getAllApiTokens(null, 0, 0, "name", "asc")), "name"),
+                is(List.of("token-0", "token-1", "token-2")));
+        assertThat(field(readList(userResource.getAllApiTokens(null, 0, 0, "name", "desc")), "name"),
+                is(List.of("token-2", "token-1", "token-0")));
     }
 
     // --- GET /auth/users/{userId}/apitokens ---
@@ -688,11 +741,26 @@ public class UserResourceTest {
         ManagedUser user = createManagedUser(name, Set.of("administrator"));
         List<UserSession> sessions = new ArrayList<>();
         for (int i = 0; i < sessionCount; i++) {
-            sessions.add(new UserSession("sess" + i + "-uuid-" + i, "refresh" + i, "client" + i,
-                    "http://localhost:8080", "admin"));
+            UserSession session = new UserSession("sess" + i + "-uuid-" + i, "refresh" + i, "client" + i,
+                    "http://localhost:8080", "admin");
+            // distinct refresh times, so the order doesn't depend on how fast the test runs
+            session.setLastRefreshTime(new Date(1_700_000_000_000L + i * 60_000L));
+            sessions.add(session);
         }
         user.setSessions(sessions);
         return user;
+    }
+
+    private static List<Map<String, Object>> readList(Response response) throws IOException {
+        try (InputStream entity = (InputStream) response.getEntity()) {
+            return Objects.requireNonNull(new Gson().fromJson(new String(entity.readAllBytes(), StandardCharsets.UTF_8),
+                    new TypeToken<List<Map<String, Object>>>() {
+                    }.getType()));
+        }
+    }
+
+    private static List<String> field(List<Map<String, Object>> records, String name) {
+        return records.stream().map(record -> String.valueOf(record.get(name))).toList();
     }
 
     private ManagedUser createManagedUserWithTokens(String name, int tokenCount) {

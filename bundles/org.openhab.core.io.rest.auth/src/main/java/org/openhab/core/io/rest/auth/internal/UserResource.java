@@ -296,6 +296,7 @@ public class UserResource implements RESTResource {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "400", description = "Cannot delete own account"),
             @ApiResponse(responseCode = "404", description = "User not found"),
+            @ApiResponse(responseCode = "405", description = "User is not editable"),
             @ApiResponse(responseCode = "409", description = "The user is the last administrator") })
     public synchronized Response deleteUser(@PathParam("userId") String userId,
             @Context SecurityContext securityContext) {
@@ -313,7 +314,11 @@ public class UserResource implements RESTResource {
             return lastAdministrator();
         }
 
-        userRegistry.remove(userId);
+        // the registry only removes users of its managed provider
+        if (userRegistry.remove(userId) == null) {
+            return JSONResponse.createErrorResponse(Status.METHOD_NOT_ALLOWED,
+                    "User '" + userId + "' is not editable.");
+        }
         logger.info("Deleted user '{}'", userId);
         return Response.ok().build();
     }
@@ -437,7 +442,8 @@ public class UserResource implements RESTResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "revokeUserSession", summary = "Revoke a specific session for a user.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
-            @ApiResponse(responseCode = "404", description = "User or session not found") })
+            @ApiResponse(responseCode = "404", description = "User or session not found"),
+            @ApiResponse(responseCode = "409", description = "The session ID matches more than one session") })
     public Response revokeUserSession(@PathParam("userId") String userId, @PathParam("sessionId") String sessionId) {
         User user = userRegistry.get(userId);
         if (user == null) {
@@ -447,13 +453,17 @@ public class UserResource implements RESTResource {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "User not found: " + userId);
         }
 
-        Optional<UserSession> session = authenticatedUser.getSessions().stream()
-                .filter(s -> s.getSessionId().startsWith(sessionId + "-")).findAny();
-        if (session.isEmpty()) {
+        // the listings only show the first part of a session ID, which two sessions can share
+        List<UserSession> sessions = authenticatedUser.getSessions().stream()
+                .filter(s -> s.getSessionId().startsWith(sessionId + "-")).toList();
+        if (sessions.isEmpty()) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "Session not found: " + sessionId);
         }
-
-        userRegistry.removeUserSession(user, session.get());
+        if (sessions.size() > 1) {
+            return JSONResponse.createErrorResponse(Status.CONFLICT,
+                    "The session ID " + sessionId + " matches more than one session.");
+        }
+        userRegistry.removeUserSession(user, sessions.getFirst());
         logger.info("Revoked session '{}' for user '{}'", sessionId, userId);
         return Response.ok().build();
     }
