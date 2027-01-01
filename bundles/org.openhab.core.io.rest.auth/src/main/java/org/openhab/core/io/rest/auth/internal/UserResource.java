@@ -16,26 +16,11 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-
-import jakarta.annotation.security.RolesAllowed;
-import jakarta.ws.rs.Consumes;
-import jakarta.ws.rs.DELETE;
-import jakarta.ws.rs.GET;
-import jakarta.ws.rs.POST;
-import jakarta.ws.rs.PUT;
-import jakarta.ws.rs.Path;
-import jakarta.ws.rs.PathParam;
-import jakarta.ws.rs.Produces;
-import jakarta.ws.rs.QueryParam;
-import jakarta.ws.rs.core.Context;
-import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.Response.Status;
-import jakarta.ws.rs.core.SecurityContext;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -69,6 +54,21 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.security.RolesAllowed;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.Response.Status;
+import jakarta.ws.rs.core.SecurityContext;
 
 /**
  * This resource provides REST endpoints for user management operations.
@@ -89,6 +89,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
  * </ul>
  *
  * @author Gabor Bicskei - Initial contribution
+ * @author Stamate Viorel - Keep at least one administrator
  */
 @Component(service = { RESTResource.class, UserResource.class })
 @JakartarsResource
@@ -169,7 +170,10 @@ public class UserResource implements RESTResource {
             @ApiResponse(responseCode = "201", description = "User created", content = @Content(schema = @Schema(implementation = UserDTO.class))),
             @ApiResponse(responseCode = "400", description = "Missing or invalid fields"),
             @ApiResponse(responseCode = "409", description = "User already exists") })
-    public Response createUser(CreateUserDTO data) {
+    public Response createUser(@Nullable CreateUserDTO data) {
+        if (data == null) {
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "A user is required.");
+        }
         String name = data.name;
         String password = data.password;
         Collection<String> roles = data.roles;
@@ -183,9 +187,8 @@ public class UserResource implements RESTResource {
         if (roles == null || roles.isEmpty()) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "At least one role is required.");
         }
-        if (!VALID_ROLES.containsAll(roles)) {
-            return JSONResponse.createErrorResponse(Status.BAD_REQUEST,
-                    "Invalid roles. Allowed values: " + VALID_ROLES);
+        if (!areValidRoles(roles)) {
+            return invalidRoles();
         }
 
         if (userRegistry.get(name) != null) {
@@ -213,11 +216,11 @@ public class UserResource implements RESTResource {
     @Operation(operationId = "updateUserRoles", summary = "Update the roles of a user (replaces all existing roles).", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = UserDTO.class))),
             @ApiResponse(responseCode = "400", description = "Invalid roles"),
-            @ApiResponse(responseCode = "404", description = "User not found") })
-    public Response updateUserRoles(@PathParam("userId") String userId, Set<String> roles) {
-        if (!VALID_ROLES.containsAll(roles)) {
-            return JSONResponse.createErrorResponse(Status.BAD_REQUEST,
-                    "Invalid roles. Allowed values: " + VALID_ROLES);
+            @ApiResponse(responseCode = "404", description = "User not found"),
+            @ApiResponse(responseCode = "409", description = "The user is the last administrator") })
+    public synchronized Response updateUserRoles(@PathParam("userId") String userId, @Nullable Set<String> roles) {
+        if (roles == null || !areValidRoles(roles)) {
+            return invalidRoles();
         }
 
         User user = userRegistry.get(userId);
@@ -227,6 +230,10 @@ public class UserResource implements RESTResource {
         if (!(user instanceof ManagedUser managedUser)) {
             return JSONResponse.createErrorResponse(Status.INTERNAL_SERVER_ERROR,
                     "Cannot update roles for user: " + userId);
+        }
+
+        if (!roles.contains(Role.ADMIN) && isLastAdministrator(user)) {
+            return lastAdministrator();
         }
 
         managedUser.setRoles(new HashSet<>(roles));
@@ -250,8 +257,8 @@ public class UserResource implements RESTResource {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "400", description = "Missing required fields"),
             @ApiResponse(responseCode = "404", description = "User not found") })
-    public Response changeUserPassword(@PathParam("userId") String userId, ChangePasswordDTO data) {
-        String newPassword = data.newPassword;
+    public Response changeUserPassword(@PathParam("userId") String userId, @Nullable ChangePasswordDTO data) {
+        String newPassword = data == null ? null : data.newPassword;
         if (newPassword == null || newPassword.isEmpty()) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "A new password is required.");
         }
@@ -281,8 +288,10 @@ public class UserResource implements RESTResource {
     @Operation(operationId = "deleteUser", summary = "Delete a user.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "400", description = "Cannot delete own account"),
-            @ApiResponse(responseCode = "404", description = "User not found") })
-    public Response deleteUser(@PathParam("userId") String userId, @Context SecurityContext securityContext) {
+            @ApiResponse(responseCode = "404", description = "User not found"),
+            @ApiResponse(responseCode = "409", description = "The user is the last administrator") })
+    public synchronized Response deleteUser(@PathParam("userId") String userId,
+            @Context SecurityContext securityContext) {
         User user = userRegistry.get(userId);
         if (user == null) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "User not found: " + userId);
@@ -293,10 +302,33 @@ public class UserResource implements RESTResource {
             logger.warn("Rejected attempt to delete own account '{}'", userId);
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "Cannot delete your own account.");
         }
+        if (isLastAdministrator(user)) {
+            return lastAdministrator();
+        }
 
         userRegistry.remove(userId);
         logger.info("Deleted user '{}'", userId);
         return Response.ok().build();
+    }
+
+    private static boolean areValidRoles(Collection<String> roles) {
+        return roles.stream().noneMatch(Objects::isNull) && VALID_ROLES.containsAll(roles);
+    }
+
+    private static Response invalidRoles() {
+        return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "Invalid roles. Allowed values: " + VALID_ROLES);
+    }
+
+    /**
+     * Checks whether nobody could manage users anymore without this user.
+     */
+    private boolean isLastAdministrator(User user) {
+        return user.getRoles().contains(Role.ADMIN) && userRegistry.getAll().stream()
+                .noneMatch(other -> !other.getName().equals(user.getName()) && other.getRoles().contains(Role.ADMIN));
+    }
+
+    private static Response lastAdministrator() {
+        return JSONResponse.createErrorResponse(Status.CONFLICT, "At least one administrator is required.");
     }
 
     // --- Session management endpoints ---

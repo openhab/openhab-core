@@ -26,9 +26,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.SecurityContext;
-
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +39,12 @@ import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserApiToken;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.auth.UserSession;
+
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.SecurityContext;
 
 /**
  * Tests for {@link UserResource}.
@@ -625,6 +628,50 @@ public class UserResourceTest {
 
         assertThat(response.getStatus(), is(404));
         verify(userRegistry, never()).removeUserApiToken(any(), any());
+    }
+
+    // --- last administrator ---
+
+    @Test
+    public void testLastAdministratorCannotBeDemotedOrDeleted() {
+        ManagedUser admin = createManagedUser("john", Set.of("administrator"));
+        ManagedUser user = createManagedUser("jane", Set.of("user"));
+        when(userRegistry.get("john")).thenReturn(admin);
+        when(userRegistry.getAll()).thenReturn(List.of(admin, user));
+
+        assertThat(userResource.updateUserRoles("john", Set.of("user")).getStatus(), is(409));
+        assertThat(userResource.updateUserRoles("john", Set.of()).getStatus(), is(409));
+        assertThat(userResource.deleteUser("john", securityContext).getStatus(), is(409));
+
+        assertThat(admin.getRoles(), is(Set.of("administrator")));
+        verify(userRegistry, never()).update(any());
+        verify(userRegistry, never()).remove(any());
+    }
+
+    @Test
+    public void testAdministratorCanBeDemotedWhenAnotherOneIsLeft() {
+        ManagedUser john = createManagedUser("john", Set.of("administrator"));
+        ManagedUser jane = createManagedUser("jane", Set.of("administrator"));
+        when(userRegistry.get("john")).thenReturn(john);
+        when(userRegistry.getAll()).thenReturn(List.of(john, jane));
+
+        assertThat(userResource.updateUserRoles("john", Set.of("user")).getStatus(), is(200));
+        assertThat(john.getRoles(), is(Set.of("user")));
+    }
+
+    @Test
+    public void testMissingBodyIsRefused() {
+        assertThat(userResource.createUser(null).getStatus(), is(400));
+        assertThat(userResource.updateUserRoles("john", null).getStatus(), is(400));
+        assertThat(userResource.changeUserPassword("john", null).getStatus(), is(400));
+    }
+
+    @Test
+    public void testNullRoleIsRefused() {
+        Set<String> roles = new Gson().fromJson("[null]", new TypeToken<Set<String>>() {
+        }.getType());
+
+        assertThat(userResource.updateUserRoles("john", roles).getStatus(), is(400));
     }
 
     // --- Helper methods ---
