@@ -187,6 +187,7 @@
 	<feature name="openhab-core-io-http-auth" version="${project.version}">
 		<feature>openhab-core-base</feature>
 		<feature>openhab-core-auth-jaas</feature>
+		<feature dependency="true">openhab-core-io-rest-auth</feature>
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.http.auth/${project.version}</bundle>
 	</feature>
 

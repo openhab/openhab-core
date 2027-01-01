@@ -37,6 +37,7 @@ import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.auth.UserSession;
 import org.openhab.core.i18n.LocaleProvider;
+import org.openhab.core.io.rest.auth.AuthFilter;
 import org.openhab.core.util.StringUtils;
 import org.osgi.framework.BundleContext;
 import org.osgi.service.component.annotations.Activate;
@@ -66,8 +67,14 @@ import jakarta.ws.rs.core.HttpHeaders;
  * prominently, and the user has to type its host name before signing in, so a code is never handed to an external
  * site the user didn't knowingly pick.
  *
+ * When the page is opened under a host name that is not trusted as a name of this server, the user has to type that
+ * name as well. A web site can make one of its own names lead to this server, and signing in under such a name would
+ * let that site's pages act as the user. The name becomes trusted for requests without credentials only when an
+ * administrator confirms it this way.
+ *
  * @author Yannick Schaus - initial contribution
  * @author Dan Cunningham - Length limits on stored request values, single first administrator sign-up
+ * @author Dan Cunningham - Confirmation of host names that are not trusted yet
  *
  */
 @NonNullByDefault
@@ -80,6 +87,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
 
     static final String CONFIG_ALLOW_EXTERNAL_SITES = "allowExternalSites";
     static final String CONFIRM_HOST_PARAM = "confirm_host";
+    static final String CONFIRM_SERVER_HOST_PARAM = "confirm_server_host";
 
     // The code challenge is kept in the user's record until the code is exchanged, so its length is limited.
     static final int MAX_CODE_CHALLENGE_LENGTH = 128;
@@ -90,18 +98,23 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
     private static final String X_FORWARDED_PROTO = "X-Forwarded-Proto";
     private static final String X_FORWARDED_HOST = "X-Forwarded-Host";
 
-    // set by the servlet to show the host confirmation field, never taken from the request
+    // set by the servlet to show the host confirmation fields, never taken from the request
     private static final String EXTERNAL_HOST_PARAM = "external_host";
+    private static final String SERVER_HOST_PARAM = "server_host";
 
     private final Logger logger = LoggerFactory.getLogger(AuthorizePageServlet.class);
+
+    private final AuthFilter authFilter;
 
     private volatile boolean allowExternalSites = true;
 
     @Activate
     public AuthorizePageServlet(BundleContext bundleContext, @Reference UserRegistry userRegistry,
             @Reference AuthenticationProvider authProvider, @Reference LocaleProvider localeProvider,
-            @Reference LoginLimiter loginLimiter, @Nullable Map<String, Object> config) {
+            @Reference LoginLimiter loginLimiter, @Reference AuthFilter authFilter,
+            @Nullable Map<String, Object> config) {
         super(bundleContext, userRegistry, authProvider, localeProvider, loginLimiter);
+        this.authFilter = authFilter;
         modified(config);
     }
 
@@ -125,6 +138,8 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
 
             @Nullable
             String externalHost = externalHost(req, redirectUri);
+            @Nullable
+            String serverHost = serverHost(req);
             String message;
             boolean hideForm = false;
             if (externalHost != null && isSignupMode()) {
@@ -135,8 +150,14 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
                 message = externalPrompt(externalHost, redirectUri);
             } else if (isSignupMode()) {
                 message = getLocalizedMessage("auth.createaccount.prompt");
-            } else {
+            } else if (serverHost == null) {
                 message = String.format(getLocalizedMessage("auth.login.prompt"), scope, clientId);
+            } else {
+                message = "";
+            }
+            if (serverHost != null) {
+                params.put(SERVER_HOST_PARAM, new String[] { serverHost });
+                message += serverHostPrompt(serverHost);
             }
             resp.setContentType("text/html;charset=UTF-8");
             resp.getWriter().append(getPageBody(params, message, hideForm));
@@ -169,21 +190,24 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
                 // set before any failure below, so a retry page still asks for the site name
                 params.put(EXTERNAL_HOST_PARAM, new String[] { externalHost });
             }
+            @Nullable
+            String serverHost = serverHost(req);
+            if (serverHost != null) {
+                params.put(SERVER_HOST_PARAM, new String[] { serverHost });
+            }
             if (!params.containsKey("csrf_token") || !csrfTokens.isValid(params.get("csrf_token")[0])) {
                 throw new AuthenticationException("CSRF check failed");
             }
-            if (externalHost != null) {
-                String typedHost = params.containsKey(CONFIRM_HOST_PARAM) ? params.get(CONFIRM_HOST_PARAM)[0] : "";
-                if (!externalHost.equalsIgnoreCase(typedHost.strip())) {
-                    logger.warn("Site name confirmation for {} failed from {}", externalHost, req.getRemoteAddr());
-                    csrfTokens.use(params.get("csrf_token")[0]);
-                    String message = "<div class=\"error\">" + getLocalizedMessage("auth.redirect.confirm.fail")
-                            + "</div>" + externalPrompt(externalHost, baseRedirectUri);
-                    resp.setContentType("text/html;charset=UTF-8");
-                    resp.getWriter().append(getPageBody(params, message, false));
-                    resp.getWriter().close();
-                    return;
-                }
+            String csrfToken = params.get("csrf_token")[0];
+            if (externalHost != null && !isConfirmed(params, CONFIRM_HOST_PARAM, externalHost)) {
+                logger.warn("Site name confirmation for {} failed from {}", externalHost, req.getRemoteAddr());
+                refuseConfirmation(resp, params, csrfToken, "auth.redirect.confirm.fail");
+                return;
+            }
+            if (serverHost != null && !isConfirmed(params, CONFIRM_SERVER_HOST_PARAM, serverHost)) {
+                logger.warn("Host name confirmation for {} failed from {}", serverHost, req.getRemoteAddr());
+                refuseConfirmation(resp, params, csrfToken, "auth.login.prompt.host.fail");
+                return;
             }
 
             if (!params.containsKey("username")) {
@@ -202,7 +226,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
                     ? params.get("code_challenge_method")[0]
                     : null;
 
-            if (!csrfTokens.use(params.get("csrf_token")[0])) {
+            if (!csrfTokens.use(csrfToken)) {
                 throw new AuthenticationException("CSRF check failed");
             }
 
@@ -227,6 +251,9 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
                 user = login(req.getRemoteAddr(), username, password);
             }
 
+            if (serverHost != null) {
+                authFilter.learnHostName(serverHost, user);
+            }
             if (externalHost != null) {
                 logger.info("User {} granted access to the external site {}", user.getName(), baseRedirectUri);
             }
@@ -340,25 +367,68 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
         }
         hiddenFormFields += hiddenInput("code_challenge", codeChallenge);
         hiddenFormFields += hiddenInput("code_challenge_method", codeChallengeMethod);
-        if (params.containsKey(EXTERNAL_HOST_PARAM)) {
-            // never prefilled: the user has to type it
-            hiddenFormFields += "<div><input class=\"field confirm\" type=\"text\" name=\"" + CONFIRM_HOST_PARAM
-                    + "\" placeholder=\""
-                    + escape(String.format(getLocalizedMessage("auth.placeholder.confirmhost"),
-                            params.get(EXTERNAL_HOST_PARAM)[0]))
-                    + "\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" required></div>";
+        String @Nullable [] externalHost = params.get(EXTERNAL_HOST_PARAM);
+        if (externalHost != null) {
+            hiddenFormFields += confirmationField(CONFIRM_HOST_PARAM, externalHost[0]);
+        }
+        String @Nullable [] serverHost = params.get(SERVER_HOST_PARAM);
+        if (serverHost != null) {
+            hiddenFormFields += confirmationField(CONFIRM_SERVER_HOST_PARAM, serverHost[0]);
         }
 
         return hiddenFormFields;
     }
 
+    private String confirmationField(String name, String host) {
+        // never prefilled: the user has to type it
+        return "<div><input class=\"field confirm\" type=\"text\" name=\"" + name + "\" placeholder=\""
+                + escape(String.format(getLocalizedMessage("auth.placeholder.confirmhost"), host))
+                + "\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" required></div>";
+    }
+
     @Override
     protected String getFailedLoginMessage(Map<String, String[]> params) {
         String message = super.getFailedLoginMessage(params);
-        if (params.containsKey(EXTERNAL_HOST_PARAM)) {
-            message += " " + externalPrompt(params.get(EXTERNAL_HOST_PARAM)[0], params.get("redirect_uri")[0]);
+        String prompts = confirmationPrompts(params);
+        return prompts.isEmpty() ? message : message + " " + prompts;
+    }
+
+    private String confirmationPrompts(Map<String, String[]> params) {
+        String prompts = "";
+        String @Nullable [] externalHost = params.get(EXTERNAL_HOST_PARAM);
+        String @Nullable [] redirectUri = params.get("redirect_uri");
+        if (externalHost != null && redirectUri != null) {
+            prompts += externalPrompt(externalHost[0], redirectUri[0]);
         }
-        return message;
+        String @Nullable [] serverHost = params.get(SERVER_HOST_PARAM);
+        if (serverHost != null) {
+            prompts += serverHostPrompt(serverHost[0]);
+        }
+        return prompts;
+    }
+
+    private static boolean isConfirmed(Map<String, String[]> params, String param, String host) {
+        String @Nullable [] typedHost = params.get(param);
+        return typedHost != null && host.equalsIgnoreCase(typedHost[0].strip());
+    }
+
+    /**
+     * Shows the page again with an error, when a typed name does not match.
+     */
+    private void refuseConfirmation(HttpServletResponse resp, Map<String, String[]> params, String csrfToken,
+            String messageKey) throws IOException {
+        csrfTokens.use(csrfToken);
+        String message = "<div class=\"error\">" + getLocalizedMessage(messageKey) + "</div>"
+                + confirmationPrompts(params);
+        resp.setContentType("text/html;charset=UTF-8");
+        resp.getWriter().append(getPageBody(params, message, false));
+        resp.getWriter().close();
+    }
+
+    private String serverHostPrompt(String host) {
+        return "<div class=\"site\">" + escape(host) + "</div>" + getLocalizedMessage("auth.login.prompt.host")
+                + "<div class=\"warning\">" + getLocalizedMessage("auth.login.prompt.host.warning") + "</div>"
+                + getLocalizedMessage("auth.login.prompt.host.confirm");
     }
 
     private String externalPrompt(String host, String redirectUri) {
@@ -377,6 +447,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
     private static Map<String, String[]> pageParams(HttpServletRequest req) {
         Map<String, String[]> params = new HashMap<>(req.getParameterMap());
         params.remove(EXTERNAL_HOST_PARAM);
+        params.remove(SERVER_HOST_PARAM);
         return params;
     }
 
@@ -555,6 +626,14 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
         int comma = value.indexOf(',');
         value = (comma >= 0 ? value.substring(0, comma) : value).trim();
         return value.isEmpty() ? null : value;
+    }
+
+    /**
+     * Returns the host name of the request that the user has to confirm, or null if the name is trusted already. The
+     * first account is created without it.
+     */
+    private @Nullable String serverHost(HttpServletRequest req) {
+        return isSignupMode() ? null : authFilter.getUntrustedHostName(req);
     }
 
     private boolean isSignupMode() {

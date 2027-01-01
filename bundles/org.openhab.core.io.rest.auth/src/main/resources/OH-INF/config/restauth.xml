@@ -12,6 +12,16 @@
 				authentication to break.</description>
 			<default>true</default>
 		</parameter>
+		<parameter name="trustedHosts" type="text">
+			<label>Trusted Host Names</label>
+			<description>Host names of this server for which requests without credentials get the implicit user role, besides
+				those trusted automatically. Comma-separated; "*.example.org" covers all names below example.org. Add the name of a
+				reverse proxy here. Trusted automatically: IP addresses, names without a dot, names below local domains such as
+				.local, .lan, .home.arpa and .internal, this machine's host name, myopenHAB, and names that an administrator
+				confirmed by typing them on the sign-in page (up to 20, forgotten after a year in which no administrator used them).
+				Requests for other names need credentials, because a web site can make such a name point to this server (DNS
+				rebinding).</description>
+		</parameter>
 		<parameter name="trustedNetworks" type="text">
 			<advanced>true</advanced>
 			<label>Trusted Networks</label>

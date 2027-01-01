@@ -172,7 +172,7 @@ public class CommonWebSocketServlet extends JettyWebSocketServlet {
                 logger.debug("New connection handled by {}", wsAdapter.getId());
                 return wsAdapter.createWebSocket(servletUpgradeRequest, servletUpgradeResponse, securityContext);
             } else {
-                logger.warn("Unauthenticated request to create a websocket from {}.",
+                logger.debug("Unauthenticated request to create a websocket from {}.",
                         servletUpgradeRequest.getRemoteSocketAddress());
             }
             return null;
