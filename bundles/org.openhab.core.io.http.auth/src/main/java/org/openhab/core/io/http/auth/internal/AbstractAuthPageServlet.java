@@ -28,6 +28,7 @@ import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
 import org.openhab.core.auth.LoginLimiter;
+import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.auth.UsernamePasswordCredentials;
@@ -135,5 +136,13 @@ public abstract class AbstractAuthPageServlet extends HttpServlet {
         ResourceBundle rb = ResourceBundle.getBundle(MESSAGES_BUNDLE_NAME, localeProvider.getLocale(),
                 Control.getNoFallbackControl(Control.FORMAT_PROPERTIES));
         return rb.getString(messageKey);
+    }
+
+    /**
+     * Returns the stored password hash of a user. Read before the password is checked, it lets the registry refuse to
+     * store what the check allows if the password was changed, or the user removed, in the meantime.
+     */
+    protected @Nullable String storedPasswordHash(String username) {
+        return userRegistry.get(username) instanceof ManagedUser user ? user.getPasswordHash() : null;
     }
 }
