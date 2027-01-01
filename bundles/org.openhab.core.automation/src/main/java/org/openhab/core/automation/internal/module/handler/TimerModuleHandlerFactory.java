@@ -25,6 +25,7 @@ import org.openhab.core.automation.handler.ModuleHandler;
 import org.openhab.core.automation.handler.ModuleHandlerFactory;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.scheduler.CronScheduler;
+import org.openhab.core.scheduler.Scheduler;
 import org.osgi.framework.BundleContext;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
@@ -50,15 +51,17 @@ public class TimerModuleHandlerFactory extends BaseModuleHandlerFactory {
     private static final Collection<String> TYPES = Arrays.asList(GenericCronTriggerHandler.MODULE_TYPE_ID,
             TimeOfDayTriggerHandler.MODULE_TYPE_ID, TimeOfDayConditionHandler.MODULE_TYPE_ID,
             DayOfWeekConditionHandler.MODULE_TYPE_ID, DateTimeTriggerHandler.MODULE_TYPE_ID,
-            IntervalConditionHandler.MODULE_TYPE_ID);
+            InstantTriggerHandler.MODULE_TYPE_ID, IntervalConditionHandler.MODULE_TYPE_ID);
 
-    private final CronScheduler scheduler;
+    private final CronScheduler cronScheduler;
+    private final Scheduler scheduler;
     private final ItemRegistry itemRegistry;
     private final BundleContext bundleContext;
 
     @Activate
-    public TimerModuleHandlerFactory(final @Reference CronScheduler scheduler,
+    public TimerModuleHandlerFactory(final @Reference CronScheduler cronScheduler, final @Reference Scheduler scheduler,
             final @Reference ItemRegistry itemRegistry, final BundleContext bundleContext) {
+        this.cronScheduler = cronScheduler;
         this.scheduler = scheduler;
         this.itemRegistry = itemRegistry;
         this.bundleContext = bundleContext;
@@ -82,11 +85,13 @@ public class TimerModuleHandlerFactory extends BaseModuleHandlerFactory {
         if (module instanceof Trigger trigger) {
             switch (moduleTypeUID) {
                 case GenericCronTriggerHandler.MODULE_TYPE_ID:
-                    return new GenericCronTriggerHandler(trigger, scheduler);
+                    return new GenericCronTriggerHandler(trigger, cronScheduler);
                 case TimeOfDayTriggerHandler.MODULE_TYPE_ID:
-                    return new TimeOfDayTriggerHandler(trigger, scheduler);
+                    return new TimeOfDayTriggerHandler(trigger, cronScheduler);
                 case DateTimeTriggerHandler.MODULE_TYPE_ID:
-                    return new DateTimeTriggerHandler(trigger, scheduler, itemRegistry, bundleContext);
+                    return new DateTimeTriggerHandler(trigger, cronScheduler, itemRegistry, bundleContext);
+                case InstantTriggerHandler.MODULE_TYPE_ID:
+                    return new InstantTriggerHandler(trigger, scheduler);
             }
         } else if (module instanceof Condition condition) {
             switch (moduleTypeUID) {

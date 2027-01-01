@@ -81,6 +81,10 @@ public class TriggerHandlerCallbackImpl implements TriggerHandlerCallback {
             this.outputs = outputs;
         }
 
+        TriggerHandlerCallbackImpl getCallback() {
+            return TriggerHandlerCallbackImpl.this;
+        }
+
         @Override
         public void run() {
             re.runRule(ruleUID, this);

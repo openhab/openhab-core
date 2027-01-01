@@ -44,6 +44,7 @@ import org.openhab.core.automation.util.ReferenceResolver;
 import org.openhab.core.automation.util.RuleBuilder;
 import org.openhab.core.automation.util.RuleUtil;
 import org.openhab.core.common.registry.AbstractRegistry;
+import org.openhab.core.common.registry.ManagedProvider;
 import org.openhab.core.common.registry.Provider;
 import org.openhab.core.common.registry.RegistryChangeListener;
 import org.openhab.core.config.core.ConfigDescriptionParameter;
@@ -243,6 +244,11 @@ public class RuleRegistryImpl extends AbstractRegistry<Rule, String, RuleProvide
         super.add(rule);
         Rule ruleCopy = get(rule.getUID());
         if (ruleCopy == null) {
+            ManagedProvider<Rule, String> managedProvider = getManagedProvider();
+            if (managedProvider != null && managedProvider.get(rule.getUID()) == null) {
+                // The rule was accepted, but has been removed already, e.g. because it is an overdue one-shot rule
+                return rule;
+            }
             throw new IllegalStateException();
         }
         return ruleCopy;

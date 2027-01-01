@@ -182,6 +182,22 @@ public interface Rule extends Identifiable<String> {
     static String SOURCE_TYPE = "sourceType";
 
     /**
+     * The "magic key" used in a {@link Rule}'s {@link Configuration} to mark it as a one-shot rule. If the value is
+     * {@code true}, the {@link Rule} is removed after it has been triggered once, regardless of whether its conditions
+     * were satisfied or its actions succeeded. Running the {@link Rule} manually does not remove it. Only managed
+     * {@link Rule}s can be one-shot rules, for others the key is ignored.
+     * <p>
+     * A {@link Rule} is normally triggered only once, even if its execution was interrupted. However, it might be
+     * triggered again after a restart if the system terminated abnormally, e.g. due to a power failure, before the
+     * execution or the removal of the {@link Rule} was written to disk.
+     * <p>
+     * If the point in time of a <code>timer.InstantTrigger</code> was missed, the {@link Rule} is triggered belatedly
+     * within a short grace period. Afterwards it is not triggered belatedly, but kept, so that it can be rescheduled or
+     * removed manually. Belated triggering is not supported if the trigger is part of a composite trigger.
+     */
+    static String ONE_SHOT = "oneShot";
+
+    /**
      * This enum represent the different states a rule can have in respect to rule templates.
      */
     public enum TemplateState {

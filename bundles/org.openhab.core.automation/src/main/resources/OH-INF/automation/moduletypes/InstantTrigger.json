@@ -1,0 +1,19 @@
+{
+	"triggers": [
+		{
+			"uid": "timer.InstantTrigger",
+			"label": "it is a fixed date and time",
+			"description": "Triggers once at a specified date and time",
+			"visibility": "PUBLIC",
+			"configDescriptions": [
+				{
+					"name": "dateTime",
+					"type": "TEXT",
+					"label": "Date and Time",
+					"description": "The date and time in ISO-8601 format including the UTC offset, e.g. 2026-12-24T22:00:00+01:00.",
+					"required": true
+				}
+			]
+		}
+	]
+}
