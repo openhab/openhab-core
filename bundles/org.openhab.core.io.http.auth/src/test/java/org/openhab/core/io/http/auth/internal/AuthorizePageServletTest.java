@@ -42,9 +42,11 @@ import org.openhab.core.auth.AuthenticationProvider;
 import org.openhab.core.auth.LoginLimiter;
 import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.Role;
+import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.auth.UserSession;
 import org.openhab.core.i18n.LocaleProvider;
+import org.openhab.core.io.rest.auth.AuthFilter;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 
@@ -59,6 +61,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * @author Dan Cunningham - Confirmation of redirect URIs on other origins
  * @author Dan Cunningham - Length limits and first administrator sign-up
  * @author Dan Cunningham - Tests for limiting failed logins
+ * @author Dan Cunningham - Confirmation of host names that are not trusted yet
  */
 @NonNullByDefault
 public class AuthorizePageServletTest {
@@ -341,13 +344,16 @@ public class AuthorizePageServletTest {
         Map<String, String[]> params = params("http://openhab.local:8080", "http://openhab.local:8080", "code",
                 CHALLENGE, "S256");
         params.put("external_host", new String[] { "evil" });
+        params.put("server_host", new String[] { "evil" });
         when(req.getParameterMap()).thenReturn(params);
         StringWriter body = new StringWriter();
 
         servlet(true).doGet(req, response(body));
 
         assertFalse(body.toString().contains("confirm_host"));
+        assertFalse(body.toString().contains("confirm_server_host"));
         assertFalse(body.toString().contains("evil"));
+        assertTrue(body.toString().contains("Sign in to grant"));
     }
 
     @ParameterizedTest
@@ -499,6 +505,7 @@ public class AuthorizePageServletTest {
     private final CsrfTokens csrfTokens = new CsrfTokens();
     private final UserRegistry userRegistry = mock(UserRegistry.class);
     private final AuthenticationProvider authProvider = mock(AuthenticationProvider.class);
+    private final AuthFilter authFilter = mock(AuthFilter.class);
 
     private AuthorizePageServlet servlet(boolean allowExternalSites) {
         BundleContext bundleContext = mock(BundleContext.class);
@@ -507,7 +514,7 @@ public class AuthorizePageServletTest {
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
         when(userRegistry.isFirstUserSignupAllowed()).thenReturn(false);
         AuthorizePageServlet servlet = new AuthorizePageServlet(bundleContext, userRegistry, authProvider,
-                localeProvider, loginLimiter,
+                localeProvider, loginLimiter, authFilter,
                 Map.<String, Object> of(AuthorizePageServlet.CONFIG_ALLOW_EXTERNAL_SITES, allowExternalSites));
         servlet.csrfTokens = csrfTokens;
         // the real template isn't loaded in tests, so render just the message and the form fields
@@ -515,11 +522,12 @@ public class AuthorizePageServletTest {
         return servlet;
     }
 
-    private void givenUser(String name, String role) throws Exception {
+    private User givenUser(String name, String role) throws Exception {
         ManagedUser user = new ManagedUser(name, "salt", "hash");
         user.setRoles(Set.of(role));
         when(userRegistry.get(name)).thenReturn(user);
         when(authProvider.authenticate(any())).thenReturn(new Authentication(name, role));
+        return user;
     }
 
     private HttpServletRequest loginRequest(String username, @Nullable String typedHost) {
@@ -768,6 +776,216 @@ public class AuthorizePageServletTest {
     }
 
     private static final String SAME_ORIGIN = "http://openhab.local:8080";
+
+    // --- Host names that the REST API does not trust yet (DNS rebinding) ---
+
+    private static final String UNKNOWN_ORIGIN = "http://oh.example.org:8080";
+
+    private void givenUntrustedHostName() {
+        when(authFilter.getUntrustedHostName(any())).thenReturn("oh.example.org");
+    }
+
+    private HttpServletRequest unknownNameLoginRequest(String username, @Nullable String typedName) {
+        HttpServletRequest req = request("http", "oh.example.org", 8080);
+        Map<String, String[]> params = params(UNKNOWN_ORIGIN, UNKNOWN_ORIGIN, "code", CHALLENGE, "S256");
+        params.put("username", new String[] { username });
+        params.put("password", new String[] { "secret" });
+        params.put("csrf_token", new String[] { csrfTokens.create() });
+        if (typedName != null) {
+            params.put(AuthorizePageServlet.CONFIRM_SERVER_HOST_PARAM, new String[] { typedName });
+        }
+        when(req.getParameterMap()).thenReturn(params);
+        when(req.getRemoteAddr()).thenReturn("192.0.2.1");
+        return req;
+    }
+
+    @Test
+    public void pageUnderUntrustedNameAsksForIt() throws Exception {
+        givenUntrustedHostName();
+        HttpServletRequest req = request("http", "oh.example.org", 8080);
+        Map<String, String[]> params = params(UNKNOWN_ORIGIN, UNKNOWN_ORIGIN, "code", CHALLENGE, "S256");
+        // a crafted link can't prefill the confirmation
+        params.put(AuthorizePageServlet.CONFIRM_SERVER_HOST_PARAM, new String[] { "oh.example.org" });
+        when(req.getParameterMap()).thenReturn(params);
+        StringWriter body = new StringWriter();
+
+        servlet(true).doGet(req, response(body));
+
+        String page = body.toString();
+        assertTrue(page.contains("<div class=\"site\">oh.example.org</div>"));
+        assertTrue(page.contains("does not know the name"));
+        assertTrue(page.contains("name=\"confirm_server_host\""));
+        assertTrue(page.contains("placeholder=\"Please type oh.example.org\""));
+        assertFalse(page.contains("value=\"oh.example.org\""));
+        assertFalse(page.contains("Sign in to grant"));
+    }
+
+    @Test
+    public void externalSiteUnderUntrustedNameAsksForBothNames() throws Exception {
+        givenUntrustedHostName();
+        HttpServletRequest req = request("https", "oh.example.org", 443);
+        when(req.getParameterMap()).thenReturn(params(CLAUDE, CLAUDE, "code", CHALLENGE, "S256"));
+        StringWriter body = new StringWriter();
+
+        servlet(true).doGet(req, response(body));
+
+        String page = body.toString();
+        assertTrue(page.contains("<div class=\"site\">claude.ai</div>"));
+        assertTrue(page.contains("<div class=\"site\">oh.example.org</div>"));
+        assertTrue(page.contains("name=\"confirm_host\""));
+        assertTrue(page.contains("name=\"confirm_server_host\""));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = { "", "oh.example", "oh.example.org.attacker.example", "other.example.org",
+            "oh.example.org:8080" })
+    public void wrongOrMissingNameIsRefusedBeforeTheCredentialsAreChecked(@Nullable String typedName) throws Exception {
+        givenUntrustedHostName();
+        givenUser("admin", Role.ADMIN);
+        StringWriter body = new StringWriter();
+        HttpServletResponse resp = response(body);
+        HttpServletRequest req = unknownNameLoginRequest("admin", typedName);
+
+        servlet(true).doPost(req, resp);
+
+        verify(authProvider, never()).authenticate(any());
+        verify(authFilter, never()).learnHostName(any(), any());
+        verify(resp, never()).addHeader(eq("Location"), any());
+        assertFalse(csrfTokens.isValid(req.getParameterMap().get("csrf_token")[0]));
+        assertTrue(body.toString().contains("doesn't match"));
+        assertTrue(body.toString().contains("<div class=\"site\">oh.example.org</div>"));
+        assertTrue(body.toString().contains("name=\"confirm_server_host\""));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "oh.example.org", " OH.Example.org " })
+    public void confirmedNameIsLearnedFromTheSignIn(String typedName) throws Exception {
+        givenUntrustedHostName();
+        User admin = givenUser("admin", Role.ADMIN);
+        HttpServletResponse resp = response(new StringWriter());
+
+        servlet(true).doPost(unknownNameLoginRequest("admin", typedName), resp);
+
+        verify(authFilter).learnHostName("oh.example.org", admin);
+        verify(resp).addHeader(eq("Location"), startsWith(UNKNOWN_ORIGIN + "?code="));
+    }
+
+    /**
+     * Any user may sign in after confirming the name, but only an administrator's confirmation makes it trusted,
+     * which {@link AuthFilter#learnHostName} decides.
+     */
+    @Test
+    public void userWithoutAdministratorRoleSignsInAfterConfirmingTheName() throws Exception {
+        givenUntrustedHostName();
+        User bob = givenUser("bob", Role.USER);
+        HttpServletResponse resp = response(new StringWriter());
+
+        servlet(true).doPost(unknownNameLoginRequest("bob", "oh.example.org"), resp);
+
+        verify(resp).addHeader(eq("Location"), startsWith(UNKNOWN_ORIGIN + "?code="));
+        verify(authFilter).learnHostName("oh.example.org", bob);
+    }
+
+    private HttpServletRequest externalLoginUnderUnknownName(@Nullable String typedName) {
+        HttpServletRequest req = request("https", "oh.example.org", 443);
+        Map<String, String[]> params = params(CLAUDE, CLAUDE, "code", CHALLENGE, "S256");
+        params.put("username", new String[] { "admin" });
+        params.put("password", new String[] { "secret" });
+        params.put("csrf_token", new String[] { csrfTokens.create() });
+        params.put(AuthorizePageServlet.CONFIRM_HOST_PARAM, new String[] { "claude.ai" });
+        if (typedName != null) {
+            params.put(AuthorizePageServlet.CONFIRM_SERVER_HOST_PARAM, new String[] { typedName });
+        }
+        when(req.getParameterMap()).thenReturn(params);
+        when(req.getRemoteAddr()).thenReturn("192.0.2.1");
+        return req;
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = { "", "other.example.org" })
+    public void externalSiteDoesNotSkipTheName(@Nullable String typedName) throws Exception {
+        givenUntrustedHostName();
+        givenUser("admin", Role.ADMIN);
+        StringWriter body = new StringWriter();
+        HttpServletResponse resp = response(body);
+
+        servlet(true).doPost(externalLoginUnderUnknownName(typedName), resp);
+
+        verify(authProvider, never()).authenticate(any());
+        verify(authFilter, never()).learnHostName(any(), any());
+        String page = body.toString();
+        assertTrue(page.contains("The name you typed doesn't match"));
+        assertTrue(page.contains("<div class=\"site\">claude.ai</div>"));
+        assertTrue(page.contains("<div class=\"site\">oh.example.org</div>"));
+        assertFalse(page.contains("code="));
+    }
+
+    @Test
+    public void externalSiteGetsACodeOnceBothNamesAreTyped() throws Exception {
+        givenUntrustedHostName();
+        User admin = givenUser("admin", Role.ADMIN);
+        StringWriter body = new StringWriter();
+        AuthorizePageServlet servlet = servlet(true);
+        servlet.pageTemplate = "<head></head>{message}|{form_fields}";
+
+        servlet.doPost(externalLoginUnderUnknownName("oh.example.org"), response(body));
+
+        verify(authFilter).learnHostName("oh.example.org", admin);
+        assertTrue(body.toString().contains("<meta http-equiv=\"refresh\" content=\"0;url=" + CLAUDE + "?code="));
+    }
+
+    @Test
+    public void failedSignInStillAsksForTheName() throws Exception {
+        givenUntrustedHostName();
+        when(authProvider.authenticate(any())).thenThrow(new AuthenticationException("wrong password"));
+        StringWriter body = new StringWriter();
+
+        servlet(true).doPost(unknownNameLoginRequest("admin", "oh.example.org"), response(body));
+
+        verify(authFilter, never()).learnHostName(any(), any());
+        assertTrue(body.toString().contains("Please try again."));
+        assertTrue(body.toString().contains("<div class=\"site\">oh.example.org</div>"));
+        assertTrue(body.toString().contains("name=\"confirm_server_host\""));
+    }
+
+    @Test
+    public void trustedNameNeedsNoConfirmation() throws Exception {
+        givenUser("admin", Role.ADMIN);
+        HttpServletResponse resp = response(new StringWriter());
+
+        servlet(true).doPost(unknownNameLoginRequest("admin", null), resp);
+
+        verify(resp).addHeader(eq("Location"), startsWith(UNKNOWN_ORIGIN + "?code="));
+        verify(authFilter, atLeastOnce()).getUntrustedHostName(any());
+        verify(authFilter, never()).learnHostName(any(), any());
+    }
+
+    @Test
+    public void firstAccountIsCreatedWithoutConfirmingTheName() throws Exception {
+        givenUntrustedHostName();
+        AuthorizePageServlet servlet = servlet(true);
+        when(userRegistry.isFirstUserSignupAllowed()).thenReturn(true);
+        when(userRegistry.register(any(), any(), any()))
+                .thenAnswer(invocation -> new ManagedUser(invocation.getArgument(0), "salt", "hash"));
+        HttpServletRequest page = request("http", "oh.example.org", 8080);
+        when(page.getParameterMap()).thenReturn(params(UNKNOWN_ORIGIN, UNKNOWN_ORIGIN, "code", CHALLENGE, "S256"));
+        StringWriter body = new StringWriter();
+
+        servlet.doGet(page, response(body));
+        assertTrue(body.toString().contains("Create a first administrator account"));
+        assertFalse(body.toString().contains("confirm_server_host"));
+
+        HttpServletRequest signup = unknownNameLoginRequest("admin", null);
+        signup.getParameterMap().put("password_repeat", new String[] { "secret" });
+        HttpServletResponse resp = response(new StringWriter());
+        servlet.doPost(signup, resp);
+
+        verify(userRegistry).register("admin", "secret", Set.of(Role.ADMIN));
+        verify(resp).addHeader(eq("Location"), startsWith(UNKNOWN_ORIGIN + "?code="));
+        verify(authFilter, never()).learnHostName(any(), any());
+    }
 
     private static HttpServletRequest sameOriginRequest() {
         HttpServletRequest req = request("http", "openhab.local", 8080);
