@@ -91,7 +91,7 @@ public class SseItemStatesEventBuilder {
                 payload.put(itemName, stateDto);
             } catch (ItemNotFoundException e) {
                 if (startLevelService.getStartLevel() >= StartLevelService.STARTLEVEL_MODEL) {
-                    logger.warn("Attempting to send a state update of an item which doesn't exist: {}", itemName);
+                    logger.debug("Attempting to send a state update of an item which doesn't exist: {}", itemName);
                 }
             }
         }
