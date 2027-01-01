@@ -30,6 +30,7 @@ import org.eclipse.jetty.http.HttpStatus;
 import org.openhab.core.auth.AuthenticatedUser;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
+import org.openhab.core.auth.LoginLimiter;
 import org.openhab.core.auth.PendingToken;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.User;
@@ -99,8 +100,8 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
     @Activate
     public AuthorizePageServlet(BundleContext bundleContext, @Reference UserRegistry userRegistry,
             @Reference AuthenticationProvider authProvider, @Reference LocaleProvider localeProvider,
-            @Nullable Map<String, Object> config) {
-        super(bundleContext, userRegistry, authProvider, localeProvider);
+            @Reference LoginLimiter loginLimiter, @Nullable Map<String, Object> config) {
+        super(bundleContext, userRegistry, authProvider, localeProvider, loginLimiter);
         modified(config);
     }
 
@@ -168,14 +169,14 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
                 // set before any failure below, so a retry page still asks for the site name
                 params.put(EXTERNAL_HOST_PARAM, new String[] { externalHost });
             }
-            if (!params.containsKey("csrf_token") || !csrfTokens.containsKey(params.get("csrf_token")[0])) {
+            if (!params.containsKey("csrf_token") || !csrfTokens.isValid(params.get("csrf_token")[0])) {
                 throw new AuthenticationException("CSRF check failed");
             }
             if (externalHost != null) {
                 String typedHost = params.containsKey(CONFIRM_HOST_PARAM) ? params.get(CONFIRM_HOST_PARAM)[0] : "";
                 if (!externalHost.equalsIgnoreCase(typedHost.strip())) {
                     logger.warn("Site name confirmation for {} failed from {}", externalHost, req.getRemoteAddr());
-                    removeCsrfToken(params.get("csrf_token")[0]);
+                    csrfTokens.use(params.get("csrf_token")[0]);
                     String message = "<div class=\"error\">" + getLocalizedMessage("auth.redirect.confirm.fail")
                             + "</div>" + externalPrompt(externalHost, baseRedirectUri);
                     resp.setContentType("text/html;charset=UTF-8");
@@ -201,7 +202,9 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
                     ? params.get("code_challenge_method")[0]
                     : null;
 
-            removeCsrfToken(params.get("csrf_token")[0]);
+            if (!csrfTokens.use(params.get("csrf_token")[0])) {
+                throw new AuthenticationException("CSRF check failed");
+            }
 
             String username = params.get("username")[0];
             String password = params.get("password")[0];
@@ -221,7 +224,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
 
                 user = registerFirstUser(username, password);
             } else {
-                user = login(username, password);
+                user = login(req.getRemoteAddr(), username, password);
             }
 
             if (externalHost != null) {
@@ -314,7 +317,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
         if (!params.containsKey("scope")) {
             throw new IllegalArgumentException("invalid_scope");
         }
-        String csrfToken = addCsrfToken();
+        String csrfToken = csrfTokens.create();
         String redirectUri = params.get("redirect_uri")[0];
         String responseType = params.get("response_type")[0];
         String clientId = params.get("client_id")[0];

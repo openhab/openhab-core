@@ -33,6 +33,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
+import org.openhab.core.auth.LoginLimiter;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserApiTokenCredentials;
 import org.openhab.core.auth.UserRegistry;
@@ -114,6 +115,7 @@ public class AuthFilter implements ContainerRequestFilter {
 
     private final JwtHelper jwtHelper;
     private final UserRegistry userRegistry;
+    private final LoginLimiter loginLimiter;
 
     @Context
     private @NonNullByDefault({}) HttpServletRequest servletRequest;
@@ -136,9 +138,11 @@ public class AuthFilter implements ContainerRequestFilter {
     };
 
     @Activate
-    public AuthFilter(@Reference JwtHelper jwtHelper, @Reference UserRegistry userRegistry) {
+    public AuthFilter(@Reference JwtHelper jwtHelper, @Reference UserRegistry userRegistry,
+            @Reference LoginLimiter loginLimiter) {
         this.jwtHelper = jwtHelper;
         this.userRegistry = userRegistry;
+        this.loginLimiter = loginLimiter;
         new Random().nextBytes(RANDOM_BYTES);
     }
 
@@ -219,7 +223,8 @@ public class AuthFilter implements ContainerRequestFilter {
         }
     }
 
-    private SecurityContext authenticateBasicAuth(String credentialString) throws AuthenticationException {
+    private SecurityContext authenticateBasicAuth(String credentialString, String clientAddress)
+            throws AuthenticationException {
         final String cacheKey = getCacheKey(credentialString);
         if (cacheKey != null) {
             final UserSecurityContext cachedValue = authCache.get(cacheKey);
@@ -236,7 +241,14 @@ public class AuthFilter implements ContainerRequestFilter {
 
         UsernamePasswordCredentials credentials = new UsernamePasswordCredentials(decodedCredentials[0],
                 decodedCredentials[1]);
-        Authentication auth = userRegistry.authenticate(credentials);
+        // Checks with the same user name run one after another, so a request sent at the same time as an accepted one
+        // finds it in the cache.
+        Authentication auth = loginLimiter.check(clientAddress, credentials.getUsername(), credentials.getPassword(),
+                () -> {
+                    UserSecurityContext cachedValue = cacheKey != null ? authCache.get(cacheKey) : null;
+                    return cachedValue != null ? cachedValue.getAuthentication()
+                            : userRegistry.authenticate(credentials);
+                });
         User user = userRegistry.get(auth.getUsername());
         if (user == null) {
             throw new AuthenticationException("User not found in registry");
@@ -303,7 +315,7 @@ public class AuthFilter implements ContainerRequestFilter {
                     return authenticateBearerToken(authValue);
                 } catch (AuthenticationException e) {
                     if (allowBasicAuth) {
-                        return authenticateBasicAuth(authValue);
+                        return authenticateBasicAuth(authValue, request.getRemoteAddr());
                     }
                 }
             } else if ("Bearer".equalsIgnoreCase(authType)) {
@@ -322,7 +334,7 @@ public class AuthFilter implements ContainerRequestFilter {
                             throw new AuthenticationException(
                                     "Basic authentication with username/password is not allowed");
                         }
-                        return authenticateBasicAuth(authValue);
+                        return authenticateBasicAuth(authValue, request.getRemoteAddr());
                 }
             }
         } else if (isImplicitUserRole(request)) {
