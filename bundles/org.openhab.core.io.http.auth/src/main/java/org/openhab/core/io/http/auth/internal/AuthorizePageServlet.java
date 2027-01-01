@@ -232,6 +232,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
 
             String username = params.get("username")[0];
             String password = params.get("password")[0];
+            String checkedPasswordHash = storedPasswordHash(username);
 
             User user;
             if (isSignupMode()) {
@@ -247,6 +248,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
                 }
 
                 user = registerFirstUser(username, password);
+                checkedPasswordHash = storedPasswordHash(username);
             } else {
                 user = login(req.getRemoteAddr(), username, password);
             }
@@ -263,8 +265,10 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
             if (user instanceof AuthenticatedUser authenticatedUser) {
                 PendingToken pendingToken = new PendingToken(authorizationCode, clientId, baseRedirectUri, scope,
                         codeChallenge, codeChallengeMethod);
-                authenticatedUser.setPendingToken(pendingToken);
-                userRegistry.update(authenticatedUser);
+                if (!userRegistry.setPendingToken(authenticatedUser, pendingToken, checkedPasswordHash)) {
+                    throw new AuthenticationException("The password of user " + user.getName()
+                            + " was changed, or the user removed, in the meantime");
+                }
             }
 
             String state = params.containsKey("state") ? params.get("state")[0] : null;

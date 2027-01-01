@@ -110,7 +110,7 @@ public class ChangePasswordPageServlet extends AbstractAuthPageServlet {
             User user = login(req.getRemoteAddr(), username, password);
 
             if (user instanceof ManagedUser) {
-                userRegistry.changePassword(user, newPassword);
+                userRegistry.changePassword(user, password, newPassword);
             } else {
                 throw new AuthenticationException("User is not managed");
             }

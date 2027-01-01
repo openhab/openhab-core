@@ -100,6 +100,7 @@ public class CreateAPITokenPageServlet extends AbstractAuthPageServlet {
 
             String username = params.get("username")[0];
             String password = params.get("password")[0];
+            String checkedPasswordHash = storedPasswordHash(username);
             String tokenName = params.get("token_name")[0];
             // scopes are not supported yet, the form always sends an empty one
             String tokenScope = params.containsKey("token_scope") ? params.get("token_scope")[0] : "";
@@ -125,7 +126,7 @@ public class CreateAPITokenPageServlet extends AbstractAuthPageServlet {
                     return;
                 }
                 try {
-                    newApiToken = userRegistry.addUserApiToken(user, tokenName, tokenScope);
+                    newApiToken = userRegistry.addUserApiToken(user, tokenName, tokenScope, checkedPasswordHash);
                 } catch (IllegalArgumentException e) {
                     logger.debug("API token for user {} refused: {}", username, e.getMessage());
                     resp.setContentType("text/html;charset=UTF-8");

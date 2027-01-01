@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -46,6 +47,11 @@ import org.openhab.core.auth.PendingToken;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.auth.UserSession;
+import org.openhab.core.io.json.InstantTypeAdapter;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 
 import jakarta.ws.rs.core.Cookie;
 import jakarta.ws.rs.core.Response;
@@ -56,6 +62,7 @@ import jakarta.ws.rs.core.SecurityContext;
  *
  * @author Gabor Bicskei - Initial contribution
  * @author Dan Cunningham - Tests for adding sessions through the registry and for expired sessions
+ * @author Dan Cunningham - Tests for refreshing sessions and exchanging authorization codes through the registry
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -79,6 +86,8 @@ public class TokenResourceTest {
         tokenResource = new TokenResource(userRegistryMock, jwtHelperMock);
         when(jwtHelperMock.getJwtAccessToken(any(), any(), any(), eq(TokenResource.TOKEN_LIFETIME)))
                 .thenReturn("mock.jwt.token");
+        when(userRegistryMock.refreshUserSession(any(), any())).thenReturn(true);
+        when(userRegistryMock.exchangePendingToken(any(), any(), any())).thenReturn(true);
     }
 
     // --- Helper methods ---
@@ -164,11 +173,50 @@ public class TokenResourceTest {
         assertNotNull(dto.refresh_token);
         assertEquals("admin", dto.scope);
 
-        // Pending token should be cleared
-        assertNull(user.getPendingToken());
-        // Session should be added through the registry, which enforces the session limit
-        verify(userRegistryMock).addUserSession(eq(user),
+        // The code is exchanged for the session through the registry, which accepts it once and enforces the limit
+        verify(userRegistryMock).exchangePendingToken(eq(user), eq(authCode),
                 argThat(session -> session.getRefreshToken().equals(dto.refresh_token)));
+        verify(userRegistryMock, never()).addUserSession(any(), any());
+    }
+
+    @Test
+    public void expiredAuthorizationCodeIsRefused() {
+        String authCode = UUID.randomUUID().toString();
+        ManagedUser user = createUserWithPendingToken("testuser", authCode, "test-client", "http://localhost/callback",
+                "admin");
+        user.setPendingToken(createdAt(Objects.requireNonNull(user.getPendingToken()),
+                Instant.now().minus(PendingToken.LIFETIME).minusSeconds(1)));
+        when(userRegistryMock.getAll()).thenReturn(List.of(user));
+
+        Response response = callGetToken("authorization_code", authCode, "http://localhost/callback", "test-client",
+                null, CODE_VERIFIER, false, null);
+
+        assertTokenError(response, "invalid_grant");
+        verify(userRegistryMock, never()).exchangePendingToken(any(), any(), any());
+    }
+
+    /**
+     * The code can be used by a request sent at the same time, or be cancelled, after it was read.
+     */
+    @Test
+    public void authorizationCodeNoLongerPendingIsRefused() {
+        String authCode = UUID.randomUUID().toString();
+        ManagedUser user = createUserWithPendingToken("testuser", authCode, "test-client", "http://localhost/callback",
+                "admin");
+        when(userRegistryMock.getAll()).thenReturn(List.of(user));
+        when(userRegistryMock.exchangePendingToken(any(), any(), any())).thenReturn(false);
+
+        Response response = callGetToken("authorization_code", authCode, "http://localhost/callback", "test-client",
+                null, CODE_VERIFIER, false, null);
+
+        assertTokenError(response, "invalid_grant");
+    }
+
+    private static PendingToken createdAt(PendingToken pendingToken, Instant createdTime) {
+        Gson gson = new GsonBuilder().registerTypeAdapter(Instant.class, new InstantTypeAdapter()).create();
+        JsonObject json = gson.toJsonTree(pendingToken).getAsJsonObject();
+        json.addProperty("createdTime", createdTime.toString());
+        return Objects.requireNonNull(gson.fromJson(json, PendingToken.class));
     }
 
     @Test
@@ -341,6 +389,37 @@ public class TokenResourceTest {
         // the same answer as for an unknown refresh token
         assertTokenError(response, "invalid_grant");
         verify(userRegistryMock).removeUserSession(user, session);
+        verify(jwtHelperMock, never()).getJwtAccessToken(any(), any(), any(), anyInt());
+    }
+
+    @Test
+    public void refreshTokenGrantIsRecordedThroughTheRegistry() {
+        String refreshToken = UUID.randomUUID().toString().replace("-", "");
+        ManagedUser user = createUserWithSession("testuser", refreshToken, UUID.randomUUID().toString(), "test-client",
+                "http://localhost/callback", "admin");
+        when(userRegistryMock.getAll()).thenReturn(List.of(user));
+
+        Response response = callGetToken("refresh_token", null, null, "test-client", refreshToken, null, false, null);
+
+        assertEquals(200, response.getStatus());
+        verify(userRegistryMock).refreshUserSession(user, user.getSessions().getFirst());
+        verify(userRegistryMock, never()).update(any());
+    }
+
+    /**
+     * The session can be removed between reading it and refreshing it, by signing out or by removing the user.
+     */
+    @Test
+    public void refreshTokenGrantForSessionRemovedMeanwhileIsRefused() {
+        String refreshToken = UUID.randomUUID().toString().replace("-", "");
+        ManagedUser user = createUserWithSession("testuser", refreshToken, UUID.randomUUID().toString(), "test-client",
+                "http://localhost/callback", "admin");
+        when(userRegistryMock.getAll()).thenReturn(List.of(user));
+        when(userRegistryMock.refreshUserSession(any(), any())).thenReturn(false);
+
+        Response response = callGetToken("refresh_token", null, null, "test-client", refreshToken, null, false, null);
+
+        assertTokenError(response, "invalid_grant");
         verify(jwtHelperMock, never()).getJwtAccessToken(any(), any(), any(), anyInt());
     }
 
@@ -667,7 +746,7 @@ public class TokenResourceTest {
         // Should have Set-Cookie header for root URI
         assertNotNull(response.getHeaders().get("Set-Cookie"));
         // Session should be marked with cookie flag
-        verify(userRegistryMock).addUserSession(eq(user), argThat(UserSession::hasSessionCookie));
+        verify(userRegistryMock).exchangePendingToken(eq(user), eq(authCode), argThat(UserSession::hasSessionCookie));
     }
 
     @Test

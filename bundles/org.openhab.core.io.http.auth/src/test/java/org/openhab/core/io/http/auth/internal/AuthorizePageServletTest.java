@@ -17,10 +17,12 @@ import static org.mockito.Mockito.*;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -36,11 +38,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
 import org.openhab.core.auth.LoginLimiter;
 import org.openhab.core.auth.ManagedUser;
+import org.openhab.core.auth.PendingToken;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
@@ -379,6 +383,55 @@ public class AuthorizePageServletTest {
         assertTrue(page.contains("&amp;state=xyz"));
     }
 
+    /**
+     * The registry stores the code only while the password hash read before the login is still the stored one.
+     */
+    @Test
+    public void codeRefusedByTheRegistryIsNotIssued() throws Exception {
+        givenUser("bob", Role.USER);
+        AuthorizePageServlet servlet = servlet(true);
+        when(userRegistry.setPendingToken(any(), any(), any())).thenReturn(false);
+        StringWriter body = new StringWriter();
+
+        servlet.doPost(loginRequest("bob", "claude.ai"), response(body));
+
+        assertFalse(body.toString().contains("?code="));
+        assertTrue(body.toString().contains("Please try again."));
+    }
+
+    /**
+     * The first account did not exist before its password was set, so its code is stored with its new password hash.
+     */
+    @Test
+    public void firstAccountGetsItsCodeWithItsNewPassword() throws Exception {
+        AuthorizePageServlet servlet = servlet(true);
+        when(userRegistry.isFirstUserSignupAllowed()).thenReturn(true);
+        ManagedUser admin = new ManagedUser("admin", "salt", "new hash");
+        when(userRegistry.register(any(), any(), any())).thenReturn(admin);
+        doReturn(null, admin).when(userRegistry).get("admin");
+        HttpServletResponse resp = response(new StringWriter());
+
+        servlet.doPost(signupRequest("admin", csrfTokens.create()), resp);
+
+        verify(userRegistry).setPendingToken(same(admin), any(), eq("new hash"));
+        verify(resp).addHeader(eq("Location"), startsWith(SAME_ORIGIN + "?code="));
+    }
+
+    @Test
+    public void issuedCodeIsStoredThroughTheRegistry() throws Exception {
+        givenUser("bob", Role.USER);
+        User bob = Objects.requireNonNull(userRegistry.get("bob"));
+        StringWriter body = new StringWriter();
+
+        servlet(true).doPost(loginRequest("bob", "claude.ai"), response(body));
+
+        ArgumentCaptor<PendingToken> pendingToken = ArgumentCaptor.forClass(PendingToken.class);
+        verify(userRegistry).setPendingToken(same(bob), pendingToken.capture(), eq("hash"));
+        verify(userRegistry, never()).update(any());
+        assertTrue(body.toString().contains(CLAUDE + "?code=" + pendingToken.getValue().getAuthorizationCode()));
+        assertFalse(pendingToken.getValue().isExpired(Instant.now()));
+    }
+
     @Test
     public void wrongHostUsesUpTheCsrfToken() throws Exception {
         HttpServletRequest req = loginRequest("bob", "claude-ai.com");
@@ -512,6 +565,7 @@ public class AuthorizePageServletTest {
         when(bundleContext.getBundle()).thenReturn(mock(Bundle.class));
         LocaleProvider localeProvider = mock(LocaleProvider.class);
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
+        when(userRegistry.setPendingToken(any(), any(), any())).thenReturn(true);
         when(userRegistry.isFirstUserSignupAllowed()).thenReturn(false);
         AuthorizePageServlet servlet = new AuthorizePageServlet(bundleContext, userRegistry, authProvider,
                 localeProvider, loginLimiter, authFilter,

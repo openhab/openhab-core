@@ -24,6 +24,7 @@ import java.util.Map;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.auth.Authentication;
+import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
 import org.openhab.core.auth.LoginLimiter;
 import org.openhab.core.auth.ManagedUser;
@@ -49,11 +50,30 @@ public class CreateAPITokenPageServletTest {
     private final LoginLimiter loginLimiter = LoginLimiterStub.passingChecks();
     private final CsrfTokens csrfTokens = new CsrfTokens();
 
+    /**
+     * The token is only added while the password hash read before the login is still the stored one.
+     */
+    @Test
+    public void passwordChangedInTheMeantimeCreatesNoToken() throws Exception {
+        when(authProvider.authenticate(any())).thenReturn(new Authentication("bob", Role.USER));
+        when(userRegistry.get("bob")).thenReturn(new ManagedUser("bob", "salt", "hash"));
+        when(userRegistry.addUserApiToken(any(), eq("mytoken"), eq(""), eq("hash")))
+                .thenThrow(new AuthenticationException("The password of user bob was changed in the meantime"));
+        StringWriter body = new StringWriter();
+        HttpServletResponse resp = mock(HttpServletResponse.class);
+        when(resp.getWriter()).thenReturn(new PrintWriter(body));
+
+        servlet().doPost(request("mytoken"), resp);
+
+        assertFalse(body.toString().contains("New token created"));
+        assertTrue(body.toString().contains("Please try again."));
+    }
+
     @Test
     public void refusedTokenShowsTheLimitMessage() throws Exception {
         when(authProvider.authenticate(any())).thenReturn(new Authentication("bob", Role.USER));
         when(userRegistry.get("bob")).thenReturn(new ManagedUser("bob", "salt", "hash"));
-        when(userRegistry.addUserApiToken(any(), any(), any()))
+        when(userRegistry.addUserApiToken(any(), any(), any(), any()))
                 .thenThrow(new IllegalArgumentException("Too many API tokens"));
         CreateAPITokenPageServlet servlet = servlet();
         StringWriter body = new StringWriter();
@@ -62,7 +82,7 @@ public class CreateAPITokenPageServletTest {
 
         assertDoesNotThrow(() -> servlet.doPost(request("mytoken"), resp));
 
-        verify(userRegistry).addUserApiToken(any(), eq("mytoken"), eq(""));
+        verify(userRegistry).addUserApiToken(any(), eq("mytoken"), eq(""), eq("hash"));
         assertTrue(body.toString().contains("the maximum number of tokens has been reached"));
         assertFalse(body.toString().contains("New token created"));
     }
@@ -91,14 +111,14 @@ public class CreateAPITokenPageServletTest {
 
         verify(loginLimiter).check(eq("192.0.2.1"), eq("bob"), eq("secret"), any());
         verify(authProvider, never()).authenticate(any());
-        verify(userRegistry, never()).addUserApiToken(any(), any(), any());
+        verify(userRegistry, never()).addUserApiToken(any(), any(), any(), any());
     }
 
     @Test
     public void missingScopeCreatesATokenWithoutScope() throws Exception {
         when(authProvider.authenticate(any())).thenReturn(new Authentication("bob", Role.USER));
         when(userRegistry.get("bob")).thenReturn(new ManagedUser("bob", "salt", "hash"));
-        when(userRegistry.addUserApiToken(any(), any(), any())).thenReturn("oh.mytoken.secret");
+        when(userRegistry.addUserApiToken(any(), any(), any(), any())).thenReturn("oh.mytoken.secret");
         HttpServletRequest req = request("mytoken");
         req.getParameterMap().remove("token_scope");
         StringWriter body = new StringWriter();
@@ -107,7 +127,7 @@ public class CreateAPITokenPageServletTest {
 
         servlet().doPost(req, resp);
 
-        verify(userRegistry).addUserApiToken(any(), eq("mytoken"), eq(""));
+        verify(userRegistry).addUserApiToken(any(), eq("mytoken"), eq(""), eq("hash"));
         assertTrue(body.toString().contains("New token created"));
     }
 

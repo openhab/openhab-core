@@ -12,6 +12,9 @@
  */
 package org.openhab.core.auth;
 
+import java.time.Duration;
+import java.time.Instant;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 
@@ -21,17 +24,24 @@ import org.eclipse.jdt.annotation.Nullable;
  * it calls the token endpoint to exchange the authorization code for an access token and a refresh token.
  *
  * The authorization code for a token is sensible information while it is valid, therefore the client is supposed to
- * call the token endpoint to perform the exchange it immediately after receiving it. The information should remain in
- * the @link {@link ManagedUser} profile for a limited time only.
+ * call the token endpoint to perform the exchange it immediately after receiving it. The code expires
+ * {@link #LIFETIME} after it was created, and can be exchanged only once.
  *
  * Additionally, and optionally, information about the code challenge as specified by PKCE (RFC 7636) can be stored
  * along with the code.
  *
  * @author Yannick Schaus - initial contribution
+ * @author Dan Cunningham - Expiry of the authorization code
  *
  */
 @NonNullByDefault
 public class PendingToken {
+
+    /**
+     * How long the authorization code can be exchanged after it was created.
+     */
+    public static final Duration LIFETIME = Duration.ofMinutes(5);
+
     private String authorizationCode;
     private String clientId;
     private String redirectUri;
@@ -41,6 +51,8 @@ public class PendingToken {
     private String codeChallenge;
     @Nullable
     private String codeChallengeMethod;
+    // null for a pending token stored by an earlier version, which counts as expired
+    private @Nullable Instant createdTime;
 
     /**
      * Constructs a pending token.
@@ -60,6 +72,29 @@ public class PendingToken {
         this.scope = scope;
         this.codeChallenge = codeChallenge;
         this.codeChallengeMethod = codeChallengeMethod;
+        this.createdTime = Instant.now();
+    }
+
+    /**
+     * Gets the time the authorization code was created.
+     *
+     * @return the creation time, or null if the pending token was stored without it by an earlier version
+     */
+    public @Nullable Instant getCreatedTime() {
+        return createdTime;
+    }
+
+    /**
+     * Checks whether the authorization code has expired because it was created more than {@link #LIFETIME} ago. A
+     * pending token without a creation time has expired, and so has one created after {@code now}, as its age is
+     * unknown once the clock was set back.
+     *
+     * @param now the current time
+     * @return true if the authorization code must no longer be accepted
+     */
+    public boolean isExpired(Instant now) {
+        Instant createdTime = this.createdTime;
+        return createdTime == null || now.isBefore(createdTime) || !now.isBefore(createdTime.plus(LIFETIME));
     }
 
     /**
