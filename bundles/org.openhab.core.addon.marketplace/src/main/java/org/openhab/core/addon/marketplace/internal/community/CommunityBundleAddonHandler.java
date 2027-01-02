@@ -18,7 +18,6 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
-import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -46,8 +45,6 @@ import org.slf4j.LoggerFactory;
 @Component(immediate = true)
 @NonNullByDefault
 public class CommunityBundleAddonHandler extends MarketplaceBundleInstaller implements MarketplaceAddonHandler {
-    private static final List<String> SUPPORTED_EXT_TYPES = List.of("automation", "binding", "misc", "persistence",
-            "transformation", "ui", "voice");
 
     private final Logger logger = LoggerFactory.getLogger(CommunityBundleAddonHandler.class);
     private final ScheduledExecutorService scheduler = ThreadPoolManager
@@ -67,7 +64,7 @@ public class CommunityBundleAddonHandler extends MarketplaceBundleInstaller impl
     @Override
     public boolean supports(String type, String contentType) {
         // we support only certain extension types, and only as pure OSGi bundles
-        return SUPPORTED_EXT_TYPES.contains(type) && contentType.equals(JAR_CONTENT_TYPE);
+        return COMMUNITY_ADDON_TYPES.contains(type) && contentType.equals(JAR_CONTENT_TYPE);
     }
 
     @Override

@@ -14,7 +14,6 @@ package org.openhab.core.addon;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -33,8 +32,8 @@ import org.openhab.core.common.registry.Identifiable;
 @NonNullByDefault
 public class AddonInfo implements Identifiable<String> {
 
-    private static final Set<String> SUPPORTED_ADDON_TYPES = Set.of("automation", "binding", "misc", "persistence",
-            "transformation", "ui", "voice");
+    private static final List<String> SUPPORTED_ADDON_TYPES = AddonType.DEFAULT_TYPES.stream().map(AddonType::getId)
+            .toList();
 
     private final String id;
     private final String type;
