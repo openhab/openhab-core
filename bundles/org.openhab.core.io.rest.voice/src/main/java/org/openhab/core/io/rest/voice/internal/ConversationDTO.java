@@ -16,8 +16,8 @@ import java.time.Instant;
 import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationRole;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationRole;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 

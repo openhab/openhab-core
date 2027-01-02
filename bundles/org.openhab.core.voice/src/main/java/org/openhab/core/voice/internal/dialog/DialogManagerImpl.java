@@ -27,6 +27,13 @@ import java.util.function.Predicate;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationManager;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreterRegistry;
+import org.openhab.core.assistant.interpreter.InterpretationService;
+import org.openhab.core.assistant.tool.LLMTool;
+import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSinkRegistry;
@@ -47,17 +54,9 @@ import org.openhab.core.voice.dialog.trigger.ks.KSServiceRegistry;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.internal.VoiceI18nProvider;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
-import org.openhab.core.voice.internal.text.InterpretationService;
-import org.openhab.core.voice.internal.text.conversation.ConversationManagerImpl;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.stt.STTServiceRegistry;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
-import org.openhab.core.voice.text.HumanLanguageInterpreterRegistry;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.TTSServiceRegistry;
 import org.osgi.service.component.annotations.Activate;
@@ -321,7 +320,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
                 .withMelody(config.getListeningMelody()) //
                 .withListeningItem(config.getListeningItem()) //
                 .withLLMTools(llmToolRegistry.getAll()) //
-                .withSystemPrompt(config.getSystemPrompt());
+                .withSystemPrompt(interpretationService.getSystemPrompt());
     }
 
     @Override
@@ -437,7 +436,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
     public void registerDialog(DialogRegistration registration) throws IllegalStateException {
         String conversationId = registration.conversationId;
         if (conversationId != null) {
-            ConversationManagerImpl.validateConversationId(conversationId);
+            ConversationManager.validateConversationId(conversationId);
         }
         synchronized (dialogRegistrationStorage) {
             if (dialogRegistrationStorage.containsKey(registration.sourceId)) {

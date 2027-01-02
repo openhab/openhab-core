@@ -1,0 +1,78 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.core.assistant.internal.tool;
+
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.tool.LLMTool;
+import org.openhab.core.assistant.tool.LLMToolException;
+import org.openhab.core.assistant.tool.LLMToolParam;
+import org.openhab.core.i18n.TimeZoneProvider;
+import org.osgi.service.component.annotations.Activate;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
+
+/**
+ * The {@link DateTimeLLMTool} is an {@link LLMTool} that returns the current system date and time.
+ *
+ * @author Florian Hotze - Initial contribution
+ */
+@NonNullByDefault
+@Component(service = LLMTool.class, immediate = true)
+public class DateTimeLLMTool implements LLMTool {
+    public static final String ID = "get-date-time";
+
+    private final TimeZoneProvider timeZoneProvider;
+
+    @Activate
+    public DateTimeLLMTool(final @Reference TimeZoneProvider timeZoneProvider) {
+        this.timeZoneProvider = timeZoneProvider;
+    }
+
+    @Override
+    public String getUID() {
+        return ID;
+    }
+
+    @Override
+    public String getLabel(@Nullable Locale locale) {
+        return "Date & Time";
+    }
+
+    @Override
+    public String getShortDescription(@Nullable Locale locale) {
+        return "Returns current date & time.";
+    }
+
+    @Override
+    public String getDescription(@Nullable Locale locale) {
+        return getShortDescription(locale);
+    }
+
+    @Override
+    public List<LLMToolParam> getParamDescriptions(@Nullable Locale locale) {
+        return List.of();
+    }
+
+    @Override
+    public String call(Map<String, Object> params, @Nullable Locale locale) throws LLMToolException {
+        ZonedDateTime now = ZonedDateTime.now(timeZoneProvider.getTimeZone());
+
+        return LLMToolUtil.formatTimestamp(now, locale);
+    }
+}

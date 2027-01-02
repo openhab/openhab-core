@@ -18,6 +18,7 @@ Export-Package: org.openhab.core.model.script,\
  org.openhab.core.model.script.services,\
  org.openhab.core.model.script.validation
 Import-Package: \
+ org.openhab.core.assistant.interpreter,\
  org.openhab.core.audio,\
  org.openhab.core.automation,\
  org.openhab.core.automation.module.script.action,\
@@ -54,7 +55,6 @@ Import-Package: \
  org.openhab.core.voice,\
  org.openhab.core.voice.dialog.trigger.ks,\
  org.openhab.core.voice.stt,\
- org.openhab.core.voice.text,\
  org.openhab.core.voice.tts,\
  com.google.common.*;version="14",\
  javax.measure,\

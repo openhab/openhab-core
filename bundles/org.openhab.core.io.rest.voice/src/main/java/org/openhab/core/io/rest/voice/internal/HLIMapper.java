@@ -17,7 +17,7 @@ import java.util.Locale;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 
 /**
  * Mapper class that maps {@link HumanLanguageInterpreter} instanced to their respective DTOs.

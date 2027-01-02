@@ -70,7 +70,8 @@ public class UpgradeTool {
             new HomieAddonUpgrader(), // Since 5.1
             new PersistenceUpgrader(), // Since 5.1
             new SemanticTagUpgrader(), // Since 5.2
-            new DialogRegistrationStorageUpgrader() // Since 5.3
+            new DialogRegistrationStorageUpgrader(), // Since 5.3
+            new ConversationStorageUpgrader() // Since 5.4
     );
 
     private static final Logger LOGGER = LoggerFactory.getLogger(UpgradeTool.class);

@@ -13,8 +13,8 @@
 package org.openhab.core.io.rest.voice.internal;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationOwner;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationOwner;
 
 /**
  * Mapper class that maps {@link Conversation} instances to their respective DTOs.

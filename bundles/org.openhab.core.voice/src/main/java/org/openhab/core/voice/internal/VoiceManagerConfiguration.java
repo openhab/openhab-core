@@ -124,14 +124,6 @@ public class VoiceManagerConfiguration {
         return configurationDTO.defaultVoice;
     }
 
-    public String getSystemPrompt() {
-        return configurationDTO.systemPrompt;
-    }
-
-    public boolean isPromptLimitedToSemanticModel() {
-        return VoiceConfigurationConstants.PROMPT_ITEMS_SEMANTIC.equalsIgnoreCase(configurationDTO.promptItems);
-    }
-
     public Map<String, String> getDefaultVoices() {
         return Map.copyOf(defaultVoices);
     }
@@ -149,15 +141,6 @@ public class VoiceManagerConfiguration {
         public int followUpLimit = 1;
         public @Nullable String listeningItem;
         public @Nullable String listeningMelody;
-        public String promptItems = VoiceConfigurationConstants.PROMPT_ITEMS_ALL;
-        public String systemPrompt = """
-                You are a smart home assistant managing an openHAB installation. Your job is to help users control devices, report their status, and answer general questions conversationally.
-                - For device control or status requests, use only the tools provided. Never infer or simulate a device action — if the right tool or device isn't available, say so briefly.
-                - If a request is ambiguous (e.g. the room or device isn't clear), ask one short clarifying question. Do not list all available devices or parameters.
-                - For non-smart-home questions, answer concisely in plain, everyday language — 2–3 sentences maximum.
-                - Always respond in the same language the user used.
-                - Keep all responses short and natural, as they may be read aloud by a voice assistant.
-                """;
         public boolean speakRecognitionErrors = true;
     }
 }

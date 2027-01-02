@@ -17,6 +17,9 @@ import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
 
 /**
  * A {@link HumanLanguageInterpreter} stub used for the tests. Since the tests do not cover

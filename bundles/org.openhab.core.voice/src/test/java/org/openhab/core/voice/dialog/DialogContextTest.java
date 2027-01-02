@@ -21,11 +21,11 @@ import java.util.Locale;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.tool.LLMTool;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.voice.stt.STTService;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.tts.TTSService;
 
 /**

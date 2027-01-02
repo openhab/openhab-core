@@ -42,8 +42,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.openhab.core.assistant.internal.interpreter.SystemPromptEnricher;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpretationService;
+import org.openhab.core.assistant.interpreter.InterpreterContext;
+import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
+import org.openhab.core.config.core.ConfigDescriptionRegistry;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogListener;
@@ -54,8 +61,6 @@ import org.openhab.core.voice.dialog.trigger.ks.KSListener;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.dialog.trigger.ks.KSpottedEvent;
 import org.openhab.core.voice.internal.VoiceI18nProvider;
-import org.openhab.core.voice.internal.text.InterpretationService;
-import org.openhab.core.voice.internal.text.SystemPromptEnricher;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
 import org.openhab.core.voice.stt.RecognitionStartEvent;
 import org.openhab.core.voice.stt.RecognitionStopEvent;
@@ -64,10 +69,6 @@ import org.openhab.core.voice.stt.STTListener;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.stt.SpeechRecognitionErrorEvent;
 import org.openhab.core.voice.stt.SpeechRecognitionEvent;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
-import org.openhab.core.voice.text.InterpretationException;
-import org.openhab.core.voice.text.InterpreterContext;
-import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.Voice;
 
@@ -98,7 +99,8 @@ public class DialogProcessorTest {
                 .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
                         invocation.getArgument(1)));
 
-        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher, Map.of());
+        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher,
+                mock(ConfigDescriptionRegistry.class), Map.of());
         when(eventListener.onAcquireGroup(any())).thenReturn(true);
         when(eventListener.shouldSpeakRecognitionErrors(any())).thenReturn(true);
         when(eventListener.getFollowUpLimit(any())).thenReturn(1);

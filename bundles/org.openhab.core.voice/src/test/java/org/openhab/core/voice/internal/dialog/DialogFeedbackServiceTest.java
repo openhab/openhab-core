@@ -21,6 +21,7 @@ import java.util.Set;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 import org.openhab.core.audio.AudioFormat;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.AudioSink;
@@ -31,7 +32,6 @@ import org.openhab.core.items.events.ItemCommandEvent;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.stt.STTService;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.tts.TTSService;
 
 /**

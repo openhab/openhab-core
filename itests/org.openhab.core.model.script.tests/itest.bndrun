@@ -88,6 +88,7 @@ Fragment-Host: org.openhab.core.model.script
 	org.objectweb.asm.util;version='[9.11.1,9.11.2)',\
 	org.openhab.core;version='[5.4.0,5.4.1)',\
 	org.openhab.core.addon;version='[5.4.0,5.4.1)',\
+	org.openhab.core.assistant;version='[5.4.0,5.4.1)',\
 	org.openhab.core.audio;version='[5.4.0,5.4.1)',\
 	org.openhab.core.automation;version='[5.4.0,5.4.1)',\
 	org.openhab.core.automation.module.script;version='[5.4.0,5.4.1)',\

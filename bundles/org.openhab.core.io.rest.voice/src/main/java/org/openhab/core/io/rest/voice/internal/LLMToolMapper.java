@@ -16,7 +16,7 @@ import java.util.Locale;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
+import org.openhab.core.assistant.tool.LLMTool;
 
 /**
  * Mapper class that maps {@link LLMTool} instances to their respective DTOs.
