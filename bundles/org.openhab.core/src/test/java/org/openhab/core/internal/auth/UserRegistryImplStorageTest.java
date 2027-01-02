@@ -469,6 +469,33 @@ public class UserRegistryImplStorageTest {
     }
 
     /**
+     * A registration of a name that runs while another registration of it is being written must be refused, so the
+     * stored record stays the one the registry holds.
+     */
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    public void secondRegistrationOfTheSameNameIsRefused() throws Exception {
+        AtomicBoolean refused = new AtomicBoolean();
+
+        runDuringWrite(() -> registry.register("bob", "first secret", Set.of(Role.USER)), () -> {
+            try {
+                registry.register("bob", "second secret", Set.of(Role.ADMIN));
+            } catch (IllegalArgumentException e) {
+                refused.set(true);
+            }
+        });
+
+        assertTrue(refused.get());
+        User bob = registry.get("bob");
+        assertNotNull(bob);
+        assertSame(bob, users.get("bob"));
+        assertEquals(Set.of(Role.USER), bob.getRoles());
+        assertDoesNotThrow(() -> registry.authenticate(new UsernamePasswordCredentials("bob", "first secret")));
+        assertThrows(AuthenticationException.class,
+                () -> registry.authenticate(new UsernamePasswordCredentials("bob", "second secret")));
+    }
+
+    /**
      * Listeners, for example the one removing a user's conversations, are told about removals and changes.
      */
     @Test

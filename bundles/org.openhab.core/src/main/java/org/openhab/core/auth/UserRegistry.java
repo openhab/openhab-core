@@ -57,6 +57,7 @@ public interface UserRegistry extends Registry<User, String>, AuthenticationProv
      * @param password the user password
      * @param roles the roles attributed to the new user
      * @return the new registered {@link User} instance
+     * @throws IllegalArgumentException if a user with this name is already stored
      */
     User register(String username, String password, Set<String> roles);
 

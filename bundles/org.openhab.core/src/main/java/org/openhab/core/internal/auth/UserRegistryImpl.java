@@ -249,7 +249,11 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
         String passwordHash = hash(password, passwordSalt, PASSWORD_ITERATIONS).get();
         ManagedUser user = new ManagedUser(username, passwordSalt, passwordHash);
         user.setRoles(new HashSet<>(roles));
-        super.add(user);
+        // The managed provider checks for an existing record and writes the new one in two steps. Holding the user's
+        // lock makes them one, so of two registrations of the same name only one is stored and the other is refused.
+        synchronized (lockFor(username)) {
+            super.add(user);
+        }
         return user;
     }
 

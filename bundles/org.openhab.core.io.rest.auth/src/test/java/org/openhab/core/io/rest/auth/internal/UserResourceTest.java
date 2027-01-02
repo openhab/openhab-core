@@ -15,6 +15,7 @@ package org.openhab.core.io.rest.auth.internal;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -246,6 +247,21 @@ public class UserResourceTest {
 
         assertThat(response.getStatus(), is(409));
         verify(userRegistry, never()).register(any(), any(), any());
+    }
+
+    @Test
+    public void testCreateUserReturns409WhenTheNameWasRegisteredInTheMeantime() {
+        when(userRegistry.get("john")).thenReturn(null);
+        when(userRegistry.register(eq("john"), any(), any())).thenThrow(new IllegalArgumentException("exists"));
+
+        CreateUserDTO dto = new CreateUserDTO();
+        dto.name = "john";
+        dto.password = "secret123";
+        dto.roles = List.of("user");
+
+        Response response = userResource.createUser(dto);
+
+        assertThat(response.getStatus(), is(409));
     }
 
     // --- PUT /auth/users/{userId}/roles ---
@@ -674,7 +690,7 @@ public class UserResourceTest {
         Response response = userResource.revokeUserApiToken("admin", "token-0");
 
         assertThat(response.getStatus(), is(200));
-        verify(userRegistry).removeUserApiToken(eq(user), any(UserApiToken.class));
+        verify(userRegistry).removeUserApiToken(eq(user), argThat(token -> "token-0".equals(token.getName())));
     }
 
     @Test

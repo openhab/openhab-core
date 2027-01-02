@@ -203,7 +203,13 @@ public class UserResource implements RESTResource {
             return JSONResponse.createErrorResponse(Status.CONFLICT, "A user with name '" + name + "' already exists.");
         }
 
-        User newUser = userRegistry.register(name, password, new HashSet<>(roles));
+        User newUser;
+        try {
+            newUser = userRegistry.register(name, password, new HashSet<>(roles));
+        } catch (IllegalArgumentException e) {
+            // the name was registered in the meantime, e.g. by a request that ran at the same time
+            return JSONResponse.createErrorResponse(Status.CONFLICT, "A user with name '" + name + "' already exists.");
+        }
         logger.info("Created user '{}'", name);
         return JSONResponse.createResponse(Status.CREATED, new UserDTO(newUser), null);
     }
