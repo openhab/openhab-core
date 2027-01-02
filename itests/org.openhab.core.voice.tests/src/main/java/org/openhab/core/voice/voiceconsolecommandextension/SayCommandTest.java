@@ -107,7 +107,7 @@ public class SayCommandTest extends VoiceConsoleCommandExtensionTest {
             configuration.update(audioConfig);
             Dictionary<String, Object> voiceConfig = new Hashtable<>();
             voiceConfig.put(CONFIG_DEFAULT_TTS, defaultTTSService);
-            configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
+            configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID, null);
             configuration.update(voiceConfig);
         }
 

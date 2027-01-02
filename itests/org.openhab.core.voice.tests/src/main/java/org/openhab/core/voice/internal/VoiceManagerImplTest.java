@@ -35,6 +35,12 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.InterpretationArguments;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpreterContext;
+import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
 import org.openhab.core.audio.AudioDialogProvider;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.AudioSource;
@@ -47,15 +53,8 @@ import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogRegistration;
 import org.openhab.core.voice.dialog.trigger.ks.KSServiceStub;
-import org.openhab.core.assistant.internal.tool.FindItemsLLMTool;
 import org.openhab.core.voice.stt.STTServiceStub;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.HumanLanguageInterpreterStub;
-import org.openhab.core.assistant.interpreter.InterpretationArguments;
-import org.openhab.core.assistant.interpreter.InterpretationException;
-import org.openhab.core.assistant.interpreter.InterpreterContext;
-import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
-import org.openhab.core.assistant.conversation.ConversationRole;
 import org.openhab.core.voice.tts.TTSServiceStub;
 import org.openhab.core.voice.tts.Voice;
 import org.openhab.core.voice.tts.VoiceStub;
@@ -133,7 +132,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
 
         Dictionary<String, Object> voiceConfig = new Hashtable<>();
         voiceConfig.put(CONFIG_DEFAULT_TTS, ttsService.getId());
-        configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
+        configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID, null);
         configuration.update(voiceConfig);
     }
 
@@ -188,7 +187,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         Dictionary<String, Object> voiceConfig = new Hashtable<>();
         voiceConfig.put("defaultHLI", hliStub.getId());
         ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
-        Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
+        Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID, null);
         configuration.update(voiceConfig);
 
         // Wait some time to be sure that the configuration will be updated
@@ -312,7 +311,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         hliStub = new HumanLanguageInterpreterStub();
         registerService(hliStub);
         String convId = "too-long-text";
-        String text = "a".repeat(VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH + 1);
+        String text = "a".repeat(10000 + 1);
 
         assertThrows(InterpretationException.class,
                 () -> voiceManager.interpret(text, new InterpretationArguments(hliStub.getId(), convId, "", "", null)));
@@ -607,7 +606,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         config.put(CONFIG_DEFAULT_HLI, hliStub.getId());
         config.put(CONFIG_DEFAULT_VOICE, voice.getUID());
         ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
-        configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID).update(config);
+        configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID, null).update(config);
         // seeing the keyword proves the configuration was applied, since it has no fallback value
         waitForAssert(() -> {
             try {
@@ -646,7 +645,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         config.put(CONFIG_DEFAULT_HLI, hliStub.getId());
         config.put(CONFIG_DEFAULT_VOICE, voice.getUID());
         ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
-        configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID).update(config);
+        configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID, null).update(config);
         // seeing the keyword proves the configuration was applied, since it has no fallback value
         waitForAssert(() -> {
             try {
@@ -708,7 +707,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         config.put(CONFIG_DEFAULT_VOICE, voice.getUID());
 
         ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
-        Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
+        Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID, null);
         configuration.update(config);
 
         // Wait some time to be sure that the configuration will be updated
@@ -789,7 +788,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         config.put(CONFIG_DEFAULT_HLI, hliStub.getId());
         config.put(CONFIG_DEFAULT_VOICE, voice.getUID());
         ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
-        Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
+        Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID, null);
         configuration.update(config);
         // Wait some time to be sure that the configuration will be updated
         Thread.sleep(2000);
@@ -883,7 +882,8 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             config.put("defaultHLI", "customHli");
             config.put("systemPrompt", "You are an assistant.");
             ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
-            Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
+            Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID,
+                    null);
             configuration.update(config);
 
             // Wait until the configuration update is effective
@@ -962,13 +962,13 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             itemRegistry.add(helperItem);
             registerService(customHli);
             ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
-            Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
+            Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID,
+                    null);
 
             Dictionary<String, Object> config = new Hashtable<>();
             config.put("defaultHLI", "promptHli");
             config.put("systemPrompt", "You are an assistant.");
-            config.put(VoiceConfigurationConstants.CONFIG_PROMPT_ITEMS,
-                    VoiceConfigurationConstants.PROMPT_ITEMS_SEMANTIC);
+            config.put("promptItems", "SEMANTIC");
             configuration.update(config);
 
             waitForAssert(() -> {
@@ -976,19 +976,19 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
                 assertNotNull(capturedPrompt[0]);
                 assertTrue(capturedPrompt[0].contains("SemanticLamp"));
                 assertFalse(capturedPrompt[0].contains("HelperSwitch"));
-                assertTrue(capturedPrompt[0].contains(FindItemsLLMTool.ID));
-                assertTrue(capturedTools.contains(FindItemsLLMTool.ID));
+                assertTrue(capturedPrompt[0].contains("item-find"));
+                assertTrue(capturedTools.contains("item-find"));
             });
 
-            config.put(VoiceConfigurationConstants.CONFIG_PROMPT_ITEMS, VoiceConfigurationConstants.PROMPT_ITEMS_ALL);
+            config.put("promptItems", "ALL");
             configuration.update(config);
 
             waitForAssert(() -> {
                 interpretWithAllTools();
                 assertTrue(capturedPrompt[0].contains("SemanticLamp"));
                 assertTrue(capturedPrompt[0].contains("HelperSwitch"));
-                assertFalse(capturedPrompt[0].contains(FindItemsLLMTool.ID));
-                assertFalse(capturedTools.contains(FindItemsLLMTool.ID));
+                assertFalse(capturedPrompt[0].contains("item-find"));
+                assertFalse(capturedTools.contains("item-find"));
                 assertFalse(capturedTools.isEmpty());
             });
         } finally {
@@ -1008,7 +1008,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         Dictionary<String, Object> voiceConfig = new Hashtable<>();
         voiceConfig.put("defaultHLI", "failingHli,answeringHli");
         ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
-        Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
+        Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID, null);
         configuration.update(voiceConfig);
 
         waitForAssert(() -> assertThat(voiceManager.getDefaultHLIs(), is(List.of(failingHli, answeringHli))));
