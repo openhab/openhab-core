@@ -229,7 +229,10 @@ public class FolderObserver implements WatchService.WatchEventListener {
             }
 
             for (String extension : validExtensions) {
-                if (parsers.contains(extension) && !missingParsers.contains(extension)) {
+                if (!parsers.contains(extension)) {
+                    // A parser may arrive before activation finishes even if no file used this extension.
+                    missingParsers.add(extension);
+                } else if (!missingParsers.contains(extension)) {
                     readyService.markReady(new ReadyMarker(READYMARKER_TYPE, extension));
                     logger.debug("Marked extension '{}' as ready", extension);
                 }

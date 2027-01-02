@@ -45,6 +45,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openhab.core.model.core.ModelParser;
 import org.openhab.core.model.core.ModelRepository;
+import org.openhab.core.service.ReadyMarker;
 import org.openhab.core.service.ReadyService;
 import org.openhab.core.service.WatchService;
 import org.openhab.core.test.java.JavaTest;
@@ -109,6 +110,26 @@ public class FolderObserverTest extends JavaTest {
         try (Stream<Path> walk = Files.walk(WATCHED_DIRECTORY.toPath())) {
             walk.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(File::delete);
         }
+    }
+
+    @Test
+    public void testMultiExtensionParserAddedDuringActivation() throws IOException {
+        // Whichever directory is scanned first, one extension has already been skipped when the second model loads.
+        Path other = Files.createDirectory(WATCHED_DIRECTORY.toPath().resolve("other"));
+        configProps.put(EXISTING_SUBDIR_NAME, "java,sitemap");
+        configProps.put("other", "java,sitemaps");
+        Files.writeString(EXISTING_SUBDIR_PATH.toPath().resolve("first.java"), INITIAL_FILE_CONTENT);
+        Files.writeString(other.resolve("second.java"), INITIAL_FILE_CONTENT);
+
+        when(modelRepoMock.addOrRefreshModel(any(), any())).thenReturn(true).thenAnswer(invocation -> {
+            folderObserver.addModelParser(() -> "sitemap,sitemaps");
+            return true;
+        });
+
+        folderObserver.activate(contextMock);
+
+        verify(readyServiceMock).markReady(new ReadyMarker("dsl", "sitemap"));
+        verify(readyServiceMock).markReady(new ReadyMarker("dsl", "sitemaps"));
     }
 
     /**
