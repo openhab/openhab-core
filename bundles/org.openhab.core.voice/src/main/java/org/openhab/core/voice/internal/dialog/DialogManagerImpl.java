@@ -31,7 +31,7 @@ import org.openhab.core.assistant.conversation.Conversation;
 import org.openhab.core.assistant.conversation.ConversationManager;
 import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 import org.openhab.core.assistant.interpreter.HumanLanguageInterpreterRegistry;
-import org.openhab.core.assistant.interpreter.InterpretationExecutor;
+import org.openhab.core.assistant.interpreter.InterpretationService;
 import org.openhab.core.assistant.tool.LLMTool;
 import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.audio.AudioManager;
@@ -94,7 +94,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
     private final AudioSinkRegistry audioSinkRegistry;
     private final AudioSourceRegistry audioSourceRegistry;
     private final ConversationManager conversationManager;
-    private final InterpretationExecutor interpretationExecutor;
+    private final InterpretationService interpretationService;
     private final SpeechSynthesizer speechSynthesizer;
     private final VoiceI18nProvider i18nProvider;
     private final VoiceServiceResolver voiceServiceResolver;
@@ -244,7 +244,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
             final @Reference AudioSinkRegistry audioSinkRegistry,
             final @Reference AudioSourceRegistry audioSourceRegistry,
             final @Reference ConversationManager conversationManager,
-            final @Reference InterpretationExecutor interpretationExecutor,
+            final @Reference InterpretationService interpretationService,
             final @Reference SpeechSynthesizer speechSynthesizer, final @Reference VoiceI18nProvider i18nProvider,
             final @Reference VoiceServiceResolver voiceServiceResolver) {
         this.localeProvider = localeProvider;
@@ -260,7 +260,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
         this.audioSinkRegistry = audioSinkRegistry;
         this.audioSourceRegistry = audioSourceRegistry;
         this.conversationManager = conversationManager;
-        this.interpretationExecutor = interpretationExecutor;
+        this.interpretationService = interpretationService;
         this.speechSynthesizer = speechSynthesizer;
         this.i18nProvider = i18nProvider;
         this.voiceServiceResolver = voiceServiceResolver;
@@ -339,7 +339,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
 
         DialogAudioDriver audioDriver = new DialogAudioDriver(context);
         DialogFeedbackService feedbackService = new DialogFeedbackService(context, eventPublisher, audioManager);
-        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationExecutor,
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
                 speechSynthesizer, i18nProvider, this);
 
         if (dialogProcessors.putIfAbsent(context.source().getId(), processor) != null) {
@@ -411,7 +411,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
 
         DialogAudioDriver audioDriver = new DialogAudioDriver(context);
         DialogFeedbackService feedbackService = new DialogFeedbackService(context, eventPublisher, audioManager);
-        var processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationExecutor,
+        var processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
                 speechSynthesizer, i18nProvider, this);
 
         if (activeProcessor == null) {

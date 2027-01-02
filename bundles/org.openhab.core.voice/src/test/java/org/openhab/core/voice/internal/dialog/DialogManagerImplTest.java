@@ -37,7 +37,7 @@ import org.openhab.core.assistant.conversation.ConversationManager;
 import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 import org.openhab.core.assistant.interpreter.HumanLanguageInterpreterRegistry;
 import org.openhab.core.assistant.interpreter.InterpretationException;
-import org.openhab.core.assistant.interpreter.InterpretationExecutor;
+import org.openhab.core.assistant.interpreter.InterpretationService;
 import org.openhab.core.assistant.tool.LLMTool;
 import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.audio.AudioException;
@@ -97,7 +97,7 @@ public class DialogManagerImplTest {
     private final AudioSinkRegistry audioSinkRegistry = mock(AudioSinkRegistry.class);
     private final AudioSourceRegistry audioSourceRegistry = mock(AudioSourceRegistry.class);
     private final ConversationManager conversationManager = mock(ConversationManager.class);
-    private final InterpretationExecutor interpretationExecutor = mock(InterpretationExecutor.class);
+    private final InterpretationService interpretationService = mock(InterpretationService.class);
     private final SpeechSynthesizer speechSynthesizer = mock(SpeechSynthesizer.class);
     private final VoiceI18nProvider i18nProvider = mock(VoiceI18nProvider.class);
     private final VoiceServiceResolver voiceServiceResolver = mock(VoiceServiceResolver.class);
@@ -120,7 +120,7 @@ public class DialogManagerImplTest {
 
         dialogManager = new DialogManagerImpl(localeProvider, audioManager, eventPublisher, storageService,
                 llmToolRegistry, ttsRegistry, sttRegistry, ksRegistry, hliRegistry, audioSinkRegistry,
-                audioSourceRegistry, conversationManager, interpretationExecutor, speechSynthesizer, i18nProvider,
+                audioSourceRegistry, conversationManager, interpretationService, speechSynthesizer, i18nProvider,
                 voiceServiceResolver);
     }
 
@@ -863,7 +863,7 @@ public class DialogManagerImplTest {
             throws AudioException, STTException, KSException, InterpretationException, InterruptedException {
         CountDownLatch enterInterpretLatch = new CountDownLatch(1);
         CountDownLatch finishInterpretLatch = new CountDownLatch(1);
-        when(interpretationExecutor.interpret(any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
+        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
             enterInterpretLatch.countDown();
             assertTrue(finishInterpretLatch.await(5, TimeUnit.SECONDS));
             return "ok";

@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.assistant.internal.interpreter;
+package org.openhab.core.assistant.interpreter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,10 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.openhab.core.assistant.conversation.Conversation;
 import org.openhab.core.assistant.conversation.ConversationRole;
 import org.openhab.core.assistant.internal.AssistantConstants;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
-import org.openhab.core.assistant.interpreter.InterpretationException;
-import org.openhab.core.assistant.interpreter.InterpreterContext;
-import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
+import org.openhab.core.assistant.internal.interpreter.SystemPromptEnricher;
 import org.openhab.core.i18n.LocaleProvider;
 
 /**
