@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text.conversation;
+package org.openhab.core.assistant.conversation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -26,7 +26,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 
 /**
- * Test class for {@link org.openhab.core.voice.text.conversation.Conversation}.
+ * Test class for {@link org.openhab.core.assistant.conversation.Conversation}.
  *
  * @author Florian Hotze - Initial contribution
  */

@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.interpreter.llm;
+package org.openhab.core.assistant.internal.tool;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -22,7 +22,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.common.registry.RegistryChangeListener;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
+import org.openhab.core.assistant.tool.LLMTool;
 
 /**
  * Test class for {@link LLMToolRegistryImpl}.

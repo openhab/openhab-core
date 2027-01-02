@@ -10,14 +10,14 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text.interpreter.rulebased;
+package org.openhab.core.assistant.interpreter.rulebased;
 
 import java.util.ResourceBundle;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.voice.text.InterpretationResult;
-import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.assistant.interpreter.InterpretationResult;
+import org.openhab.core.assistant.interpreter.InterpreterContext;
 
 /**
  * Represents an expression plus action code that will be executed after successful parsing. This class is immutable and

@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text;
+package org.openhab.core.assistant.internal.interpreter;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -40,9 +40,9 @@ import org.openhab.core.semantics.Point;
 import org.openhab.core.semantics.SemanticTags;
 import org.openhab.core.voice.internal.VoiceManagerConfiguration;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
-import org.openhab.core.voice.internal.text.interpreter.llm.FindItemsLLMTool;
-import org.openhab.core.voice.security.ItemPermissionResolver;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
+import org.openhab.core.assistant.internal.tool.FindItemsLLMTool;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMTool;
 
 /**
  * Unit tests for {@link SystemPromptEnricher}.

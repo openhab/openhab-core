@@ -47,15 +47,15 @@ import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogRegistration;
 import org.openhab.core.voice.dialog.trigger.ks.KSServiceStub;
-import org.openhab.core.voice.internal.text.interpreter.llm.FindItemsLLMTool;
+import org.openhab.core.assistant.internal.tool.FindItemsLLMTool;
 import org.openhab.core.voice.stt.STTServiceStub;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.HumanLanguageInterpreterStub;
-import org.openhab.core.voice.text.InterpretationArguments;
-import org.openhab.core.voice.text.InterpretationException;
-import org.openhab.core.voice.text.InterpreterContext;
-import org.openhab.core.voice.text.UnrecoverableInterpretationException;
-import org.openhab.core.voice.text.conversation.ConversationRole;
+import org.openhab.core.assistant.interpreter.InterpretationArguments;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpreterContext;
+import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
+import org.openhab.core.assistant.conversation.ConversationRole;
 import org.openhab.core.voice.tts.TTSServiceStub;
 import org.openhab.core.voice.tts.Voice;
 import org.openhab.core.voice.tts.VoiceStub;
@@ -239,7 +239,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         assertThat(result, is("Interpreted text"));
 
         // Verify conversation was updated
-        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        var conversationManager = getService(org.openhab.core.assistant.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
         var conversation = Objects.requireNonNull(conversationManager.getConversation(convId, null, true));
         assertThat(conversation.getMessages().size(), is(2));
@@ -257,7 +257,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         assertThrows(InterpretationException.class, () -> voiceManager.interpret("hello",
                 new InterpretationArguments(hliStub.getId(), "kitchen.panel", "", "", null)));
 
-        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        var conversationManager = getService(org.openhab.core.assistant.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
         assertNull(conversationManager.getConversation("kitchen.panel", null, false));
         assertThat(hliStub.getQuestion(), is(""));
@@ -272,7 +272,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         assertThrows(InterpretationException.class, () -> voiceManager.interpret("hello",
                 new InterpretationArguments(hliStub.getId(), tooLongId, "", "", null)));
 
-        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        var conversationManager = getService(org.openhab.core.assistant.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
         assertNull(conversationManager.getConversation(tooLongId, null, false));
         assertThat(hliStub.getQuestion(), is(""));
@@ -293,7 +293,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         voiceManager.interpret("and close shutters",
                 new InterpretationArguments(hliStub.getId(), convId, "", "", null));
 
-        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        var conversationManager = getService(org.openhab.core.assistant.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
         var conversation = Objects.requireNonNull(conversationManager.getConversation(convId, null, true));
         assertThat(conversation.getMessages().size(), is(4));
@@ -317,7 +317,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         assertThrows(InterpretationException.class,
                 () -> voiceManager.interpret(text, new InterpretationArguments(hliStub.getId(), convId, "", "", null)));
 
-        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        var conversationManager = getService(org.openhab.core.assistant.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
         assertNull(conversationManager.getConversation(convId, null, false));
         assertThat(hliStub.getQuestion(), is(""));
@@ -810,7 +810,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         assertThat(hliStub.getAnswer(), is("Interpreted text"));
         assertThat(ttsService.getSynthesized(), is("Interpreted text"));
         assertTrue(sink.getIsStreamProcessed());
-        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        var conversationManager = getService(org.openhab.core.assistant.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
         var conversation = Objects
                 .requireNonNull(conversationManager.getConversation("registered-dialog-conversation", null, true));

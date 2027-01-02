@@ -10,13 +10,13 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text;
+package org.openhab.core.assistant.interpreter;
 
 import java.util.Locale;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.voice.text.conversation.ConversationOwner;
+import org.openhab.core.assistant.conversation.ConversationOwner;
 
 /**
  * Arguments for {@link org.openhab.core.voice.VoiceManager} interpretation.

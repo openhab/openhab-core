@@ -10,11 +10,11 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.conversation;
+package org.openhab.core.assistant.internal.conversation;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationRole;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationRole;
 
 /**
  * The {@link PersistedMessageDTO} class represents a message in between the users and a LanguageInterpreter.

@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.conversation;
+package org.openhab.core.assistant.internal.conversation;
 
 import static org.openhab.core.voice.VoiceManager.VOICE_SOURCE;
 
@@ -37,12 +37,12 @@ import org.openhab.core.events.EventPublisher;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationListener;
-import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.conversation.ConversationOwner;
-import org.openhab.core.voice.text.conversation.ConversationRole;
-import org.openhab.core.voice.text.conversation.events.ConversationEventFactory;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationListener;
+import org.openhab.core.assistant.conversation.ConversationManager;
+import org.openhab.core.assistant.conversation.ConversationOwner;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.conversation.events.ConversationEventFactory;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;

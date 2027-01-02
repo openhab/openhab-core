@@ -14,7 +14,7 @@ package org.openhab.core.io.rest.voice.internal;
 
 import java.util.Set;
 
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 

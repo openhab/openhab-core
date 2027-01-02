@@ -31,7 +31,7 @@ import org.openhab.core.items.events.ItemCommandEvent;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.stt.STTService;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 import org.openhab.core.voice.tts.TTSService;
 
 /**

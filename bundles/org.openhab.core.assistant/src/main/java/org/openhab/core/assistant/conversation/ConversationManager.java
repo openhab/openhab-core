@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text.conversation;
+package org.openhab.core.assistant.conversation;
 
 import java.util.Collection;
 import java.util.Objects;
@@ -26,7 +26,7 @@ import org.eclipse.jdt.annotation.Nullable;
  * <ul>
  * <li>Automatically persist a persistable {@link Conversation} whenever a message is added or messages are
  * removed.</li>
- * <li>Emit {@link org.openhab.core.voice.text.conversation.events.ConversationEvent} implementations accordingly.</li>
+ * <li>Emit {@link org.openhab.core.assistant.conversation.events.ConversationEvent} implementations accordingly.</li>
  * <li>If a conversation has a blank ID, it must not be persisted and events must not be emitted.</li>
  * </ul>
  *

@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.security;
+package org.openhab.core.assistant.security;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -70,7 +70,7 @@ public interface ItemPermissionResolver {
     ItemPermission getPermission(Item item);
 
     /**
-     * Returns whether an item is accessible for {@link org.openhab.core.voice.text.HumanLanguageInterpreter}s.
+     * Returns whether an item is accessible for {@link org.openhab.core.assistant.interpreter.HumanLanguageInterpreter}s.
      *
      * @param item the item to check
      * @return true if the item is accessible, false otherwise

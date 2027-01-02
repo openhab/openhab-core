@@ -10,13 +10,13 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.security;
+package org.openhab.core.assistant.internal.security;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
-import static org.openhab.core.voice.security.ItemPermissionResolver.PERMISSION_PROPERTY;
-import static org.openhab.core.voice.security.ItemPermissionResolver.SYSTEM_DEFAULT_SOURCE;
-import static org.openhab.core.voice.security.ItemPermissionResolver.VOICE_SYSTEM_NAMESPACE;
+import static org.openhab.core.assistant.security.ItemPermissionResolver.PERMISSION_PROPERTY;
+import static org.openhab.core.assistant.security.ItemPermissionResolver.SYSTEM_DEFAULT_SOURCE;
+import static org.openhab.core.assistant.security.ItemPermissionResolver.VOICE_SYSTEM_NAMESPACE;
 
 import java.util.HashMap;
 import java.util.List;
@@ -39,9 +39,9 @@ import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
-import org.openhab.core.voice.security.ItemPermission;
-import org.openhab.core.voice.security.ItemPermissionResolver;
-import org.openhab.core.voice.security.ItemPermissionResolver.ItemPermissionDetails;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.security.ItemPermissionResolver.ItemPermissionDetails;
 
 /**
  * Tests for {@link ItemPermissionResolver}.

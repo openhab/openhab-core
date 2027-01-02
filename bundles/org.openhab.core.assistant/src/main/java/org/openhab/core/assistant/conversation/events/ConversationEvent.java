@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text.conversation.events;
+package org.openhab.core.assistant.conversation.events;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -54,7 +54,7 @@ public abstract class ConversationEvent extends AbstractEvent {
         public String conversationId = "";
         /**
          * The owner of the conversation in the text form that the REST API uses too, see
-         * {@link org.openhab.core.voice.text.conversation.ConversationOwner#format}: <code>user:</code> followed by the
+         * {@link org.openhab.core.assistant.conversation.ConversationOwner#format}: <code>user:</code> followed by the
          * user name, <code>anonymous</code> for the clients without credentials, or <code>none</code>. Event streams
          * send the event to that user, to every client for <code>anonymous</code>, and otherwise only to
          * administrators.

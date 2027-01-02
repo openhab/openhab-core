@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.conversation;
+package org.openhab.core.assistant.internal.conversation;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -50,15 +50,15 @@ import org.openhab.core.io.json.InstantTypeAdapter;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationException;
-import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.conversation.ConversationOwner;
-import org.openhab.core.voice.text.conversation.ConversationRole;
-import org.openhab.core.voice.text.conversation.events.ConversationCreatedEvent;
-import org.openhab.core.voice.text.conversation.events.ConversationMessageAddedEvent;
-import org.openhab.core.voice.text.conversation.events.ConversationMessagesRemovedEvent;
-import org.openhab.core.voice.text.conversation.events.ConversationRemovedEvent;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationException;
+import org.openhab.core.assistant.conversation.ConversationManager;
+import org.openhab.core.assistant.conversation.ConversationOwner;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.conversation.events.ConversationCreatedEvent;
+import org.openhab.core.assistant.conversation.events.ConversationMessageAddedEvent;
+import org.openhab.core.assistant.conversation.events.ConversationMessagesRemovedEvent;
+import org.openhab.core.assistant.conversation.events.ConversationRemovedEvent;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;

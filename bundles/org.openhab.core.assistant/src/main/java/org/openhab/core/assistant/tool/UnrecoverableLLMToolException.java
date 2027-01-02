@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text.interpreter.llm;
+package org.openhab.core.assistant.tool;
 
 import java.io.Serial;
 

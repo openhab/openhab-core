@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text;
+package org.openhab.core.assistant.interpreter;
 
 import java.util.Locale;
 import java.util.Set;
@@ -19,9 +19,9 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.common.registry.Identifiable;
 import org.openhab.core.voice.dialog.DialogContext;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationException;
-import org.openhab.core.voice.text.conversation.ConversationRole;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationException;
+import org.openhab.core.assistant.conversation.ConversationRole;
 
 /**
  * This is the interface that a human language text interpreter has to implement.
@@ -82,7 +82,7 @@ public interface HumanLanguageInterpreter extends Identifiable<String> {
      *           to the {@link Conversation} provided in the {@link InterpreterContext}:
      *           <ul>
      *           <li>Tool calls must be serialized with
-     *           {@link org.openhab.core.voice.text.interpreter.llm.LLMToolCall#toJson()} and added as
+     *           {@link org.openhab.core.assistant.tool.LLMToolCall#toJson()} and added as
      *           {@link ConversationRole#TOOL_CALL} message.</li>
      *           <li>Tool call results must be added as {@link ConversationRole#TOOL_RETURN} message.</li>
      *           <li>Interpreter thinking must be added as {@link ConversationRole#THINKING} message.</li>

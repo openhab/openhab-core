@@ -10,19 +10,19 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.conversation;
+package org.openhab.core.assistant.internal.conversation;
 
 import java.time.Instant;
 import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.voice.text.conversation.ConversationOwner;
+import org.openhab.core.assistant.conversation.ConversationOwner;
 
 /**
  * The {@link PersistedConversationDTO} class contains a list of messages in between the users and a
  * LanguageInterpreter.
- * It is used to store {@link org.openhab.core.voice.text.conversation.Conversation}s using a
+ * It is used to store {@link org.openhab.core.assistant.conversation.Conversation}s using a
  * {@link org.openhab.core.storage.StorageService}.
  *
  * <p>

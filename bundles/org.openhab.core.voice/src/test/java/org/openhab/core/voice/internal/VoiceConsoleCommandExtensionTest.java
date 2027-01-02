@@ -33,14 +33,14 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.voice.VoiceManager;
-import org.openhab.core.voice.internal.text.conversation.ConversationManagerImpl;
-import org.openhab.core.voice.internal.text.conversation.PersistedConversationDTO;
-import org.openhab.core.voice.internal.text.conversation.PersistedMessageDTO;
-import org.openhab.core.voice.security.ItemPermissionResolver;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationRole;
-import org.openhab.core.voice.text.conversation.events.ConversationRemovedEvent;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
+import org.openhab.core.assistant.internal.conversation.ConversationManagerImpl;
+import org.openhab.core.assistant.internal.conversation.PersistedConversationDTO;
+import org.openhab.core.assistant.internal.conversation.PersistedMessageDTO;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.conversation.events.ConversationRemovedEvent;
+import org.openhab.core.assistant.tool.LLMToolRegistry;
 
 /**
  * Tests for the conversation commands of {@link VoiceConsoleCommandExtension}.

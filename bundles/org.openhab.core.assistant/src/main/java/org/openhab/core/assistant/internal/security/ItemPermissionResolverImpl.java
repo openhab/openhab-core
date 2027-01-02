@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.security;
+package org.openhab.core.assistant.internal.security;
 
 import java.util.HashSet;
 import java.util.Map;
@@ -28,8 +28,8 @@ import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
-import org.openhab.core.voice.security.ItemPermission;
-import org.openhab.core.voice.security.ItemPermissionResolver;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;

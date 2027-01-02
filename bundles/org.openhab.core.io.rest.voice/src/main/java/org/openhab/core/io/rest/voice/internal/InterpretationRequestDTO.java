@@ -16,7 +16,7 @@ import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.voice.text.conversation.ConversationManager;
+import org.openhab.core.assistant.conversation.ConversationManager;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 

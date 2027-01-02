@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.interpreter.llm;
+package org.openhab.core.assistant.internal.tool;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -36,10 +36,10 @@ import org.openhab.core.library.types.StringType;
 import org.openhab.core.types.State;
 import org.openhab.core.types.StateDescription;
 import org.openhab.core.types.UnDefType;
-import org.openhab.core.voice.security.ItemPermission;
-import org.openhab.core.voice.security.ItemPermissionResolver;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
-import org.openhab.core.voice.text.interpreter.llm.UnrecoverableLLMToolException;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMToolException;
+import org.openhab.core.assistant.tool.UnrecoverableLLMToolException;
 
 /**
  * Test class for {@link ItemStateLLMTool}.

@@ -38,16 +38,16 @@ import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogContext;
-import org.openhab.core.voice.internal.text.conversation.ConversationManagerImpl;
-import org.openhab.core.voice.security.ItemPermissionResolver;
+import org.openhab.core.assistant.internal.conversation.ConversationManagerImpl;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
 import org.openhab.core.voice.stt.STTService;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
-import org.openhab.core.voice.text.InterpretationArguments;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.conversation.ConversationException;
-import org.openhab.core.voice.text.conversation.ConversationOwner;
-import org.openhab.core.voice.text.conversation.ConversationRole;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.InterpretationArguments;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationException;
+import org.openhab.core.assistant.conversation.ConversationOwner;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 
 /**

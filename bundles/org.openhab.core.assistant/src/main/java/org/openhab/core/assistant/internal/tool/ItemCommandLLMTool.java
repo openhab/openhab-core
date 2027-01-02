@@ -10,10 +10,10 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.interpreter.llm;
+package org.openhab.core.assistant.internal.tool;
 
 import static org.openhab.core.voice.VoiceManager.VOICE_SOURCE;
-import static org.openhab.core.voice.internal.text.interpreter.llm.LLMToolUtil.resolveAndValidateItem;
+import static org.openhab.core.assistant.internal.tool.LLMToolUtil.resolveAndValidateItem;
 
 import java.util.List;
 import java.util.Locale;
@@ -27,13 +27,13 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.events.ItemEventFactory;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.TypeParser;
-import org.openhab.core.voice.security.ItemPermission;
-import org.openhab.core.voice.security.ItemPermissionResolver;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolParam;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolParamType;
-import org.openhab.core.voice.text.interpreter.llm.UnrecoverableLLMToolException;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMTool;
+import org.openhab.core.assistant.tool.LLMToolException;
+import org.openhab.core.assistant.tool.LLMToolParam;
+import org.openhab.core.assistant.tool.LLMToolParamType;
+import org.openhab.core.assistant.tool.UnrecoverableLLMToolException;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;

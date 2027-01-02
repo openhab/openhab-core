@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.interpreter.llm;
+package org.openhab.core.assistant.internal.tool;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -30,10 +30,10 @@ import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.transform.util.ItemDisplayStateUtil;
 import org.openhab.core.types.State;
-import org.openhab.core.voice.security.ItemPermission;
-import org.openhab.core.voice.security.ItemPermissionResolver;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
-import org.openhab.core.voice.text.interpreter.llm.UnrecoverableLLMToolException;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMToolException;
+import org.openhab.core.assistant.tool.UnrecoverableLLMToolException;
 
 /**
  * Utility class for LLM tool implementations.
@@ -77,7 +77,7 @@ final class LLMToolUtil {
      *
      * @param itemRegistry
      * @param itemPermissionResolver
-     * @param params the {@link org.openhab.core.voice.text.interpreter.llm.LLMTool#call(Map, Locale)} parameters
+     * @param params the {@link org.openhab.core.assistant.tool.LLMTool#call(Map, Locale)} parameters
      * @return the resolved item and its permission
      * @throws LLMToolException if the <code>itemName</code> parameter is missing, the item does not exist, or HLIs have
      *             no access to it

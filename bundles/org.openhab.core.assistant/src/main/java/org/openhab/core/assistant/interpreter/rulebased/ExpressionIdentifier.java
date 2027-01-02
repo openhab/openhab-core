@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text.interpreter.rulebased;
+package org.openhab.core.assistant.interpreter.rulebased;
 
 import java.util.HashSet;
 import java.util.ResourceBundle;

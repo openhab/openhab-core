@@ -27,9 +27,9 @@ import org.openhab.core.voice.dialog.DialogRegistration;
 import org.openhab.core.voice.dialog.trigger.DTServiceHandle;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.stt.STTService;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
-import org.openhab.core.voice.text.InterpretationArguments;
-import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.InterpretationArguments;
+import org.openhab.core.assistant.interpreter.InterpretationException;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.Voice;
 
@@ -154,9 +154,9 @@ public interface VoiceManager {
      * @param text The text to interpret
      * @param args instance of {@link InterpretationArguments} with the options for this execution.
      * @throws InterpretationException when unable to succeed, e.g. because the conversation ID doesn't match
-     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#CONVERSATION_ID_REGEX} (which
+     *             {@link org.openhab.core.assistant.conversation.ConversationManager#CONVERSATION_ID_REGEX} (which
      *             also limits its length to
-     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#MAX_CONVERSATION_ID_LENGTH}
+     *             {@link org.openhab.core.assistant.conversation.ConversationManager#MAX_CONVERSATION_ID_LENGTH}
      *             characters), or if the text exceeds the configured maximum length (no conversation is created or
      *             changed then).
      * @return a human language response
@@ -256,9 +256,9 @@ public interface VoiceManager {
      * @param registration with the desired services ids and options for the dialog
      * @throws IllegalStateException if there is another registration for the same source
      * @throws IllegalArgumentException if the registration has a non-blank conversation id that doesn't match
-     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#CONVERSATION_ID_REGEX}, e.g.
+     *             {@link org.openhab.core.assistant.conversation.ConversationManager#CONVERSATION_ID_REGEX}, e.g.
      *             because it is longer than
-     *             {@link org.openhab.core.voice.text.conversation.ConversationManager#MAX_CONVERSATION_ID_LENGTH}
+     *             {@link org.openhab.core.assistant.conversation.ConversationManager#MAX_CONVERSATION_ID_LENGTH}
      */
     void registerDialog(DialogRegistration registration) throws IllegalStateException;
 

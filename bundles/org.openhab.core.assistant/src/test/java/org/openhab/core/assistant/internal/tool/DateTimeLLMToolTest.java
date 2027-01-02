@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.interpreter.llm;
+package org.openhab.core.assistant.internal.tool;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -24,7 +24,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.i18n.TimeZoneProvider;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
+import org.openhab.core.assistant.tool.LLMToolException;
 
 /**
  * Test class for {@link DateTimeLLMTool}.

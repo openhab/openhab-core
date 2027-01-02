@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.internal.text.interpreter;
+package org.openhab.core.assistant.internal.interpreter;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -42,18 +42,18 @@ import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.TypeParser;
-import org.openhab.core.voice.internal.text.interpreter.llm.ItemCommandLLMTool;
-import org.openhab.core.voice.security.ItemPermissionResolver;
-import org.openhab.core.voice.text.HumanLanguageInterpreter;
-import org.openhab.core.voice.text.InterpretationException;
-import org.openhab.core.voice.text.InterpreterContext;
-import org.openhab.core.voice.text.UnrecoverableInterpretationException;
-import org.openhab.core.voice.text.conversation.ConversationException;
-import org.openhab.core.voice.text.conversation.ConversationRole;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolCall;
-import org.openhab.core.voice.text.interpreter.rulebased.AbstractRuleBasedInterpreter;
-import org.openhab.core.voice.text.interpreter.rulebased.Expression;
-import org.openhab.core.voice.text.interpreter.rulebased.Rule;
+import org.openhab.core.assistant.internal.tool.ItemCommandLLMTool;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpreterContext;
+import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
+import org.openhab.core.assistant.conversation.ConversationException;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.tool.LLMToolCall;
+import org.openhab.core.assistant.interpreter.rulebased.AbstractRuleBasedInterpreter;
+import org.openhab.core.assistant.interpreter.rulebased.Expression;
+import org.openhab.core.assistant.interpreter.rulebased.Rule;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;

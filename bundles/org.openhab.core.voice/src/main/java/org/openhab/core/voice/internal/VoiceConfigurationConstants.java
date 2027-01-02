@@ -15,8 +15,8 @@ package org.openhab.core.voice.internal;
 import java.util.Map;
 
 import org.openhab.core.config.core.ConfigParser;
-import org.openhab.core.voice.security.ItemPermission;
-import org.openhab.core.voice.text.conversation.Conversation;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.conversation.Conversation;
 
 /**
  * Constants related to <code>org.openhab.voice</code> configuration.

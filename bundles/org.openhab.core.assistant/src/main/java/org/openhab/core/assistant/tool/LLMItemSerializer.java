@@ -10,7 +10,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text.interpreter.llm;
+package org.openhab.core.assistant.tool;
 
 import static org.openhab.core.semantics.SemanticTags.METADATA_NAMESPACE;
 import static org.openhab.core.semantics.SemanticTags.REL_HAS_LOCATION;
@@ -46,7 +46,7 @@ import org.openhab.core.types.CommandOption;
 /**
  * {@link LLMItemSerializer} is a utility class to serialize a collection of items (both semantic and non-semantic) into
  * a structured, hierarchical string representation for passing into the context of a Large Language Model (LLM) based
- * {@link org.openhab.core.voice.text.HumanLanguageInterpreter}.
+ * {@link org.openhab.core.assistant.interpreter.HumanLanguageInterpreter}.
  * <p>
  * Evaluates semantic relations via {@link MetadataRegistry} (using keys like {@code hasLocation}, {@code isPartOf}, and
  * {@code isPointOf}) with fallback to standard Group membership hierarchy.

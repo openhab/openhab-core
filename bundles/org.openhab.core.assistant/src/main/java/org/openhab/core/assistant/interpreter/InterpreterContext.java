@@ -10,14 +10,14 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-package org.openhab.core.voice.text;
+package org.openhab.core.assistant.interpreter;
 
 import java.util.Collection;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.tool.LLMTool;
 
 /**
  * Context passed to the {@link HumanLanguageInterpreter}
