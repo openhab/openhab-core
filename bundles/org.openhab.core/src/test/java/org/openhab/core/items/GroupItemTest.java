@@ -13,6 +13,7 @@
 package org.openhab.core.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 
@@ -26,13 +27,18 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.SwitchItem;
+import org.openhab.core.library.types.DecimalType;
+import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.PercentType;
 
 /**
  * The {@link GroupItemTest} contains tests for {@link GroupItem}
  *
  * @author Jan N. Klug - Initial contribution
+ * @author Michael Weger - tests for toAcceptedState
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -107,5 +113,22 @@ public class GroupItemTest {
         groupItem.dispose();
         assertEquals(Set.of(), groupItem.getMembers());
         assertEquals(List.of(ITEM_NAME), member.getGroupNames());
+    }
+
+    @Test
+    public void testToAcceptedStateUsesTheBaseItem() {
+        GroupItem groupItem = new GroupItem(ITEM_NAME, new DimmerItem("base"), new GroupFunction.Equality());
+
+        assertEquals(PercentType.HUNDRED, groupItem.toAcceptedState(OnOffType.ON));
+        assertEquals(new PercentType(25), groupItem.toAcceptedState(new PercentType(25)));
+        assertNull(groupItem.toAcceptedState(new DecimalType(25)));
+    }
+
+    @Test
+    public void testToAcceptedStateAcceptsAnyStateWithoutBaseItem() {
+        GroupItem groupItem = new GroupItem(ITEM_NAME);
+
+        assertEquals(OnOffType.ON, groupItem.toAcceptedState(OnOffType.ON));
+        assertEquals(new DecimalType(25), groupItem.toAcceptedState(new DecimalType(25)));
     }
 }

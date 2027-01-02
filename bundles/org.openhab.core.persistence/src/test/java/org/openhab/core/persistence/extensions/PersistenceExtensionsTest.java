@@ -23,6 +23,7 @@ import static org.openhab.core.persistence.extensions.TestPersistenceService.*;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
@@ -51,6 +52,8 @@ import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.dimension.EnergyPrice;
 import org.openhab.core.library.types.ArithmeticGroupFunction;
 import org.openhab.core.library.types.DecimalType;
+import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.unit.CurrencyUnits;
 import org.openhab.core.library.unit.SIUnits;
@@ -79,6 +82,7 @@ import org.openhab.core.types.TimeSeries.Policy;
  * @author Mark Herwege - Add Riemann sum methods
  * @author Mark Herwege - Make tests less impacted by the current time for slow builds, improves test reliability
  * @author Mark Herwege - use base unit for calculations and results
+ * @author Michael Weger - tests for states stored with a timestamp
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -89,6 +93,7 @@ public class PersistenceExtensionsTest {
     public static final String TEST_QUANTITY_NUMBER = "testQuantityNumber";
     public static final String TEST_GROUP_QUANTITY_NUMBER = "testGroupQuantityNumber";
     public static final String TEST_SWITCH = "testSwitch";
+    public static final String TEST_DIMMER = "testDimmer";
     public static final String TEST_ENERGYPRICE_QUANTITY_NUMBER = "testEnergyPriceQuantityItem";
 
     private @Mock @NonNullByDefault({}) PersistenceManager persistenceManagerMock;
@@ -98,7 +103,7 @@ public class PersistenceExtensionsTest {
 
     private @Mock @NonNullByDefault({}) PersistenceServiceConfigurationRegistry persistenceServiceConfigurationRegistryMock;
 
-    private @NonNullByDefault({}) GenericItem numberItem, quantityItem, groupQuantityItem, switchItem,
+    private @NonNullByDefault({}) GenericItem numberItem, quantityItem, groupQuantityItem, switchItem, dimmerItem,
             energyPriceQuantityItem;
 
     @BeforeEach
@@ -111,6 +116,7 @@ public class PersistenceExtensionsTest {
         quantityItem = itemFactory.createItem(CoreItemFactory.NUMBER + ItemUtil.EXTENSION_SEPARATOR + "Temperature",
                 TEST_QUANTITY_NUMBER);
         switchItem = itemFactory.createItem(CoreItemFactory.SWITCH, TEST_SWITCH);
+        dimmerItem = itemFactory.createItem(CoreItemFactory.DIMMER, TEST_DIMMER);
         energyPriceQuantityItem = itemFactory.createItem(
                 CoreItemFactory.NUMBER + ItemUtil.EXTENSION_SEPARATOR + "EnergyPrice",
                 TEST_ENERGYPRICE_QUANTITY_NUMBER);
@@ -3927,5 +3933,129 @@ public class PersistenceExtensionsTest {
             persistenceService.store(numberItem, endFuture.minusHours(2), new DecimalType(100));
             persistenceService.store(numberItem, endFuture.minusHours(1), new DecimalType(0));
         }
+    }
+
+    @Test
+    public void testPersistWithTimestampConvertsTheState() {
+        TestRecordingPersistenceService persistenceService = createTestRecordingPersistenceService();
+        ZonedDateTime timestamp = ZonedDateTime.now().minusHours(1);
+
+        PersistenceExtensions.persist(dimmerItem, timestamp, OnOffType.ON, TestRecordingPersistenceService.ID);
+
+        assertThat(persistenceService.getStoredStates().size(), is(1));
+        TestRecordingPersistenceService.StoredState stored = persistenceService.getStoredStates().getFirst();
+        assertThat(stored.state(), is(PercentType.HUNDRED));
+        assertThat(stored.timestamp(), is(timestamp));
+    }
+
+    @Test
+    public void testPersistWithTimestampConvertsQuantityToTheItemUnit() {
+        TestRecordingPersistenceService persistenceService = createTestRecordingPersistenceService();
+        ZonedDateTime timestamp = ZonedDateTime.now().minusHours(1);
+
+        PersistenceExtensions.persist(quantityItem, timestamp, new QuantityType<>("68 °F"),
+                TestRecordingPersistenceService.ID);
+
+        assertThat(persistenceService.getStoredStates().size(), is(1));
+        assertThat(persistenceService.getStoredStates().getFirst().state(), is(new QuantityType<>("20 °C")));
+    }
+
+    @Test
+    public void testPersistWithTimestampConvertsThroughTheGroupBaseItem() {
+        TestRecordingPersistenceService persistenceService = createTestRecordingPersistenceService();
+        ZonedDateTime timestamp = ZonedDateTime.now().minusHours(1);
+
+        PersistenceExtensions.persist(groupQuantityItem, timestamp, new QuantityType<>("68 °F"),
+                TestRecordingPersistenceService.ID);
+
+        assertThat(persistenceService.getStoredStates().size(), is(1));
+        assertThat(persistenceService.getStoredStates().getFirst().state(), is(new QuantityType<>("20 °C")));
+    }
+
+    @Test
+    public void testPersistWithTimestampRejectsNotAcceptedState() {
+        TestRecordingPersistenceService persistenceService = createTestRecordingPersistenceService();
+        ZonedDateTime timestamp = ZonedDateTime.now().minusHours(1);
+
+        // a DecimalType is not accepted by a Dimmer item, and must not become 5000 % either
+        PersistenceExtensions.persist(dimmerItem, timestamp, new DecimalType(50), TestRecordingPersistenceService.ID);
+        // a quantity that cannot be converted to the item unit is not accepted
+        PersistenceExtensions.persist(quantityItem, timestamp, new QuantityType<>("5 m"),
+                TestRecordingPersistenceService.ID);
+
+        assertThat(persistenceService.getStoredStates(), is(List.of()));
+    }
+
+    @Test
+    public void testPersistWithTimestampAndStringStateConvertsTheState() {
+        TestRecordingPersistenceService persistenceService = createTestRecordingPersistenceService();
+        ZonedDateTime timestamp = ZonedDateTime.now().minusHours(1);
+
+        PersistenceExtensions.persist(dimmerItem, timestamp, "ON", TestRecordingPersistenceService.ID);
+
+        assertThat(persistenceService.getStoredStates().size(), is(1));
+        assertThat(persistenceService.getStoredStates().getFirst().state(), is(PercentType.HUNDRED));
+    }
+
+    @Test
+    public void testPersistTimeSeriesConvertsAndSkipsRejectedEntries() {
+        TestRecordingPersistenceService persistenceService = createTestRecordingPersistenceService();
+        ZonedDateTime timestamp = ZonedDateTime.now().minusHours(3);
+
+        TimeSeries timeSeries = new TimeSeries(Policy.ADD);
+        timeSeries.add(timestamp.toInstant(), OnOffType.ON);
+        timeSeries.add(timestamp.plusHours(1).toInstant(), new DecimalType(50));
+        timeSeries.add(timestamp.plusHours(2).toInstant(), new PercentType(25));
+
+        PersistenceExtensions.persist(dimmerItem, timeSeries, TestRecordingPersistenceService.ID);
+
+        // the rejected entry is skipped, the others are stored
+        assertThat(persistenceService.getStoredStates().stream().map(s -> s.state()).toList(),
+                is(List.of(PercentType.HUNDRED, new PercentType(25))));
+    }
+
+    @Test
+    public void testPersistTimeSeriesWithOnlyRejectedEntriesKeepsTheExistingStates() {
+        TestRecordingPersistenceService persistenceService = createTestRecordingPersistenceService();
+        ZonedDateTime timestamp = ZonedDateTime.now().minusHours(3);
+
+        TimeSeries timeSeries = new TimeSeries(Policy.REPLACE);
+        timeSeries.add(timestamp.toInstant(), new DecimalType(50));
+        timeSeries.add(timestamp.plusHours(1).toInstant(), new DecimalType(25));
+
+        PersistenceExtensions.persist(dimmerItem, timeSeries, TestRecordingPersistenceService.ID);
+
+        // nothing is stored, so the existing states must not be removed by the REPLACE policy either
+        assertThat(persistenceService.getStoredStates(), is(List.of()));
+        assertThat(persistenceService.getRemoveFilters(), is(List.of()));
+    }
+
+    private TestRecordingPersistenceService createTestRecordingPersistenceService() {
+        TestRecordingPersistenceService persistenceService = new TestRecordingPersistenceService();
+        new PersistenceExtensions(persistenceManagerMock, new PersistenceServiceRegistry() {
+
+            @Override
+            public @Nullable String getDefaultId() {
+                // not available
+                return null;
+            }
+
+            @Override
+            public @Nullable PersistenceService getDefault() {
+                // not available
+                return null;
+            }
+
+            @Override
+            public Set<PersistenceService> getAll() {
+                return Set.of(persistenceService);
+            }
+
+            @Override
+            public @Nullable PersistenceService get(@Nullable String serviceId) {
+                return TestRecordingPersistenceService.ID.equals(serviceId) ? persistenceService : null;
+            }
+        }, persistenceServiceConfigurationRegistryMock, timeZoneProviderMock);
+        return persistenceService;
     }
 }

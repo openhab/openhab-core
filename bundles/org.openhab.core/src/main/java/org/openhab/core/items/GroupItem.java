@@ -38,6 +38,7 @@ import org.slf4j.LoggerFactory;
 /**
  *
  * @author Kai Kreuzer - Initial contribution
+ * @author Michael Weger - Added toAcceptedState
  */
 @NonNullByDefault
 public class GroupItem extends GenericItem implements StateChangeListener, MetadataAwareItem {
@@ -404,6 +405,13 @@ public class GroupItem extends GenericItem implements StateChangeListener, Metad
         if (!oldState.equals(newState)) {
             sendGroupStateChangedEvent(item.getName(), newState, oldState, lastStateUpdate, lastStateChange);
         }
+    }
+
+    @Override
+    public @Nullable State toAcceptedState(State state) {
+        Item baseItem = this.baseItem;
+        // a group item without base item holds any state, as its setState does
+        return baseItem != null ? baseItem.toAcceptedState(state) : state;
     }
 
     @Override

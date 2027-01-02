@@ -44,6 +44,7 @@ import org.openhab.core.types.UnDefType;
  * Utility class for testing states on items
  *
  * @author Stefan Triller - Initial contribution
+ * @author Michael Weger - check toAcceptedState against setState
  */
 @NonNullByDefault
 public class StateUtil {
@@ -103,8 +104,12 @@ public class StateUtil {
         Set<Class<? extends State>> successfulStates = new HashSet<>();
 
         for (State s : getAllStates()) {
+            // the item is reset to NULL below, so setState cannot keep anything of the current state
+            State acceptedState = item.toAcceptedState(s);
             item.setState(s);
             if (item.isAcceptedState(item.getAcceptedDataTypes(), s)) {
+                // toAcceptedState and setState must not drift apart
+                assertEquals(acceptedState, item.getState());
                 if (UnDefType.NULL.equals(s)) {
                     // if we set null, the item should stay null
                     assertEquals(UnDefType.NULL, item.getState());
@@ -116,6 +121,7 @@ public class StateUtil {
                 // reset item
                 item.setState(UnDefType.NULL);
             } else {
+                assertNull(acceptedState);
                 assertEquals(UnDefType.NULL, item.getState());
             }
         }

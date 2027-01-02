@@ -13,18 +13,23 @@
 package org.openhab.core.library.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.types.State;
+import org.openhab.core.types.UnDefType;
 
 /**
  *
  * @author Hans Hazelius - Initial contribution
  * @author Stefan Triller - Tests for type conversions
+ * @author Michael Weger - tests for toAcceptedState
  */
 @NonNullByDefault
 public class RollershutterItemTest {
@@ -72,5 +77,24 @@ public class RollershutterItemTest {
     public void testAcceptedStates() {
         RollershutterItem item = new RollershutterItem("testItem");
         StateUtil.testAcceptedStates(item);
+    }
+
+    @Test
+    public void testToAcceptedStateConvertsToPercentType() {
+        RollershutterItem item = new RollershutterItem("Test");
+
+        assertEquals(PercentType.HUNDRED, item.toAcceptedState(UpDownType.DOWN));
+        assertEquals(PercentType.ZERO, item.toAcceptedState(UpDownType.UP));
+        assertEquals(new PercentType(50), item.toAcceptedState(new PercentType(50)));
+        assertEquals(new PercentType(42), item.toAcceptedState(new HSBType("5,23,42")));
+        assertEquals(UnDefType.UNDEF, item.toAcceptedState(UnDefType.UNDEF));
+    }
+
+    @Test
+    public void testToAcceptedStateRejectsNotAcceptedState() {
+        RollershutterItem item = new RollershutterItem("Test");
+
+        assertNull(item.toAcceptedState(new DecimalType(50)));
+        assertNull(item.toAcceptedState(OnOffType.ON));
     }
 }

@@ -76,6 +76,7 @@ import org.slf4j.LoggerFactory;
  * @author Jörg Sautter - use Instant instead of ZonedDateTime in Riemann sum methods
  * @author Mark Herwege - handle timeseries update
  * @author Mark Herwege - use base unit for calculations and results
+ * @author Michael Weger - convert states stored with a timestamp to the item state type
  */
 @Component(immediate = true)
 @NonNullByDefault
@@ -172,7 +173,11 @@ public class PersistenceExtensions {
         }
         PersistenceService service = getService(effectiveServiceId);
         if (service instanceof ModifiablePersistenceService modifiableService) {
-            modifiableService.store(item, timestamp, state, getAlias(item, effectiveServiceId));
+            State itemState = toItemState(item, timestamp, state);
+            if (itemState == null) {
+                return;
+            }
+            modifiableService.store(item, timestamp, itemState, getAlias(item, effectiveServiceId));
             if (manager != null) {
                 manager.handleExternalPersistenceDataChange(service, item);
             }
@@ -180,6 +185,40 @@ public class PersistenceExtensions {
         }
         LoggerFactory.getLogger(PersistenceExtensions.class)
                 .warn("There is no modifiable persistence service registered with the id '{}'", effectiveServiceId);
+    }
+
+    /**
+     * Converts a state stored with a timestamp to the state the item would hold, so that a
+     * {@link ModifiablePersistenceService} receives it the same way as the item state stored with
+     * {@link PersistenceService#store(Item, String)}.
+     *
+     * @return the converted state, or <code>null</code> if the item does not accept the state
+     */
+    private static @Nullable State toItemState(Item item, ZonedDateTime timestamp, State state) {
+        State itemState = item.toAcceptedState(state);
+        if (itemState == null) {
+            LoggerFactory.getLogger(PersistenceExtensions.class).warn(
+                    "State '{}' at '{}' is not accepted by item '{}' and is not persisted.", state, timestamp,
+                    item.getName());
+        }
+        return itemState;
+    }
+
+    /**
+     * Converts the states of a time series with {@link #toItemState(Item, ZonedDateTime, State)}. Entries the item
+     * does not accept are skipped.
+     *
+     * @return a time series with the same policy holding the accepted entries
+     */
+    private static TimeSeries toItemStates(Item item, TimeSeries timeSeries, ZoneId timeZone) {
+        TimeSeries itemStates = new TimeSeries(timeSeries.getPolicy());
+        timeSeries.getStates().forEach(entry -> {
+            State itemState = toItemState(item, entry.timestamp().atZone(timeZone), entry.state());
+            if (itemState != null) {
+                itemStates.add(entry.timestamp(), itemState);
+            }
+        });
+        return itemStates;
     }
 
     /**
@@ -324,12 +363,17 @@ public class PersistenceExtensions {
         TimeZoneProvider tzProvider = timeZoneProvider;
         ZoneId timeZone = tzProvider != null ? tzProvider.getTimeZone() : ZoneId.systemDefault();
         if (service instanceof ModifiablePersistenceService modifiableService) {
+            TimeSeries itemStates = toItemStates(item, timeSeries, timeZone);
+            if (itemStates.size() == 0) {
+                // nothing left to store, so a REPLACE must not remove the existing states either
+                return;
+            }
             if (timeSeries.getPolicy() == TimeSeries.Policy.REPLACE) {
                 internalRemoveAllStatesBetween(item, timeSeries.getBegin().atZone(timeZone),
                         timeSeries.getEnd().atZone(timeZone), modifiableService, getAlias(item, effectiveServiceId));
             }
             String alias = getAlias(item, effectiveServiceId);
-            timeSeries.getStates()
+            itemStates.getStates()
                     .forEach(s -> modifiableService.store(item, s.timestamp().atZone(timeZone), s.state(), alias));
             if (manager != null) {
                 manager.handleExternalPersistenceDataChange(service, item);

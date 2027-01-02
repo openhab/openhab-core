@@ -13,21 +13,26 @@
 package org.openhab.core.library.items;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.math.BigDecimal;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.items.Item;
+import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
+import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.types.State;
+import org.openhab.core.types.UnDefType;
 
 /**
  * @author Chris Jackson - Initial contribution
  * @author Markus Rathgeb - Add more tests
  * @author Stefan Triller - tests for type conversions
+ * @author Michael Weger - tests for toAcceptedState
  */
 @NonNullByDefault
 public class DimmerItemTest {
@@ -85,5 +90,26 @@ public class DimmerItemTest {
     public void testAcceptedStates() {
         DimmerItem item = new DimmerItem("test");
         StateUtil.testAcceptedStates(item);
+    }
+
+    @Test
+    public void testToAcceptedStateConvertsToPercentType() {
+        DimmerItem item = new DimmerItem("test");
+
+        assertEquals(PercentType.HUNDRED, item.toAcceptedState(OnOffType.ON));
+        assertEquals(PercentType.ZERO, item.toAcceptedState(OnOffType.OFF));
+        assertEquals(new PercentType(25), item.toAcceptedState(new PercentType(25)));
+        // an HSBType is a PercentType, so it is accepted and reduced to its brightness
+        assertEquals(new PercentType(75), item.toAcceptedState(new HSBType("23,42,75")));
+        assertEquals(UnDefType.UNDEF, item.toAcceptedState(UnDefType.UNDEF));
+    }
+
+    @Test
+    public void testToAcceptedStateRejectsNotAcceptedState() {
+        DimmerItem item = new DimmerItem("test");
+
+        // DimmerItem.setState rejects a DecimalType, so it must not be converted to 5000 % either
+        assertNull(item.toAcceptedState(new DecimalType(50)));
+        assertNull(item.toAcceptedState(UpDownType.DOWN));
     }
 }

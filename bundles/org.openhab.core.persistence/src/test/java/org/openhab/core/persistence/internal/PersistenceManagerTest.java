@@ -49,9 +49,12 @@ import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.library.items.DimmerItem;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.StringItem;
 import org.openhab.core.library.types.DecimalType;
+import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.persistence.FilterCriteria;
 import org.openhab.core.persistence.HistoricItem;
@@ -89,6 +92,7 @@ import org.openhab.core.types.UnDefType;
  * @author Jan N. Klug - Initial contribution
  * @author Mark Herwege - Implement aliases
  * @author Michael Weger - Add tests for failed forecast queries
+ * @author Michael Weger - Add tests for time series state conversion
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -97,6 +101,7 @@ public class PersistenceManagerTest {
     private static final String TEST_ITEM_NAME = "testItem";
     private static final String TEST_ITEM2_NAME = "testItem2";
     private static final String TEST_ITEM3_NAME = "testItem3";
+    private static final String TEST_DIMMER_ITEM_NAME = "testDimmerItem";
     private static final String TEST_GROUP_ITEM_NAME = "groupItem";
     private static final String TEST_GROUP_ITEM2_BASE_NAME = "groupItem2Base";
     private static final String TEST_GROUP_ITEM2_NAME = "groupItem2";
@@ -104,6 +109,7 @@ public class PersistenceManagerTest {
     private static final StringItem TEST_ITEM = new StringItem(TEST_ITEM_NAME);
     private static final StringItem TEST_ITEM2 = new StringItem(TEST_ITEM2_NAME);
     private static final NumberItem TEST_ITEM3 = new NumberItem(TEST_ITEM3_NAME);
+    private static final DimmerItem TEST_DIMMER_ITEM = new DimmerItem(TEST_DIMMER_ITEM_NAME);
     private static final GroupItem TEST_GROUP_ITEM = new GroupItem(TEST_GROUP_ITEM_NAME);
     private static final NumberItem TEST_GROUP_ITEM2_BASE = new NumberItem(TEST_GROUP_ITEM2_BASE_NAME);
     private static final GroupItem TEST_GROUP_ITEM2 = new GroupItem(TEST_GROUP_ITEM2_NAME, TEST_GROUP_ITEM2_BASE,
@@ -186,6 +192,7 @@ public class PersistenceManagerTest {
         TEST_ITEM.setState(UnDefType.NULL);
         TEST_ITEM2.setState(UnDefType.NULL);
         TEST_ITEM3.setState(DecimalType.ZERO);
+        TEST_DIMMER_ITEM.setState(UnDefType.NULL);
         TEST_GROUP_ITEM.setState(UnDefType.NULL);
         TEST_GROUP_ITEM2.setState(DecimalType.ZERO);
 
@@ -194,6 +201,7 @@ public class PersistenceManagerTest {
         when(itemRegistryMock.getItem(TEST_ITEM_NAME)).thenReturn(TEST_ITEM);
         when(itemRegistryMock.getItem(TEST_ITEM2_NAME)).thenReturn(TEST_ITEM2);
         when(itemRegistryMock.getItem(TEST_ITEM3_NAME)).thenReturn(TEST_ITEM3);
+        when(itemRegistryMock.getItem(TEST_DIMMER_ITEM_NAME)).thenReturn(TEST_DIMMER_ITEM);
         when(itemRegistryMock.get(TEST_ITEM_NAME)).thenReturn(TEST_ITEM);
         when(itemRegistryMock.getItems()).thenReturn(List.of(TEST_ITEM, TEST_ITEM2, TEST_ITEM3, TEST_GROUP_ITEM));
         when(persistenceServiceMock.getId()).thenReturn(TEST_PERSISTENCE_SERVICE_ID);
@@ -802,6 +810,31 @@ public class PersistenceManagerTest {
         // the restored item state keeps the decimal scale from the time series entry
         assertThat(TEST_ITEM3.getState(), is(decimalState));
         assertThat(TEST_ITEM3.getState().toString(), is("0.0"));
+    }
+
+    @Test
+    public void storeTimeSeriesConvertsStatesAndSkipsRejectedEntries() {
+        TestModifiablePersistenceService service = spy(new TestModifiablePersistenceService());
+        manager.addPersistenceService(service);
+        addConfiguration(TestModifiablePersistenceService.ID, List.of(new PersistenceAllConfig()),
+                PersistenceStrategy.Globals.FORECAST, null);
+
+        Instant now = Instant.now();
+        // both entries are in the past, so no forecast job is scheduled
+        Instant accepted = now.minusSeconds(2000);
+        Instant rejected = now.minusSeconds(1000);
+
+        TimeSeries timeSeries = new TimeSeries(TimeSeries.Policy.ADD);
+        timeSeries.add(accepted, OnOffType.ON);
+        // a Dimmer item does not accept a DecimalType, so this entry is skipped
+        timeSeries.add(rejected, new DecimalType(50));
+
+        manager.timeSeriesUpdated(TEST_DIMMER_ITEM, timeSeries);
+
+        // ON is stored as 100 %, as the item would hold it
+        verify(service).store(eq(TEST_DIMMER_ITEM), eq(accepted.atZone(ZoneId.systemDefault())),
+                eq(PercentType.HUNDRED));
+        verify(service, never()).store(eq(TEST_DIMMER_ITEM), eq(rejected.atZone(ZoneId.systemDefault())), any());
     }
 
     @Test

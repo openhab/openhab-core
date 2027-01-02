@@ -97,6 +97,7 @@ import org.slf4j.LoggerFactory;
  * @author Mark Herwege - Make default strategy to be only a configuration suggestion
  * @author Mark Herwege - Fix and enhance handling of time series and external persistence updates
  * @author Michael Weger - Retry failed forecast queries
+ * @author Michael Weger - Convert time series states to the item state type
  */
 @Component(immediate = true, service = PersistenceManager.class)
 @NonNullByDefault
@@ -367,6 +368,12 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
             // discard empty time series
             return;
         }
+        // convert once for all services, so a rejected entry is reported only once
+        TimeSeries itemStates = toItemStates(item, timeSeries);
+        if (itemStates.size() == 0) {
+            // nothing left to store, so a REPLACE must not remove the existing states either
+            return;
+        }
         persistenceServiceContainers.values().stream()
                 .filter(psc -> psc.persistenceService instanceof ModifiablePersistenceService)
                 .forEach(container -> Stream
@@ -390,11 +397,11 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                 }
                             }
                             // store time series
-                            timeSeries.getStates().forEach(e -> service.store(item,
+                            itemStates.getStates().forEach(e -> service.store(item,
                                     e.timestamp().atZone(ZoneId.systemDefault()), e.state(), container.getAlias(item)));
                             // update item states in the future
                             Instant now = Instant.now();
-                            timeSeries.getStates().filter(s -> s.timestamp().isAfter(now)).findFirst().ifPresent(s -> {
+                            itemStates.getStates().filter(s -> s.timestamp().isAfter(now)).findFirst().ifPresent(s -> {
                                 ScheduledCompletableFuture<?> forecastJob = container.forecastJobs.get(item.getName());
                                 if (forecastJob != null && !forecastJob.isDone()
                                         && !forecastJob.getScheduledTime().toInstant().isAfter(now)) {
@@ -411,7 +418,7 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                             });
                             // update current item state if last entry in the past in time series is after last update
                             // of item
-                            timeSeries.getStates().filter(s -> s.timestamp().isBefore(now))
+                            itemStates.getStates().filter(s -> s.timestamp().isBefore(now))
                                     .max(Comparator.comparing(TimeSeries.Entry::timestamp)).ifPresent(s -> {
                                         ZonedDateTime lastStateUpdate = item.getLastStateUpdate();
                                         ZonedDateTime timestamp = s.timestamp().atZone(ZoneId.systemDefault());
@@ -420,6 +427,27 @@ public class PersistenceManagerImpl implements ItemRegistryChangeListener, State
                                         }
                                     });
                         }));
+    }
+
+    /**
+     * Converts the states of a time series to the states the item would hold, so that a
+     * {@link ModifiablePersistenceService} receives them the same way as the item state stored with
+     * {@link PersistenceService#store(Item, String)}. Entries the item does not accept are skipped.
+     *
+     * @return a time series with the same policy holding the accepted entries
+     */
+    private TimeSeries toItemStates(Item item, TimeSeries timeSeries) {
+        TimeSeries itemStates = new TimeSeries(timeSeries.getPolicy());
+        timeSeries.getStates().forEach(entry -> {
+            State itemState = item.toAcceptedState(entry.state());
+            if (itemState != null) {
+                itemStates.add(entry.timestamp(), itemState);
+            } else {
+                logger.warn("State '{}' at '{}' is not accepted by item '{}' and is not persisted.", entry.state(),
+                        entry.timestamp(), item.getName());
+            }
+        });
+        return itemStates;
     }
 
     @Override
