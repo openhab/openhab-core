@@ -33,6 +33,13 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.openhab.core.assistant.conversation.ConversationManager;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreterRegistry;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpretationExecutor;
+import org.openhab.core.assistant.tool.LLMTool;
+import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.audio.AudioException;
 import org.openhab.core.audio.AudioFormat;
 import org.openhab.core.audio.AudioManager;
@@ -59,7 +66,6 @@ import org.openhab.core.voice.dialog.trigger.ks.KSServiceRegistry;
 import org.openhab.core.voice.internal.VoiceI18nProvider;
 import org.openhab.core.voice.internal.VoiceManagerConfiguration;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
-import org.openhab.core.assistant.internal.interpreter.InterpretationService;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
 import org.openhab.core.voice.stt.STTException;
 import org.openhab.core.voice.stt.STTListener;
@@ -67,12 +73,6 @@ import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.stt.STTServiceHandle;
 import org.openhab.core.voice.stt.STTServiceRegistry;
 import org.openhab.core.voice.stt.SpeechRecognitionEvent;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreterRegistry;
-import org.openhab.core.assistant.interpreter.InterpretationException;
-import org.openhab.core.assistant.conversation.ConversationManager;
-import org.openhab.core.assistant.tool.LLMTool;
-import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.TTSServiceRegistry;
 import org.openhab.core.voice.tts.Voice;
@@ -97,7 +97,7 @@ public class DialogManagerImplTest {
     private final AudioSinkRegistry audioSinkRegistry = mock(AudioSinkRegistry.class);
     private final AudioSourceRegistry audioSourceRegistry = mock(AudioSourceRegistry.class);
     private final ConversationManager conversationManager = mock(ConversationManager.class);
-    private final InterpretationService interpretationService = mock(InterpretationService.class);
+    private final InterpretationExecutor interpretationExecutor = mock(InterpretationExecutor.class);
     private final SpeechSynthesizer speechSynthesizer = mock(SpeechSynthesizer.class);
     private final VoiceI18nProvider i18nProvider = mock(VoiceI18nProvider.class);
     private final VoiceServiceResolver voiceServiceResolver = mock(VoiceServiceResolver.class);
@@ -120,7 +120,7 @@ public class DialogManagerImplTest {
 
         dialogManager = new DialogManagerImpl(localeProvider, audioManager, eventPublisher, storageService,
                 llmToolRegistry, ttsRegistry, sttRegistry, ksRegistry, hliRegistry, audioSinkRegistry,
-                audioSourceRegistry, conversationManager, interpretationService, speechSynthesizer, i18nProvider,
+                audioSourceRegistry, conversationManager, interpretationExecutor, speechSynthesizer, i18nProvider,
                 voiceServiceResolver);
     }
 
@@ -863,7 +863,7 @@ public class DialogManagerImplTest {
             throws AudioException, STTException, KSException, InterpretationException, InterruptedException {
         CountDownLatch enterInterpretLatch = new CountDownLatch(1);
         CountDownLatch finishInterpretLatch = new CountDownLatch(1);
-        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
+        when(interpretationExecutor.interpret(any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
             enterInterpretLatch.countDown();
             assertTrue(finishInterpretLatch.await(5, TimeUnit.SECONDS));
             return "ok";

@@ -23,8 +23,8 @@ import java.util.Map;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.assistant.tool.LLMToolException;
+import org.openhab.core.i18n.TimeZoneProvider;
 
 /**
  * Test class for {@link DateTimeLLMTool}.

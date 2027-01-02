@@ -23,15 +23,15 @@ import java.util.Map;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMToolException;
+import org.openhab.core.assistant.tool.UnrecoverableLLMToolException;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.types.OnOffType;
-import org.openhab.core.assistant.security.ItemPermission;
-import org.openhab.core.assistant.security.ItemPermissionResolver;
-import org.openhab.core.assistant.tool.LLMToolException;
-import org.openhab.core.assistant.tool.UnrecoverableLLMToolException;
 
 /**
  * Test class for {@link ItemCommandLLMTool}.

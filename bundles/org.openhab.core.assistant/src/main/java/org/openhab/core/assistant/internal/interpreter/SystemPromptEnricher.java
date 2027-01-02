@@ -15,20 +15,23 @@ package org.openhab.core.assistant.internal.interpreter;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.items.Item;
-import org.openhab.core.items.ItemRegistry;
-import org.openhab.core.items.MetadataRegistry;
-import org.openhab.core.semantics.SemanticTags;
-import org.openhab.core.voice.internal.VoiceServiceResolver;
+import org.openhab.core.assistant.internal.AssistantConstants;
 import org.openhab.core.assistant.internal.tool.FindItemsLLMTool;
 import org.openhab.core.assistant.security.ItemPermissionResolver;
 import org.openhab.core.assistant.tool.LLMItemSerializer;
 import org.openhab.core.assistant.tool.LLMTool;
+import org.openhab.core.config.core.ConfigParser;
+import org.openhab.core.items.Item;
+import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.items.MetadataRegistry;
+import org.openhab.core.semantics.SemanticTags;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Modified;
 import org.osgi.service.component.annotations.Reference;
 
 /**
@@ -37,24 +40,30 @@ import org.osgi.service.component.annotations.Reference;
  * @author Florian Hotze - Initial contribution
  * @author Dan Cunningham - Limit the prompt to the semantic model
  */
-@Component(service = SystemPromptEnricher.class)
+@Component(service = SystemPromptEnricher.class, configurationPid = AssistantConstants.CONFIGURATION_PID)
 @NonNullByDefault
 public class SystemPromptEnricher {
 
     private final ItemRegistry itemRegistry;
     private final MetadataRegistry metadataRegistry;
     private final ItemPermissionResolver itemPermissionResolver;
-    private final VoiceServiceResolver voiceServiceResolver;
+
+    private volatile boolean limitedToSemanticModel;
 
     @Activate
     public SystemPromptEnricher(final @Reference ItemRegistry itemRegistry,
             final @Reference MetadataRegistry metadataRegistry,
-            final @Reference ItemPermissionResolver itemPermissionResolver,
-            final @Reference VoiceServiceResolver voiceServiceResolver) {
+            final @Reference ItemPermissionResolver itemPermissionResolver, Map<String, Object> config) {
         this.itemRegistry = itemRegistry;
         this.metadataRegistry = metadataRegistry;
         this.itemPermissionResolver = itemPermissionResolver;
-        this.voiceServiceResolver = voiceServiceResolver;
+        modified(config);
+    }
+
+    @Modified
+    protected void modified(Map<String, Object> config) {
+        limitedToSemanticModel = AssistantConstants.PROMPT_ITEMS_SEMANTIC.equalsIgnoreCase(ConfigParser.valueAsOrElse(
+                config.get(AssistantConstants.CONFIG_PROMPT_ITEMS), String.class, AssistantConstants.PROMPT_ITEMS_ALL));
     }
 
     /**
@@ -84,8 +93,7 @@ public class SystemPromptEnricher {
      */
     public EnrichedPrompt enrich(@Nullable String baseSystemPrompt, Collection<LLMTool> tools,
             @Nullable Locale locale) {
-        boolean semanticOnly = voiceServiceResolver.getConfiguration().isPromptLimitedToSemanticModel()
-                && tools.stream().anyMatch(SystemPromptEnricher::isFindItemsTool);
+        boolean semanticOnly = limitedToSemanticModel && tools.stream().anyMatch(SystemPromptEnricher::isFindItemsTool);
         List<Item> promptItems = itemRegistry.getItems().stream().filter(itemPermissionResolver::isAccessible)
                 .filter(item -> !semanticOnly || SemanticTags.getSemanticType(item) != null).toList();
         Collection<LLMTool> offeredTools = semanticOnly ? tools

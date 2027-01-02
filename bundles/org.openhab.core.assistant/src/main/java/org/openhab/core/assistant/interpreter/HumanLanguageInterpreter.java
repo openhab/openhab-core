@@ -17,11 +17,10 @@ import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.common.registry.Identifiable;
-import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.assistant.conversation.Conversation;
 import org.openhab.core.assistant.conversation.ConversationException;
 import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.common.registry.Identifiable;
 
 /**
  * This is the interface that a human language text interpreter has to implement.
@@ -59,20 +58,6 @@ public interface HumanLanguageInterpreter extends Identifiable<String> {
      * @return a human language response
      */
     String interpret(Locale locale, String text) throws InterpretationException;
-
-    /**
-     * Interprets a human language text fragment of a given {@link Locale} with optional access to the context of a
-     * dialog execution.
-     *
-     * @param locale language of the text (given by a {@link Locale})
-     * @param text the text to interpret
-     * @return a human language response
-     */
-    @Deprecated
-    default String interpret(Locale locale, String text, @Nullable DialogContext dialogContext)
-            throws InterpretationException {
-        return interpret(locale, text);
-    }
 
     /**
      * Continues the conversation provided in the {@link InterpreterContext} argument given a {@link Locale}.

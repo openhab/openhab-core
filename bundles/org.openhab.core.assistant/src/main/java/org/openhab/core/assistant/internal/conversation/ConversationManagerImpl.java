@@ -12,7 +12,7 @@
  */
 package org.openhab.core.assistant.internal.conversation;
 
-import static org.openhab.core.voice.VoiceManager.VOICE_SOURCE;
+import static org.openhab.core.assistant.internal.AssistantConstants.VOICE_SOURCE;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -25,10 +25,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationListener;
+import org.openhab.core.assistant.conversation.ConversationManager;
+import org.openhab.core.assistant.conversation.ConversationOwner;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.conversation.events.ConversationEventFactory;
+import org.openhab.core.assistant.internal.AssistantConstants;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.common.registry.RegistryChangeListener;
@@ -36,13 +42,6 @@ import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
-import org.openhab.core.voice.internal.VoiceConfigurationConstants;
-import org.openhab.core.assistant.conversation.Conversation;
-import org.openhab.core.assistant.conversation.ConversationListener;
-import org.openhab.core.assistant.conversation.ConversationManager;
-import org.openhab.core.assistant.conversation.ConversationOwner;
-import org.openhab.core.assistant.conversation.ConversationRole;
-import org.openhab.core.assistant.conversation.events.ConversationEventFactory;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
@@ -69,10 +68,9 @@ import org.slf4j.LoggerFactory;
  * @author Florian Hotze - Initial contribution
  * @author Dan Cunningham - Add conversation owners
  */
-@Component(service = ConversationManager.class, configurationPid = VoiceConfigurationConstants.CONFIGURATION_PID)
+@Component(service = ConversationManager.class, configurationPid = AssistantConstants.CONFIGURATION_PID)
 @NonNullByDefault
 public class ConversationManagerImpl implements ConversationManager, ConversationListener {
-    private static final Pattern CONVERSATION_ID_PATTERN = Pattern.compile(CONVERSATION_ID_REGEX);
     private static final String STORAGE_KEY_SEPARATOR = ":";
 
     private final Logger logger = LoggerFactory.getLogger(ConversationManagerImpl.class);
@@ -133,14 +131,13 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
     }
 
     private void processConfig(Map<String, Object> config) {
-        historyLimit = ConfigParser.valueAsOrElse(
-                config.get(VoiceConfigurationConstants.CONFIG_CONVERSATION_HISTORY_LIMIT), Integer.class,
-                Conversation.DEFAULT_MAX_MESSAGES);
-        int limit = ConfigParser.valueAsOrElse(config.get(VoiceConfigurationConstants.CONFIG_CONVERSATION_LIMIT),
-                Integer.class, VoiceConfigurationConstants.DEFAULT_CONVERSATION_LIMIT);
+        historyLimit = ConfigParser.valueAsOrElse(config.get(AssistantConstants.CONFIG_CONVERSATION_HISTORY_LIMIT),
+                Integer.class, Conversation.DEFAULT_MAX_MESSAGES);
+        int limit = ConfigParser.valueAsOrElse(config.get(AssistantConstants.CONFIG_CONVERSATION_LIMIT), Integer.class,
+                AssistantConstants.DEFAULT_CONVERSATION_LIMIT);
         // the config description minimum is not enforced for configuration files
-        conversationLimit = Math.max(limit, VoiceConfigurationConstants.MIN_CONVERSATION_LIMIT);
-        maxUserTextLength = VoiceConfigurationConstants.getMaxUserTextLength(config);
+        conversationLimit = Math.max(limit, AssistantConstants.MIN_CONVERSATION_LIMIT);
+        maxUserTextLength = AssistantConstants.getMaxUserTextLength(config);
     }
 
     @Modified
@@ -206,7 +203,7 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
             return conversation;
         }
         if (createIfMissing) {
-            validateConversationId(id);
+            ConversationManager.validateConversationId(id);
         }
         String key = storageKey(owner, id);
         if (key == null) {
@@ -341,27 +338,6 @@ public class ConversationManagerImpl implements ConversationManager, Conversatio
         int limit = maxUserTextLength;
         return conversation.messages().stream()
                 .anyMatch(m -> m.role() == ConversationRole.USER && m.content().length() > limit);
-    }
-
-    /**
-     * Checks that a non-blank conversation id matches {@link ConversationManager#CONVERSATION_ID_REGEX}.
-     *
-     * @param id the conversation id
-     * @throws IllegalArgumentException if the id is invalid
-     */
-    public static void validateConversationId(String id) {
-        if (id.isBlank()) {
-            return;
-        }
-        if (id.length() > MAX_CONVERSATION_ID_LENGTH) {
-            // do not include the id in the message, as it is returned to the client and may be logged
-            throw new IllegalArgumentException(String.format(
-                    "Invalid conversation id: must not be longer than %d characters", MAX_CONVERSATION_ID_LENGTH));
-        }
-        if (!CONVERSATION_ID_PATTERN.matcher(id).matches()) {
-            throw new IllegalArgumentException(
-                    String.format("Invalid conversation id '%s': must match %s", id, CONVERSATION_ID_REGEX));
-        }
     }
 
     /**

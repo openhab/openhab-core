@@ -29,6 +29,8 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.audio.AudioStream;
@@ -44,8 +46,6 @@ import org.openhab.core.voice.dialog.trigger.ks.KSListener;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.dialog.trigger.ks.KSServiceHandle;
 import org.openhab.core.voice.stt.STTService;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
-import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 
 /**

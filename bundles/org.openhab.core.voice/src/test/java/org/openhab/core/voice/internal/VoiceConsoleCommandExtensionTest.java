@@ -24,6 +24,14 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.conversation.events.ConversationRemovedEvent;
+import org.openhab.core.assistant.internal.conversation.ConversationManagerImpl;
+import org.openhab.core.assistant.internal.conversation.PersistedConversationDTO;
+import org.openhab.core.assistant.internal.conversation.PersistedMessageDTO;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.events.EventPublisher;
@@ -33,14 +41,6 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.voice.VoiceManager;
-import org.openhab.core.assistant.internal.conversation.ConversationManagerImpl;
-import org.openhab.core.assistant.internal.conversation.PersistedConversationDTO;
-import org.openhab.core.assistant.internal.conversation.PersistedMessageDTO;
-import org.openhab.core.assistant.security.ItemPermissionResolver;
-import org.openhab.core.assistant.conversation.Conversation;
-import org.openhab.core.assistant.conversation.ConversationRole;
-import org.openhab.core.assistant.conversation.events.ConversationRemovedEvent;
-import org.openhab.core.assistant.tool.LLMToolRegistry;
 
 /**
  * Tests for the conversation commands of {@link VoiceConsoleCommandExtension}.

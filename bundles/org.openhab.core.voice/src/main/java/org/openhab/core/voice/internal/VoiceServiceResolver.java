@@ -26,6 +26,8 @@ import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreterRegistry;
 import org.openhab.core.config.core.ConfigDescriptionRegistry;
 import org.openhab.core.config.core.ConfigOptionProvider;
 import org.openhab.core.config.core.ParameterOption;
@@ -34,8 +36,6 @@ import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.dialog.trigger.ks.KSServiceRegistry;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.stt.STTServiceRegistry;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreterRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.TTSServiceRegistry;
 import org.openhab.core.voice.tts.Voice;

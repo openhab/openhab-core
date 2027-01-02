@@ -29,6 +29,7 @@ import java.util.Set;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 import org.openhab.core.audio.AudioException;
 import org.openhab.core.audio.AudioFormat;
 import org.openhab.core.audio.AudioSink;
@@ -46,7 +47,6 @@ import org.openhab.core.voice.stt.STTException;
 import org.openhab.core.voice.stt.STTListener;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.stt.STTServiceHandle;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
 import org.openhab.core.voice.tts.TTSService;
 
 /**

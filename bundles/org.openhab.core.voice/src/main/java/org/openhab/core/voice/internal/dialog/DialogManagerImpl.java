@@ -27,6 +27,13 @@ import java.util.function.Predicate;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationManager;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreterRegistry;
+import org.openhab.core.assistant.interpreter.InterpretationExecutor;
+import org.openhab.core.assistant.tool.LLMTool;
+import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSinkRegistry;
@@ -47,17 +54,9 @@ import org.openhab.core.voice.dialog.trigger.ks.KSServiceRegistry;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.internal.VoiceI18nProvider;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
-import org.openhab.core.assistant.internal.interpreter.InterpretationService;
-import org.openhab.core.assistant.internal.conversation.ConversationManagerImpl;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.stt.STTServiceRegistry;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreterRegistry;
-import org.openhab.core.assistant.conversation.Conversation;
-import org.openhab.core.assistant.conversation.ConversationManager;
-import org.openhab.core.assistant.tool.LLMTool;
-import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.TTSServiceRegistry;
 import org.osgi.service.component.annotations.Activate;
@@ -95,7 +94,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
     private final AudioSinkRegistry audioSinkRegistry;
     private final AudioSourceRegistry audioSourceRegistry;
     private final ConversationManager conversationManager;
-    private final InterpretationService interpretationService;
+    private final InterpretationExecutor interpretationExecutor;
     private final SpeechSynthesizer speechSynthesizer;
     private final VoiceI18nProvider i18nProvider;
     private final VoiceServiceResolver voiceServiceResolver;
@@ -245,7 +244,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
             final @Reference AudioSinkRegistry audioSinkRegistry,
             final @Reference AudioSourceRegistry audioSourceRegistry,
             final @Reference ConversationManager conversationManager,
-            final @Reference InterpretationService interpretationService,
+            final @Reference InterpretationExecutor interpretationExecutor,
             final @Reference SpeechSynthesizer speechSynthesizer, final @Reference VoiceI18nProvider i18nProvider,
             final @Reference VoiceServiceResolver voiceServiceResolver) {
         this.localeProvider = localeProvider;
@@ -261,7 +260,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
         this.audioSinkRegistry = audioSinkRegistry;
         this.audioSourceRegistry = audioSourceRegistry;
         this.conversationManager = conversationManager;
-        this.interpretationService = interpretationService;
+        this.interpretationExecutor = interpretationExecutor;
         this.speechSynthesizer = speechSynthesizer;
         this.i18nProvider = i18nProvider;
         this.voiceServiceResolver = voiceServiceResolver;
@@ -340,7 +339,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
 
         DialogAudioDriver audioDriver = new DialogAudioDriver(context);
         DialogFeedbackService feedbackService = new DialogFeedbackService(context, eventPublisher, audioManager);
-        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationExecutor,
                 speechSynthesizer, i18nProvider, this);
 
         if (dialogProcessors.putIfAbsent(context.source().getId(), processor) != null) {
@@ -412,7 +411,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
 
         DialogAudioDriver audioDriver = new DialogAudioDriver(context);
         DialogFeedbackService feedbackService = new DialogFeedbackService(context, eventPublisher, audioManager);
-        var processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+        var processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationExecutor,
                 speechSynthesizer, i18nProvider, this);
 
         if (activeProcessor == null) {
@@ -437,7 +436,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
     public void registerDialog(DialogRegistration registration) throws IllegalStateException {
         String conversationId = registration.conversationId;
         if (conversationId != null) {
-            ConversationManagerImpl.validateConversationId(conversationId);
+            ConversationManager.validateConversationId(conversationId);
         }
         synchronized (dialogRegistrationStorage) {
             if (dialogRegistrationStorage.containsKey(registration.sourceId)) {

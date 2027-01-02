@@ -16,11 +16,11 @@ import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.conversation.ConversationOwner;
+import org.openhab.core.assistant.conversation.ConversationRole;
 import org.openhab.core.events.AbstractEventFactory;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventFactory;
-import org.openhab.core.assistant.conversation.ConversationOwner;
-import org.openhab.core.assistant.conversation.ConversationRole;
 import org.osgi.service.component.annotations.Component;
 
 /**

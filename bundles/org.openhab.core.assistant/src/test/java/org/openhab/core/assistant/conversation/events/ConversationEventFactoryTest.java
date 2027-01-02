@@ -21,9 +21,9 @@ import java.util.List;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
-import org.openhab.core.events.Event;
 import org.openhab.core.assistant.conversation.ConversationOwner;
 import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.events.Event;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;

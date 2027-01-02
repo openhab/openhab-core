@@ -40,16 +40,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
-import org.openhab.core.auth.GenericUser;
-import org.openhab.core.auth.User;
-import org.openhab.core.auth.UserRegistry;
-import org.openhab.core.common.registry.RegistryChangeListener;
-import org.openhab.core.events.Event;
-import org.openhab.core.events.EventPublisher;
-import org.openhab.core.io.json.InstantTypeAdapter;
-import org.openhab.core.storage.Storage;
-import org.openhab.core.storage.StorageService;
-import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.assistant.conversation.Conversation;
 import org.openhab.core.assistant.conversation.ConversationException;
 import org.openhab.core.assistant.conversation.ConversationManager;
@@ -59,6 +49,16 @@ import org.openhab.core.assistant.conversation.events.ConversationCreatedEvent;
 import org.openhab.core.assistant.conversation.events.ConversationMessageAddedEvent;
 import org.openhab.core.assistant.conversation.events.ConversationMessagesRemovedEvent;
 import org.openhab.core.assistant.conversation.events.ConversationRemovedEvent;
+import org.openhab.core.assistant.internal.AssistantConstants;
+import org.openhab.core.auth.GenericUser;
+import org.openhab.core.auth.User;
+import org.openhab.core.auth.UserRegistry;
+import org.openhab.core.common.registry.RegistryChangeListener;
+import org.openhab.core.events.Event;
+import org.openhab.core.events.EventPublisher;
+import org.openhab.core.io.json.InstantTypeAdapter;
+import org.openhab.core.storage.Storage;
+import org.openhab.core.storage.StorageService;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -94,7 +94,7 @@ public class ConversationManagerImplTest {
     public void setUp() {
         doReturn(storageMock).when(storageServiceMock).getStorage(eq(Conversation.class.getName()), any());
         conversationManager = new ConversationManagerImpl(storageServiceMock, eventPublisherMock, userRegistryMock,
-                Map.of(VoiceConfigurationConstants.CONFIG_CONVERSATION_HISTORY_LIMIT, "10"), clock);
+                Map.of(AssistantConstants.CONFIG_CONVERSATION_HISTORY_LIMIT, "10"), clock);
     }
 
     @AfterEach
@@ -166,7 +166,7 @@ public class ConversationManagerImplTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> conversationManager.getConversation(id, null, true));
         assertFalse(Objects.requireNonNull(e.getMessage()).contains(id));
-        assertThrows(IllegalArgumentException.class, () -> ConversationManagerImpl.validateConversationId(id));
+        assertThrows(IllegalArgumentException.class, () -> ConversationManager.validateConversationId(id));
 
         verify(eventPublisherMock, never()).post(any());
         verify(storageMock, never()).put(any(), any());
@@ -411,7 +411,7 @@ public class ConversationManagerImplTest {
 
     private ConversationManagerImpl createManager(int conversationLimit) {
         return new ConversationManagerImpl(storageServiceMock, eventPublisherMock, userRegistryMock,
-                Map.of(VoiceConfigurationConstants.CONFIG_CONVERSATION_LIMIT, conversationLimit), clock);
+                Map.of(AssistantConstants.CONFIG_CONVERSATION_LIMIT, conversationLimit), clock);
     }
 
     private Conversation createConversationWithMessage(ConversationManagerImpl manager, String id)
@@ -489,12 +489,12 @@ public class ConversationManagerImplTest {
         }
         assertEquals(5, stored.size());
 
-        manager.modified(Map.of(VoiceConfigurationConstants.CONFIG_CONVERSATION_LIMIT, 2));
+        manager.modified(Map.of(AssistantConstants.CONFIG_CONVERSATION_LIMIT, 2));
 
         assertEquals(Set.of("none:c3", "none:c4"), stored.keySet());
         assertEquals(2, manager.getConversations().size());
 
-        manager.modified(Map.of(VoiceConfigurationConstants.CONFIG_CONVERSATION_LIMIT, 3));
+        manager.modified(Map.of(AssistantConstants.CONFIG_CONVERSATION_LIMIT, 3));
         createConversationWithMessage(manager, "c5");
         assertEquals(Set.of("none:c3", "none:c4", "none:c5"), stored.keySet());
     }
@@ -530,7 +530,7 @@ public class ConversationManagerImplTest {
     @Test
     public void storedConversationsWithTooLongUserMessageAreRemovedOnActivation() {
         Map<String, PersistedConversationDTO> stored = useMapBackedStorage();
-        int limit = VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH;
+        int limit = AssistantConstants.DEFAULT_MAX_USER_TEXT_LENGTH;
         stored.put("tooLong",
                 persistedConversation("tooLong", new PersistedMessageDTO(0, ConversationRole.USER, "Hi"),
                         new PersistedMessageDTO(1, ConversationRole.OPENHAB, "Hello"),
@@ -561,7 +561,7 @@ public class ConversationManagerImplTest {
                 persistedConversation("short", new PersistedMessageDTO(0, ConversationRole.USER, "x".repeat(2000))));
 
         new ConversationManagerImpl(storageServiceMock, eventPublisherMock, userRegistryMock,
-                Map.of(VoiceConfigurationConstants.CONFIG_MAX_USER_TEXT_LENGTH, 2000), clock);
+                Map.of(AssistantConstants.CONFIG_MAX_USER_TEXT_LENGTH, 2000), clock);
 
         assertEquals(Set.of("anonymous:short"), stored.keySet());
     }
@@ -970,7 +970,7 @@ public class ConversationManagerImplTest {
         assertEquals(Set.of("anonymous:c1", "anonymous:c2", "user:alice:c1", "user:alice:c2", "user:bob:c1",
                 "user:bob:c2", "none:c1", "none:c2"), stored.keySet());
 
-        restarted.modified(Map.of(VoiceConfigurationConstants.CONFIG_CONVERSATION_LIMIT, 1));
+        restarted.modified(Map.of(AssistantConstants.CONFIG_CONVERSATION_LIMIT, 1));
 
         assertEquals(Set.of("anonymous:c2", "user:alice:c2", "user:bob:c2", "none:c2"), stored.keySet());
         assertEquals(4, restarted.getConversations().size());

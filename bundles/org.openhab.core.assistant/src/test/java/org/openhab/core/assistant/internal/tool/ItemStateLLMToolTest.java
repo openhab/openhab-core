@@ -25,6 +25,10 @@ import java.util.stream.Collectors;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMToolException;
+import org.openhab.core.assistant.tool.UnrecoverableLLMToolException;
 import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
@@ -36,10 +40,6 @@ import org.openhab.core.library.types.StringType;
 import org.openhab.core.types.State;
 import org.openhab.core.types.StateDescription;
 import org.openhab.core.types.UnDefType;
-import org.openhab.core.assistant.security.ItemPermission;
-import org.openhab.core.assistant.security.ItemPermissionResolver;
-import org.openhab.core.assistant.tool.LLMToolException;
-import org.openhab.core.assistant.tool.UnrecoverableLLMToolException;
 
 /**
  * Test class for {@link ItemStateLLMTool}.

@@ -29,6 +29,9 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMToolException;
 import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
@@ -42,9 +45,6 @@ import org.openhab.core.persistence.QueryablePersistenceService;
 import org.openhab.core.persistence.extensions.PersistenceExtensions;
 import org.openhab.core.persistence.registry.PersistenceServiceConfigurationRegistry;
 import org.openhab.core.types.State;
-import org.openhab.core.assistant.security.ItemPermission;
-import org.openhab.core.assistant.security.ItemPermissionResolver;
-import org.openhab.core.assistant.tool.LLMToolException;
 
 /**
  * Test class for {@link ItemQueryPersistenceLLMTool}.

@@ -24,6 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpretationExecutor;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogListener;
@@ -36,7 +38,6 @@ import org.openhab.core.voice.dialog.trigger.ks.KSEvent;
 import org.openhab.core.voice.dialog.trigger.ks.KSListener;
 import org.openhab.core.voice.dialog.trigger.ks.KSpottedEvent;
 import org.openhab.core.voice.internal.VoiceI18nProvider;
-import org.openhab.core.assistant.internal.interpreter.InterpretationService;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
 import org.openhab.core.voice.stt.RecognitionStartEvent;
 import org.openhab.core.voice.stt.RecognitionStopEvent;
@@ -45,7 +46,6 @@ import org.openhab.core.voice.stt.STTException;
 import org.openhab.core.voice.stt.STTListener;
 import org.openhab.core.voice.stt.SpeechRecognitionErrorEvent;
 import org.openhab.core.voice.stt.SpeechRecognitionEvent;
-import org.openhab.core.assistant.interpreter.InterpretationException;
 import org.openhab.core.voice.tts.TTSException;
 import org.openhab.core.voice.tts.Voice;
 import org.slf4j.Logger;
@@ -64,7 +64,7 @@ import org.slf4j.LoggerFactory;
  * <li>{@link DialogState#LISTENING}: Speech-to-text recognition is actively listening and streaming audio from the
  * audio source.</li>
  * <li>{@link DialogState#INTERPRETING}: Audio stream is closed; the recognized transcription text is being processed
- * by the {@link InterpretationService} across configured human language interpreters and LLM tools.</li>
+ * by the {@link InterpretationExecutor} across configured human language interpreters and LLM tools.</li>
  * <li>{@link DialogState#SPEAKING}: The interpretation result or an error message is synthesized and played to the
  * audio sink via {@link SpeechSynthesizer}.</li>
  * </ul>
@@ -144,7 +144,7 @@ public class DialogProcessor {
     private final DialogContext dialogContext;
     private final DialogAudioDriver audioDriver;
     private final DialogFeedbackService feedbackService;
-    private final InterpretationService interpretationService;
+    private final InterpretationExecutor interpretationExecutor;
     private final SpeechSynthesizer speechSynthesizer;
     private final VoiceI18nProvider i18nProvider;
     private final DialogCoordinator coordinator;
@@ -274,7 +274,7 @@ public class DialogProcessor {
                         String answer;
                         boolean interpreted = true;
                         try {
-                            answer = interpretationService.interpret(question, dialogContext.hlis(),
+                            answer = interpretationExecutor.interpret(question, dialogContext.hlis(),
                                     dialogContext.conversation(), dialogContext.llmTools(), dialogContext.locale(),
                                     dialogContext.locationItem(), dialogContext.systemPrompt());
                         } catch (InterpretationException e) {
@@ -345,15 +345,15 @@ public class DialogProcessor {
     private @Nullable RecognitionSession currentSession;
 
     public DialogProcessor(DialogContext context, DialogAudioDriver audioDriver, DialogFeedbackService feedbackService,
-            InterpretationService interpretationService, SpeechSynthesizer speechSynthesizer,
+            InterpretationExecutor interpretationExecutor, SpeechSynthesizer speechSynthesizer,
             VoiceI18nProvider i18nProvider, DialogCoordinator coordinator) {
-        this(context, audioDriver, feedbackService, interpretationService, speechSynthesizer, i18nProvider, coordinator,
-                ThreadPoolManager.getScheduledPool(ThreadPoolManager.THREAD_POOL_NAME_COMMON),
+        this(context, audioDriver, feedbackService, interpretationExecutor, speechSynthesizer, i18nProvider,
+                coordinator, ThreadPoolManager.getScheduledPool(ThreadPoolManager.THREAD_POOL_NAME_COMMON),
                 ThreadPoolManager.getPool("voice-dialog"));
     }
 
     DialogProcessor(DialogContext context, DialogAudioDriver audioDriver, DialogFeedbackService feedbackService,
-            InterpretationService interpretationService, SpeechSynthesizer speechSynthesizer,
+            InterpretationExecutor interpretationExecutor, SpeechSynthesizer speechSynthesizer,
             VoiceI18nProvider i18nProvider, DialogCoordinator coordinator, ScheduledExecutorService scheduler,
             Executor dialogExecutor) {
         this.scheduler = scheduler;
@@ -361,7 +361,7 @@ public class DialogProcessor {
         this.dialogContext = context;
         this.audioDriver = audioDriver;
         this.feedbackService = feedbackService;
-        this.interpretationService = interpretationService;
+        this.interpretationExecutor = interpretationExecutor;
         this.speechSynthesizer = speechSynthesizer;
         this.i18nProvider = i18nProvider;
         this.coordinator = coordinator;

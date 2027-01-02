@@ -19,16 +19,17 @@ import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.i18n.LocaleProvider;
-import org.openhab.core.voice.internal.VoiceConfigurationConstants;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
-import org.openhab.core.assistant.interpreter.InterpretationException;
-import org.openhab.core.assistant.interpreter.InterpreterContext;
-import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
 import org.openhab.core.assistant.conversation.Conversation;
 import org.openhab.core.assistant.conversation.ConversationException;
 import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.internal.AssistantConstants;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpretationExecutor;
+import org.openhab.core.assistant.interpreter.InterpreterContext;
+import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
 import org.openhab.core.assistant.tool.LLMTool;
+import org.openhab.core.i18n.LocaleProvider;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Modified;
@@ -42,16 +43,16 @@ import org.slf4j.LoggerFactory;
  *
  * @author Florian Hotze - Initial contribution
  */
-@Component(service = InterpretationService.class, configurationPid = VoiceConfigurationConstants.CONFIGURATION_PID)
+@Component(service = InterpretationExecutor.class, configurationPid = AssistantConstants.CONFIGURATION_PID)
 @NonNullByDefault
-public class InterpretationService {
+public class InterpretationService implements InterpretationExecutor {
 
     private final Logger logger = LoggerFactory.getLogger(InterpretationService.class);
 
     private final LocaleProvider localeProvider;
     private final SystemPromptEnricher systemPromptEnricher;
 
-    private volatile int maxTextLength = VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH;
+    private volatile int maxTextLength = AssistantConstants.DEFAULT_MAX_USER_TEXT_LENGTH;
 
     @Activate
     public InterpretationService(final @Reference LocaleProvider localeProvider,
@@ -63,15 +64,10 @@ public class InterpretationService {
 
     @Modified
     protected void modified(Map<String, Object> config) {
-        maxTextLength = VoiceConfigurationConstants.getMaxUserTextLength(config);
+        maxTextLength = AssistantConstants.getMaxUserTextLength(config);
     }
 
-    /**
-     * Checks that the text to interpret does not exceed the configured maximum length.
-     *
-     * @param text text to interpret
-     * @throws InterpretationException if the text is too long
-     */
+    @Override
     public void checkTextLength(String text) throws InterpretationException {
         int limit = maxTextLength;
         if (text.length() > limit) {
@@ -79,20 +75,7 @@ public class InterpretationService {
         }
     }
 
-    /**
-     * Interprets user text using the given interpreters and context.
-     *
-     * @param text text to interpret
-     * @param interpreters candidate interpreters to try in sequence
-     * @param conversation conversation for recording dialogue
-     * @param tools tools available for LLM interpreters
-     * @param locale target locale
-     * @param locationItem optional location item
-     * @param baseSystemPrompt optional base LLM system prompt
-     * @return the interpretation result
-     * @throws InterpretationException if the text exceeds the configured maximum length (it is then neither added to
-     *             the conversation nor passed to an interpreter), or if interpretation fails
-     */
+    @Override
     public String interpret(String text, List<HumanLanguageInterpreter> interpreters, Conversation conversation,
             Collection<LLMTool> tools, @Nullable Locale locale, @Nullable String locationItem,
             @Nullable String baseSystemPrompt) throws InterpretationException {

@@ -21,6 +21,13 @@ import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationManager;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.InterpretationArguments;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpretationExecutor;
+import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
@@ -35,15 +42,8 @@ import org.openhab.core.voice.dialog.trigger.DTServiceHandle;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.internal.dialog.DialogManager;
 import org.openhab.core.voice.internal.stt.AudioTranscriber;
-import org.openhab.core.assistant.internal.interpreter.InterpretationService;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
 import org.openhab.core.voice.stt.STTService;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
-import org.openhab.core.assistant.interpreter.InterpretationArguments;
-import org.openhab.core.assistant.interpreter.InterpretationException;
-import org.openhab.core.assistant.conversation.Conversation;
-import org.openhab.core.assistant.conversation.ConversationManager;
-import org.openhab.core.assistant.tool.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSException;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.Voice;
@@ -82,7 +82,7 @@ public class VoiceManagerImpl implements VoiceManager {
     private final LLMToolRegistry llmToolRegistry;
     private final ConversationManager conversationManager;
     private final AudioTranscriber audioTranscriber;
-    private final InterpretationService interpretationService;
+    private final InterpretationExecutor interpretationExecutor;
     private final SpeechSynthesizer speechSynthesizer;
     private final DialogManager dialogManager;
     private final VoiceServiceResolver voiceServiceResolver;
@@ -91,7 +91,7 @@ public class VoiceManagerImpl implements VoiceManager {
     public VoiceManagerImpl(final @Reference LocaleProvider localeProvider, final @Reference AudioManager audioManager,
             final @Reference LLMToolRegistry llmToolRegistry, final @Reference ConversationManager conversationManager,
             final @Reference AudioTranscriber audioTranscriber,
-            final @Reference InterpretationService interpretationService,
+            final @Reference InterpretationExecutor interpretationExecutor,
             final @Reference SpeechSynthesizer speechSynthesizer, final @Reference DialogManager dialogManager,
             final @Reference VoiceServiceResolver voiceServiceResolver) {
         this.localeProvider = localeProvider;
@@ -99,7 +99,7 @@ public class VoiceManagerImpl implements VoiceManager {
         this.conversationManager = conversationManager;
         this.llmToolRegistry = llmToolRegistry;
         this.audioTranscriber = audioTranscriber;
-        this.interpretationService = interpretationService;
+        this.interpretationExecutor = interpretationExecutor;
         this.speechSynthesizer = speechSynthesizer;
         this.dialogManager = dialogManager;
         this.voiceServiceResolver = voiceServiceResolver;
@@ -222,7 +222,7 @@ public class VoiceManagerImpl implements VoiceManager {
     @Override
     public String interpret(String text, @Nullable InterpretationArguments args) throws InterpretationException {
         // check before the conversation is looked up, so a rejected text does not create a conversation
-        interpretationService.checkTextLength(text);
+        interpretationExecutor.checkTextLength(text);
         InterpretationArguments nullSafeArgs = args != null ? args : new InterpretationArguments("", "", "*", "", null);
         List<HumanLanguageInterpreter> interpreters = nullSafeArgs.hliIdList().isEmpty()
                 ? voiceServiceResolver.getDefaultHLIs()
@@ -244,7 +244,7 @@ public class VoiceManagerImpl implements VoiceManager {
                 throw new InterpretationException(Objects.requireNonNullElse(e.getMessage(), "Invalid conversation id"),
                         e);
             }
-            return interpretationService.interpret(text, interpreters, conversation,
+            return interpretationExecutor.interpret(text, interpreters, conversation,
                     llmToolRegistry.getByIds(nullSafeArgs.toolIdList()), locale, locationItem,
                     voiceServiceResolver.getConfiguration().getSystemPrompt());
         }

@@ -23,10 +23,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openhab.core.assistant.internal.interpreter.StandardInterpreter.VOICE_SYSTEM_NAMESPACE;
-import static org.openhab.core.assistant.security.ItemPermissionResolver.PERMISSION_PROPERTY;
 import static org.openhab.core.assistant.interpreter.rulebased.AbstractRuleBasedInterpreter.IS_FORCED_CONFIGURATION;
 import static org.openhab.core.assistant.interpreter.rulebased.AbstractRuleBasedInterpreter.IS_SILENT_CONFIGURATION;
 import static org.openhab.core.assistant.interpreter.rulebased.AbstractRuleBasedInterpreter.IS_TEMPLATE_CONFIGURATION;
+import static org.openhab.core.assistant.security.ItemPermissionResolver.PERMISSION_PROPERTY;
 
 import java.time.Clock;
 import java.util.ArrayList;
@@ -49,6 +49,18 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationException;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.internal.AssistantConstants;
+import org.openhab.core.assistant.internal.security.ItemPermissionResolverImpl;
+import org.openhab.core.assistant.internal.tool.ItemCommandLLMTool;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpreterContext;
+import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.tool.LLMTool;
+import org.openhab.core.assistant.tool.LLMToolCall;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.items.GroupItem;
@@ -71,19 +83,6 @@ import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.types.CommandDescription;
 import org.openhab.core.types.CommandOption;
 import org.openhab.core.types.State;
-import org.openhab.core.voice.VoiceManager;
-import org.openhab.core.voice.internal.VoiceConfigurationConstants;
-import org.openhab.core.assistant.internal.security.ItemPermissionResolverImpl;
-import org.openhab.core.assistant.internal.tool.ItemCommandLLMTool;
-import org.openhab.core.assistant.security.ItemPermission;
-import org.openhab.core.assistant.interpreter.InterpretationException;
-import org.openhab.core.assistant.interpreter.InterpreterContext;
-import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
-import org.openhab.core.assistant.conversation.Conversation;
-import org.openhab.core.assistant.conversation.ConversationException;
-import org.openhab.core.assistant.conversation.ConversationRole;
-import org.openhab.core.assistant.tool.LLMTool;
-import org.openhab.core.assistant.tool.LLMToolCall;
 
 /**
  * Test the standard interpreter
@@ -108,8 +107,8 @@ public class StandardInterpreterTest {
     @BeforeEach
     public void setUp() {
         itemPermissionResolver = new ItemPermissionResolverImpl(itemRegistryMock, metadataRegistryMock,
-                Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION,
-                        VoiceConfigurationConstants.DEFAULT_IMPLICIT_ITEM_ACCESS.name()));
+                Map.of(AssistantConstants.CONFIG_IMPLICIT_ITEM_PERMISSION,
+                        AssistantConstants.DEFAULT_IMPLICIT_ITEM_ACCESS.name()));
         standardInterpreter = new StandardInterpreter(eventPublisherMock, itemRegistryMock, metadataRegistryMock,
                 itemPermissionResolver);
 
@@ -657,8 +656,8 @@ public class StandardInterpreterTest {
 
     @Test
     public void allowAccessToItemViaMetadataWhenImplicitDenied() throws InterpretationException {
-        itemPermissionResolver.modified(
-                Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION, ItemPermission.NO_ACCESS.name()));
+        itemPermissionResolver
+                .modified(Map.of(AssistantConstants.CONFIG_IMPLICIT_ITEM_PERMISSION, ItemPermission.NO_ACCESS.name()));
 
         var lightItem = new SwitchItem("light");
         lightItem.setLabel("Light");
@@ -684,8 +683,8 @@ public class StandardInterpreterTest {
         verify(eventPublisherMock, times(1)).post(ItemEventFactory.createCommandEvent("light", OnOffType.ON, any()));
 
         reset(eventPublisherMock);
-        itemPermissionResolver.modified(
-                Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION, ItemPermission.NO_ACCESS.name()));
+        itemPermissionResolver
+                .modified(Map.of(AssistantConstants.CONFIG_IMPLICIT_ITEM_PERMISSION, ItemPermission.NO_ACCESS.name()));
 
         InterpretationException exception = org.junit.jupiter.api.Assertions.assertThrows(InterpretationException.class,
                 () -> {
@@ -836,7 +835,7 @@ public class StandardInterpreterTest {
 
         assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context));
         verify(eventPublisherMock, times(1))
-                .post(ItemEventFactory.createCommandEvent("light", OnOffType.ON, VoiceManager.VOICE_SOURCE));
+                .post(ItemEventFactory.createCommandEvent("light", OnOffType.ON, AssistantConstants.VOICE_SOURCE));
         assertEquals(4, conversation.getMessages().size());
 
         assertEquals(ConversationRole.TOOL_CALL, conversation.getMessages().get(1).role());

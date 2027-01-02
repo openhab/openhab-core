@@ -16,9 +16,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.core.common.registry.AbstractServiceRegistry;
 import org.openhab.core.assistant.tool.LLMTool;
 import org.openhab.core.assistant.tool.LLMToolRegistry;
+import org.openhab.core.common.registry.AbstractServiceRegistry;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;

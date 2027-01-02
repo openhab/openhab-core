@@ -67,6 +67,28 @@ public interface ConversationManager {
     String CONVERSATION_ID_REGEX = "[a-zA-Z_0-9-]{1," + MAX_CONVERSATION_ID_LENGTH + "}";
 
     /**
+     * Checks that a non-blank conversation id matches {@link #CONVERSATION_ID_REGEX}.
+     *
+     * @param id the conversation id
+     * @throws IllegalArgumentException if the id is invalid
+     * @since 5.4.0
+     */
+    static void validateConversationId(String id) {
+        if (id.isBlank()) {
+            return;
+        }
+        if (id.length() > MAX_CONVERSATION_ID_LENGTH) {
+            // do not include the id in the message, as it is returned to the client and may be logged
+            throw new IllegalArgumentException(String.format(
+                    "Invalid conversation id: must not be longer than %d characters", MAX_CONVERSATION_ID_LENGTH));
+        }
+        if (!id.matches(CONVERSATION_ID_REGEX)) {
+            throw new IllegalArgumentException(
+                    String.format("Invalid conversation id '%s': must match %s", id, CONVERSATION_ID_REGEX));
+        }
+    }
+
+    /**
      * Gets the conversation of an owner by its ID.
      *
      * <p>

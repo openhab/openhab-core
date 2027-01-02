@@ -12,7 +12,7 @@
  */
 package org.openhab.core.assistant.interpreter.rulebased;
 
-import static org.openhab.core.voice.VoiceManager.VOICE_SOURCE;
+import static org.openhab.core.assistant.internal.AssistantConstants.VOICE_SOURCE;
 
 import java.text.ParseException;
 import java.util.ArrayList;
@@ -33,6 +33,16 @@ import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.conversation.Conversation;
+import org.openhab.core.assistant.conversation.ConversationException;
+import org.openhab.core.assistant.conversation.ConversationRole;
+import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.assistant.interpreter.InterpretationException;
+import org.openhab.core.assistant.interpreter.InterpretationResult;
+import org.openhab.core.assistant.interpreter.InterpreterContext;
+import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
 import org.openhab.core.common.registry.RegistryChangeListener;
 import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.events.EventPublisher;
@@ -49,16 +59,6 @@ import org.openhab.core.library.types.StringType;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.State;
 import org.openhab.core.types.TypeParser;
-import org.openhab.core.assistant.security.ItemPermission;
-import org.openhab.core.assistant.security.ItemPermissionResolver;
-import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
-import org.openhab.core.assistant.interpreter.InterpretationException;
-import org.openhab.core.assistant.interpreter.InterpretationResult;
-import org.openhab.core.assistant.interpreter.InterpreterContext;
-import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
-import org.openhab.core.assistant.conversation.Conversation;
-import org.openhab.core.assistant.conversation.ConversationException;
-import org.openhab.core.assistant.conversation.ConversationRole;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

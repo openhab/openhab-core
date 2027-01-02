@@ -19,6 +19,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.assistant.internal.AssistantConstants;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
 import org.openhab.core.common.registry.RegistryChangeListener;
 import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.items.GroupItem;
@@ -27,9 +30,6 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
-import org.openhab.core.voice.internal.VoiceConfigurationConstants;
-import org.openhab.core.assistant.security.ItemPermission;
-import org.openhab.core.assistant.security.ItemPermissionResolver;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
@@ -43,7 +43,7 @@ import org.slf4j.LoggerFactory;
  *
  * @author Florian Hotze - Initial contribution
  */
-@Component(service = ItemPermissionResolver.class, configurationPid = VoiceConfigurationConstants.CONFIGURATION_PID)
+@Component(service = ItemPermissionResolver.class, configurationPid = AssistantConstants.CONFIGURATION_PID)
 @NonNullByDefault
 public class ItemPermissionResolverImpl implements ItemPermissionResolver {
     private final Logger logger = LoggerFactory.getLogger(ItemPermissionResolverImpl.class);
@@ -108,14 +108,14 @@ public class ItemPermissionResolverImpl implements ItemPermissionResolver {
 
     private void processConfig(Map<String, Object> config) {
         String implicitItemPermissionStr = ConfigParser.valueAsOrElse(
-                config.get(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION), String.class,
-                VoiceConfigurationConstants.DEFAULT_IMPLICIT_ITEM_ACCESS.name());
+                config.get(AssistantConstants.CONFIG_IMPLICIT_ITEM_PERMISSION), String.class,
+                AssistantConstants.DEFAULT_IMPLICIT_ITEM_ACCESS.name());
         try {
             this.implicitPermission = ItemPermission.valueOf(implicitItemPermissionStr);
         } catch (IllegalArgumentException e) {
             logger.warn("Invalid implicitItemPermission value '{}', using {}", implicitItemPermissionStr,
-                    VoiceConfigurationConstants.DEFAULT_IMPLICIT_ITEM_ACCESS);
-            this.implicitPermission = VoiceConfigurationConstants.DEFAULT_IMPLICIT_ITEM_ACCESS;
+                    AssistantConstants.DEFAULT_IMPLICIT_ITEM_ACCESS);
+            this.implicitPermission = AssistantConstants.DEFAULT_IMPLICIT_ITEM_ACCESS;
         }
     }
 

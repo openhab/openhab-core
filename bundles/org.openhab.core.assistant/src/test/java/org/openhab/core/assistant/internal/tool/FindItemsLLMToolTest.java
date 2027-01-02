@@ -25,6 +25,9 @@ import java.util.Map;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.assistant.security.ItemPermission;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMToolException;
 import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.GenericItem;
 import org.openhab.core.items.GroupItem;
@@ -38,9 +41,6 @@ import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.OpenClosedType;
 import org.openhab.core.semantics.SemanticTags;
-import org.openhab.core.assistant.security.ItemPermission;
-import org.openhab.core.assistant.security.ItemPermissionResolver;
-import org.openhab.core.assistant.tool.LLMToolException;
 
 /**
  * Test class for {@link FindItemsLLMTool}.

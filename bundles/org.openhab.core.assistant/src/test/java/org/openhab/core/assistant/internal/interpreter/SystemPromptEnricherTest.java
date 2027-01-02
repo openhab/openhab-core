@@ -28,6 +28,10 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.assistant.internal.AssistantConstants;
+import org.openhab.core.assistant.internal.tool.FindItemsLLMTool;
+import org.openhab.core.assistant.security.ItemPermissionResolver;
+import org.openhab.core.assistant.tool.LLMTool;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
@@ -38,11 +42,6 @@ import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.semantics.Location;
 import org.openhab.core.semantics.Point;
 import org.openhab.core.semantics.SemanticTags;
-import org.openhab.core.voice.internal.VoiceManagerConfiguration;
-import org.openhab.core.voice.internal.VoiceServiceResolver;
-import org.openhab.core.assistant.internal.tool.FindItemsLLMTool;
-import org.openhab.core.assistant.security.ItemPermissionResolver;
-import org.openhab.core.assistant.tool.LLMTool;
 
 /**
  * Unit tests for {@link SystemPromptEnricher}.
@@ -60,7 +59,6 @@ public class SystemPromptEnricherTest {
     private @NonNullByDefault({}) ItemRegistry itemRegistry;
     private @NonNullByDefault({}) MetadataRegistry metadataRegistry;
     private @NonNullByDefault({}) ItemPermissionResolver itemPermissionResolver;
-    private @NonNullByDefault({}) VoiceManagerConfiguration configuration;
 
     private @NonNullByDefault({}) SystemPromptEnricher enricher;
 
@@ -82,12 +80,7 @@ public class SystemPromptEnricherTest {
         metadataRegistry = mock(MetadataRegistry.class);
         itemPermissionResolver = mock(ItemPermissionResolver.class);
 
-        configuration = mock(VoiceManagerConfiguration.class);
-        VoiceServiceResolver voiceServiceResolver = mock(VoiceServiceResolver.class);
-        when(voiceServiceResolver.getConfiguration()).thenReturn(configuration);
-
-        enricher = new SystemPromptEnricher(itemRegistry, metadataRegistry, itemPermissionResolver,
-                voiceServiceResolver);
+        enricher = new SystemPromptEnricher(itemRegistry, metadataRegistry, itemPermissionResolver, Map.of());
     }
 
     @Test
@@ -213,7 +206,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.getItems()).thenReturn(List.of(kitchen, light, helper));
         when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
         hasLocation(light, kitchen);
-        when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
+        enricher.modified(Map.of(AssistantConstants.CONFIG_PROMPT_ITEMS, AssistantConstants.PROMPT_ITEMS_SEMANTIC));
 
         String result = enricher.enrich("Base prompt", List.of(tool(FindItemsLLMTool.ID)), Locale.ENGLISH)
                 .systemPrompt();
@@ -228,7 +221,7 @@ public class SystemPromptEnricherTest {
     public void enrichLimitedToSemanticModelWithoutSemanticItemsStillAddsHint() {
         when(itemRegistry.getItems()).thenReturn(List.of(new SwitchItem("Helper_Switch")));
         when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
-        when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
+        enricher.modified(Map.of(AssistantConstants.CONFIG_PROMPT_ITEMS, AssistantConstants.PROMPT_ITEMS_SEMANTIC));
 
         String result = enricher.enrich("Base prompt", List.of(tool(FindItemsLLMTool.ID)), Locale.ENGLISH)
                 .systemPrompt();
@@ -245,7 +238,7 @@ public class SystemPromptEnricherTest {
         SwitchItem helper = new SwitchItem("Helper_Switch");
         when(itemRegistry.getItems()).thenReturn(List.of(light, helper));
         when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
-        when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
+        enricher.modified(Map.of(AssistantConstants.CONFIG_PROMPT_ITEMS, AssistantConstants.PROMPT_ITEMS_SEMANTIC));
         LLMTool other = tool("other");
 
         SystemPromptEnricher.EnrichedPrompt result = enricher.enrich("Base prompt", List.of(other), Locale.ENGLISH);
@@ -272,7 +265,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.getItems()).thenReturn(List.of());
         LLMTool findItems = tool(FindItemsLLMTool.ID);
         LLMTool other = tool("other");
-        when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
+        enricher.modified(Map.of(AssistantConstants.CONFIG_PROMPT_ITEMS, AssistantConstants.PROMPT_ITEMS_SEMANTIC));
 
         assertEquals(List.of(findItems, other),
                 enricher.enrich(null, List.of(findItems, other), Locale.ENGLISH).tools());

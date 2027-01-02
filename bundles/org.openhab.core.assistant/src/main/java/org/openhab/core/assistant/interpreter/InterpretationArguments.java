@@ -19,7 +19,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.assistant.conversation.ConversationOwner;
 
 /**
- * Arguments for {@link org.openhab.core.voice.VoiceManager} interpretation.
+ * Arguments for {@code org.openhab.core.voice.VoiceManager} interpretation.
  *
  * @param owner the owner whose conversation with the given ID is used, or null for the conversations of callers that
  *            act for no user, such as rules. Since 5.3.1.

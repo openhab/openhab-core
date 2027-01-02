@@ -22,8 +22,8 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openhab.core.common.registry.RegistryChangeListener;
 import org.openhab.core.assistant.interpreter.HumanLanguageInterpreter;
+import org.openhab.core.common.registry.RegistryChangeListener;
 
 /**
  * Test class for {@link HumanLanguageInterpreterRegistryImpl}.
