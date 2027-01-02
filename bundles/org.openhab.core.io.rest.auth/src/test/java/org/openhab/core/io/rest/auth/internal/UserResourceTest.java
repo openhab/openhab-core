@@ -75,6 +75,8 @@ public class UserResourceTest {
         userResource = new UserResource(userRegistry);
         when(securityContext.getUserPrincipal()).thenReturn(principal);
         when(principal.getName()).thenReturn("admin");
+        // The registry answers null when it did not store the record, anything else means it was stored.
+        when(userRegistry.update(any())).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     // --- GET /auth/users ---
@@ -257,6 +259,17 @@ public class UserResourceTest {
 
         assertThat(response.getStatus(), is(200));
         verify(userRegistry).update(user);
+    }
+
+    @Test
+    public void testUpdateUserRolesReturns409WhenTheRecordWasNotStored() {
+        ManagedUser user = createManagedUser("john", Set.of("user"));
+        when(userRegistry.get("john")).thenReturn(user);
+        when(userRegistry.update(user)).thenReturn(null);
+
+        Response response = userResource.updateUserRoles("john", Set.of("user", "administrator"));
+
+        assertThat(response.getStatus(), is(409));
     }
 
     @Test

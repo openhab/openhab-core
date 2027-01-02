@@ -225,7 +225,7 @@ public class UserResource implements RESTResource {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = UserDTO.class))),
             @ApiResponse(responseCode = "400", description = "Invalid roles"),
             @ApiResponse(responseCode = "404", description = "User not found"),
-            @ApiResponse(responseCode = "409", description = "The user is the last administrator") })
+            @ApiResponse(responseCode = "409", description = "The user is the last administrator, or was changed in the meantime") })
     public synchronized Response updateUserRoles(@PathParam("userId") String userId, @Nullable Set<String> roles) {
         if (roles == null || !areValidRoles(roles)) {
             return invalidRoles();
@@ -248,13 +248,19 @@ public class UserResource implements RESTResource {
         }
 
         managedUser.setRoles(new HashSet<>(roles));
-        userRegistry.update(managedUser);
+        // The registry only stores its current record of the user, so a record read before the user was removed, or
+        // removed and added again, is not stored.
+        if (userRegistry.update(managedUser) == null) {
+            return JSONResponse.createErrorResponse(Status.CONFLICT,
+                    "The user was changed in the meantime, try again: " + userId);
+        }
         logger.info("Updated roles for user '{}' to {}", userId, roles);
         return JSONResponse.createResponse(Status.OK, new UserDTO(managedUser), null);
     }
 
     /**
-     * Changes the password of the specified user.
+     * Changes the password of the specified user. All sessions of the user end, as they were obtained with the old
+     * password. API tokens stay valid.
      *
      * @param userId the username of the user whose password should be changed
      * @param data the {@link ChangePasswordDTO} containing the new password
@@ -264,7 +270,7 @@ public class UserResource implements RESTResource {
     @Path("/{userId}/password")
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
-    @Operation(operationId = "changeUserPassword", summary = "Change the password of a user.", responses = {
+    @Operation(operationId = "changeUserPassword", summary = "Change the password of a user.", description = "All sessions of the user end. API tokens stay valid.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "400", description = "Missing required fields"),
             @ApiResponse(responseCode = "404", description = "User not found") })
