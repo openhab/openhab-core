@@ -15,7 +15,6 @@ package org.openhab.core.io.rest.sse;
 import static org.openhab.core.io.rest.sse.internal.SseSinkItemInfo.*;
 import static org.openhab.core.io.rest.sse.internal.SseSinkTopicInfo.*;
 
-import java.io.IOException;
 import java.security.Principal;
 import java.util.Optional;
 import java.util.Set;
@@ -165,16 +164,6 @@ public class SseResource implements RESTResource, SsePublisher {
         // We want to make sure that the response is not compressed and buffered so that the client receives server sent
         // events at the moment of sending them.
         response.addHeader(HttpHeaders.CONTENT_ENCODING, "identity");
-
-        // flushBuffer() commits the response before the SSE sink has set its content type, so set it here.
-        // Needed since Jersey 3, which sets the content type only after the resource method has returned.
-        response.setContentType(MediaType.SERVER_SENT_EVENTS);
-
-        try {
-            response.flushBuffer();
-        } catch (final IOException ex) {
-            logger.trace("flush buffer failed", ex);
-        }
     }
 
     @GET
@@ -195,6 +184,10 @@ public class SseResource implements RESTResource, SsePublisher {
                 principal != null ? principal.getName() : null), request);
 
         addCommonResponseHeaders(response);
+
+        // Jersey sends the status and headers, including those added by response filters such as CORS, only
+        // together with the first event. Send a comment, so clients see the connection open without waiting for one.
+        topicBroadcaster.send(sseEventSink, sse.newEventBuilder().comment("connected").build());
     }
 
     private void handleEventBroadcastTopic(Event event) {
