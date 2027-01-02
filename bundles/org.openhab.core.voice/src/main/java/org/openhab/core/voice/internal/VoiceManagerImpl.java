@@ -246,7 +246,7 @@ public class VoiceManagerImpl implements VoiceManager {
             }
             return interpretationService.interpret(text, interpreters, conversation,
                     llmToolRegistry.getByIds(nullSafeArgs.toolIdList()), locale, locationItem,
-                    voiceServiceResolver.getConfiguration().getSystemPrompt());
+                    interpretationService.getSystemPrompt());
         }
 
         if (nullSafeArgs.hliIdList().isEmpty()) {

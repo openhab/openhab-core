@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
+import java.net.URI;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -29,6 +30,10 @@ import org.openhab.core.assistant.conversation.Conversation;
 import org.openhab.core.assistant.conversation.ConversationRole;
 import org.openhab.core.assistant.internal.AssistantConstants;
 import org.openhab.core.assistant.internal.interpreter.SystemPromptEnricher;
+import org.openhab.core.config.core.ConfigDescriptionBuilder;
+import org.openhab.core.config.core.ConfigDescriptionParameter;
+import org.openhab.core.config.core.ConfigDescriptionParameterBuilder;
+import org.openhab.core.config.core.ConfigDescriptionRegistry;
 import org.openhab.core.i18n.LocaleProvider;
 
 /**
@@ -56,7 +61,8 @@ public class InterpretationServiceTest {
                 .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
                         invocation.getArgument(1)));
 
-        service = new InterpretationService(localeProvider, systemPromptEnricher, Map.of());
+        service = new InterpretationService(localeProvider, systemPromptEnricher, mock(ConfigDescriptionRegistry.class),
+                Map.of());
 
         conversation = mock(Conversation.class);
         hli1 = mock(HumanLanguageInterpreter.class);
@@ -156,7 +162,7 @@ public class InterpretationServiceTest {
     public void maxTextLengthIsTakenFromConfigurationAndUpdated() throws Exception {
         when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
         LocaleProvider localeProvider = mock(LocaleProvider.class);
-        service = new InterpretationService(localeProvider, systemPromptEnricher,
+        service = new InterpretationService(localeProvider, systemPromptEnricher, mock(ConfigDescriptionRegistry.class),
                 Map.of(AssistantConstants.CONFIG_MAX_USER_TEXT_LENGTH, "2000"));
 
         service.checkTextLength("a".repeat(2000));
@@ -176,5 +182,29 @@ public class InterpretationServiceTest {
         service.checkTextLength("a".repeat(AssistantConstants.MIN_MAX_USER_TEXT_LENGTH));
         assertThrows(InterpretationException.class,
                 () -> service.checkTextLength("a".repeat(AssistantConstants.MIN_MAX_USER_TEXT_LENGTH + 1)));
+    }
+
+    @Test
+    public void systemPromptDefaultsAndCanBeConfigured() {
+        assertEquals(AssistantConstants.DEFAULT_SYSTEM_PROMPT, service.getSystemPrompt());
+
+        service.modified(Map.of(AssistantConstants.CONFIG_SYSTEM_PROMPT, "custom"));
+
+        assertEquals("custom", service.getSystemPrompt());
+    }
+
+    @Test
+    public void systemPromptUsesConfigDescriptionDefault() {
+        ConfigDescriptionRegistry registry = mock(ConfigDescriptionRegistry.class);
+        URI uri = URI.create(AssistantConstants.CONFIG_URI);
+        when(registry.getConfigDescription(uri)).thenReturn(ConfigDescriptionBuilder.create(uri)
+                .withParameter(ConfigDescriptionParameterBuilder
+                        .create(AssistantConstants.CONFIG_SYSTEM_PROMPT, ConfigDescriptionParameter.Type.TEXT)
+                        .withDefault("described").build())
+                .build());
+
+        service = new InterpretationService(mock(LocaleProvider.class), systemPromptEnricher, registry, Map.of());
+
+        assertEquals("described", service.getSystemPrompt());
     }
 }

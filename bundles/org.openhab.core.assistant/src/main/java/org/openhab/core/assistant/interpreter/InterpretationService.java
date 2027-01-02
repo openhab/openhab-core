@@ -12,7 +12,9 @@
  */
 package org.openhab.core.assistant.interpreter;
 
+import java.net.URI;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,6 +27,9 @@ import org.openhab.core.assistant.conversation.ConversationRole;
 import org.openhab.core.assistant.internal.AssistantConstants;
 import org.openhab.core.assistant.internal.interpreter.SystemPromptEnricher;
 import org.openhab.core.assistant.tool.LLMTool;
+import org.openhab.core.config.core.ConfigDescriptionRegistry;
+import org.openhab.core.config.core.ConfigParser;
+import org.openhab.core.config.core.ConfigUtil;
 import org.openhab.core.i18n.LocaleProvider;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
@@ -48,20 +53,43 @@ public class InterpretationService {
 
     private final LocaleProvider localeProvider;
     private final SystemPromptEnricher systemPromptEnricher;
+    private final ConfigDescriptionRegistry configDescriptionRegistry;
 
     private volatile int maxTextLength = AssistantConstants.DEFAULT_MAX_USER_TEXT_LENGTH;
+    private volatile String systemPrompt = AssistantConstants.DEFAULT_SYSTEM_PROMPT;
 
     @Activate
     public InterpretationService(final @Reference LocaleProvider localeProvider,
-            final @Reference SystemPromptEnricher systemPromptEnricher, Map<String, Object> config) {
+            final @Reference SystemPromptEnricher systemPromptEnricher,
+            final @Reference ConfigDescriptionRegistry configDescriptionRegistry, Map<String, Object> config) {
         this.localeProvider = localeProvider;
         this.systemPromptEnricher = systemPromptEnricher;
+        this.configDescriptionRegistry = configDescriptionRegistry;
         modified(config);
     }
 
     @Modified
     protected void modified(Map<String, Object> config) {
         maxTextLength = AssistantConstants.getMaxUserTextLength(config);
+
+        Map<String, @Nullable Object> properties = new HashMap<>(config);
+        var configDescription = configDescriptionRegistry
+                .getConfigDescription(URI.create(AssistantConstants.CONFIG_URI));
+        if (configDescription != null) {
+            ConfigUtil.applyDefaultConfiguration(properties, configDescription);
+        }
+        systemPrompt = ConfigParser.valueAsOrElse(properties.get(AssistantConstants.CONFIG_SYSTEM_PROMPT), String.class,
+                AssistantConstants.DEFAULT_SYSTEM_PROMPT);
+    }
+
+    /**
+     * Returns the configured system prompt, to be passed as base system prompt to
+     * {@link #interpret(String, List, Conversation, Collection, Locale, String, String)}.
+     *
+     * @return the configured system prompt
+     */
+    public String getSystemPrompt() {
+        return systemPrompt;
     }
 
     /**

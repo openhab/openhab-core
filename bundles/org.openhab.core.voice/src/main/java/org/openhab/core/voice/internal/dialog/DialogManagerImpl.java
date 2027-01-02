@@ -320,7 +320,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogC
                 .withMelody(config.getListeningMelody()) //
                 .withListeningItem(config.getListeningItem()) //
                 .withLLMTools(llmToolRegistry.getAll()) //
-                .withSystemPrompt(config.getSystemPrompt());
+                .withSystemPrompt(interpretationService.getSystemPrompt());
     }
 
     @Override

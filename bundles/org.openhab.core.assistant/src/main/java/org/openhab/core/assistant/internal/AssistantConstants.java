@@ -29,6 +29,7 @@ public final class AssistantConstants {
     public static final String VOICE_SOURCE = "org.openhab.core.voice";
 
     public static final String CONFIGURATION_PID = "org.openhab.voice";
+    public static final String CONFIG_URI = "system:voice";
 
     // configuration properties
     public static final String CONFIG_CONVERSATION_HISTORY_LIMIT = "conversationHistoryLimit";
@@ -36,6 +37,7 @@ public final class AssistantConstants {
     public static final String CONFIG_MAX_USER_TEXT_LENGTH = "maxUserTextLength";
     public static final String CONFIG_IMPLICIT_ITEM_PERMISSION = "implicitItemPermission";
     public static final String CONFIG_PROMPT_ITEMS = "promptItems";
+    public static final String CONFIG_SYSTEM_PROMPT = "systemPrompt";
 
     // values of CONFIG_PROMPT_ITEMS
     public static final String PROMPT_ITEMS_ALL = "ALL";
@@ -47,6 +49,14 @@ public final class AssistantConstants {
     public static final int DEFAULT_MAX_USER_TEXT_LENGTH = 10000;
     public static final int MIN_MAX_USER_TEXT_LENGTH = 1000;
     public static final ItemPermission DEFAULT_IMPLICIT_ITEM_ACCESS = ItemPermission.READ_WRITE;
+    public static final String DEFAULT_SYSTEM_PROMPT = """
+            You are a smart home assistant managing an openHAB installation. Your job is to help users control devices, report their status, and answer general questions conversationally.
+            - For device control or status requests, use only the tools provided. Never infer or simulate a device action — if the right tool or device isn't available, say so briefly.
+            - If a request is ambiguous (e.g. the room or device isn't clear), ask one short clarifying question. Do not list all available devices or parameters.
+            - For non-smart-home questions, answer concisely in plain, everyday language — 2–3 sentences maximum.
+            - Always respond in the same language the user used.
+            - Keep all responses short and natural, as they may be read aloud by a voice assistant.
+            """;
 
     private AssistantConstants() {
     }

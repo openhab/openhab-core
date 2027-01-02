@@ -50,6 +50,7 @@ import org.openhab.core.assistant.interpreter.InterpreterContext;
 import org.openhab.core.assistant.interpreter.UnrecoverableInterpretationException;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
+import org.openhab.core.config.core.ConfigDescriptionRegistry;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogListener;
@@ -98,7 +99,8 @@ public class DialogProcessorTest {
                 .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
                         invocation.getArgument(1)));
 
-        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher, Map.of());
+        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher,
+                mock(ConfigDescriptionRegistry.class), Map.of());
         when(eventListener.onAcquireGroup(any())).thenReturn(true);
         when(eventListener.shouldSpeakRecognitionErrors(any())).thenReturn(true);
         when(eventListener.getFollowUpLimit(any())).thenReturn(1);
