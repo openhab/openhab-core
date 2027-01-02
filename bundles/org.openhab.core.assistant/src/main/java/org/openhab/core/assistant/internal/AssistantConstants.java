@@ -25,8 +25,7 @@ import org.openhab.core.config.core.ConfigParser;
  */
 @NonNullByDefault
 public final class AssistantConstants {
-    // same value as VoiceManager.VOICE_SOURCE, which this bundle cannot depend on
-    public static final String VOICE_SOURCE = "org.openhab.core.voice";
+    public static final String VOICE_SOURCE = "org.openhab.core.assistant";
 
     public static final String CONFIGURATION_PID = "org.openhab.voice";
     public static final String CONFIG_URI = "system:voice";
