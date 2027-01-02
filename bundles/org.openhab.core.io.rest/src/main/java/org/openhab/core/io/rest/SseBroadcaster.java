@@ -139,27 +139,44 @@ public class SseBroadcaster<@NonNull I> implements Closeable {
         logger.trace("broadcast to potential {} sinks", sinks.size());
         sinks.forEach((sink, info) -> {
             // Check if we should send at all.
-            if (!predicate.test(info)) {
-                return;
-            }
-
-            if (sink.isClosed()) {
-                // We are using a concurrent collection, so we are allowed to modify the collection asynchronous (we
-                // don't know if there is currently an iteration in progress or not, but it does not matter).
-                handleRemoval(sink);
-                return;
-            }
-
-            try {
-                sink.send(event).exceptionally(throwable -> {
-                    handleSendFailure(sink, throwable);
-                    return null;
-                });
-            } catch (RuntimeException e) {
-                // Jersey fails synchronously if the sink's request scope is gone, e.g. while the application shuts down
-                handleSendFailure(sink, e);
+            if (predicate.test(info)) {
+                sendToSink(sink, event);
             }
         });
+    }
+
+    /**
+     * Sends an event to a single sink, and closes and removes the sink if sending fails.
+     * <p>
+     * Unlike {@link #sendIf(OutboundSseEvent, Predicate)}, this reaches no other sink that shares the same
+     * information.
+     *
+     * @param sink the sink to send to; nothing is sent if it has not been added
+     * @param event the event to send
+     */
+    public void send(final SseEventSink sink, final OutboundSseEvent event) {
+        if (sinks.containsKey(sink)) {
+            sendToSink(sink, event);
+        }
+    }
+
+    private void sendToSink(final SseEventSink sink, final OutboundSseEvent event) {
+        if (sink.isClosed()) {
+            // We are using a concurrent collection, so we are allowed to modify the collection asynchronous (we
+            // don't know if there is currently an iteration in progress or not, but it does not matter).
+            handleRemoval(sink);
+            return;
+        }
+
+        try {
+            sink.send(event).exceptionally(throwable -> {
+                handleSendFailure(sink, throwable);
+                return null;
+            });
+        } catch (RuntimeException e) {
+            // Jersey fails synchronously if the sink's request scope is gone, e.g. while the application shuts down
+            handleSendFailure(sink, e);
+        }
     }
 
     private void handleSendFailure(final SseEventSink sink, final Throwable throwable) {

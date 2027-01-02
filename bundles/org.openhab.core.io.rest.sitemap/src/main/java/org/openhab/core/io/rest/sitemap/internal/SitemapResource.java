@@ -575,6 +575,10 @@ public class SitemapResource
         response.addHeader(X_ACCEL_BUFFERING_HEADER, "no");
 
         broadcaster.add(sseEventSink, sinkInfo, request);
+
+        // Jersey sends the status and headers, including those added by response filters such as CORS, only
+        // together with the first event. Send a comment, so clients see the connection open without waiting for one.
+        broadcaster.send(sseEventSink, sse.newEventBuilder().comment("connected").build());
     }
 
     private PageDTO getPageBean(String sitemapName, String pageId, URI uri, Locale locale, boolean timeout,
@@ -1053,8 +1057,11 @@ public class SitemapResource
     @Override
     public void sseEventSinkRemoved(SseEventSink sink, SseSinkInfo info) {
         logger.debug("SSE connection for subscription {} has been closed.", info.subscriptionId);
-        subscriptions.removeSubscription(info.subscriptionId);
-        knownSubscriptions.remove(info.subscriptionId);
+        // Several connections can share a subscription, so keep it until the last of them is gone.
+        if (broadcaster.getInfoIf(other -> other.subscriptionId.equals(info.subscriptionId)).findAny().isEmpty()) {
+            subscriptions.removeSubscription(info.subscriptionId);
+            knownSubscriptions.remove(info.subscriptionId);
+        }
     }
 
     /**

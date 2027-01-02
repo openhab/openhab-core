@@ -77,6 +77,43 @@ public class SseBroadcasterTest {
     }
 
     @Test
+    public void sendToSinkReachesNoOtherSinkWithTheSameInfo() {
+        SseEventSink closedSink = mock(SseEventSink.class);
+        when(closedSink.isClosed()).thenReturn(true);
+        SseEventSink sink = mock(SseEventSink.class);
+        when(sink.send(event)).thenReturn(CompletableFuture.completedFuture(null));
+        broadcaster.add(closedSink, "shared");
+        broadcaster.add(sink, "shared");
+
+        broadcaster.send(sink, event);
+
+        verify(sink).send(event);
+        verify(closedSink, never()).send(event);
+        assertEquals("shared", broadcaster.getInfo(closedSink));
+    }
+
+    @Test
+    public void sendToSinkRemovesSinkThatFails() {
+        SseEventSink failingSink = mock(SseEventSink.class);
+        when(failingSink.send(event)).thenReturn(CompletableFuture.failedFuture(closedSinkFailure("closed")));
+        broadcaster.add(failingSink, "failing");
+
+        broadcaster.send(failingSink, event);
+
+        verify(failingSink).close();
+        assertNull(broadcaster.getInfo(failingSink));
+    }
+
+    @Test
+    public void sendToSinkThatWasNotAddedSendsNothing() {
+        SseEventSink sink = mock(SseEventSink.class);
+
+        broadcaster.send(sink, event);
+
+        verify(sink, never()).send(event);
+    }
+
+    @Test
     public void addWithRequestClosesAndRemovesSinkWhenRequestFails() throws IOException {
         SseEventSink sink = mock(SseEventSink.class);
         @SuppressWarnings("unchecked")
