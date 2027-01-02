@@ -31,10 +31,15 @@ import org.eclipse.jdt.annotation.Nullable;
  * </ul>
  *
  * <p>
- * Implementations may limit the number of conversations they keep and remove the least recently updated ones when a
- * new conversation is created.
+ * A conversation is identified by its owner and its ID, so conversations of different owners can have the same ID.
+ * Rules, the console and dialog registrations use conversations without an owner, and pass null as the owner.
+ *
+ * <p>
+ * Implementations may limit the number of conversations they keep for each owner and remove the least recently updated
+ * ones of that owner when a new conversation is created.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Add conversation owners
  */
 @NonNullByDefault
 public interface ConversationManager {
@@ -54,49 +59,56 @@ public interface ConversationManager {
      *
      * <p>
      * Conversations stored under other IDs (e.g. created by earlier versions) can only be looked up without creating
-     * them (e.g. to list or remove them), unless the ID is longer than {@link #MAX_CONVERSATION_ID_LENGTH}.
+     * them (e.g. to list or remove them), unless the ID is longer than {@link #MAX_CONVERSATION_ID_LENGTH} or contains
+     * a colon.
      *
      * @since 5.3.0
      */
     String CONVERSATION_ID_REGEX = "[a-zA-Z_0-9-]{1," + MAX_CONVERSATION_ID_LENGTH + "}";
 
     /**
-     * Gets a conversation by its identifier.
+     * Gets the conversation of an owner by its ID.
      *
      * <p>
-     * If no conversation with that ID exists, create a new conversation.
+     * If the owner has no conversation with that ID, a new conversation is created.
      *
-     * @param id the unique identifier of the conversation
+     * @param id the identifier of the conversation; a blank ID gives a new conversation that is not stored
+     * @param owner the owner of the conversation, or null for a conversation without an owner
      * @return the conversation
-     * @throws IllegalArgumentException if the non-blank <code>id</code> does not match {@link #CONVERSATION_ID_REGEX},
-     *             e.g. because it is longer than {@link #MAX_CONVERSATION_ID_LENGTH}
+     * @throws IllegalArgumentException if the non-blank <code>id</code> does not match {@link #CONVERSATION_ID_REGEX}
+     * @since 5.3.1
      */
-    default Conversation getConversation(String id) {
-        return Objects.requireNonNull(getConversation(id, true));
+    default Conversation getConversation(String id, @Nullable ConversationOwner owner) {
+        return Objects.requireNonNull(getConversation(id, owner, true));
     }
 
     /**
-     * Gets a conversation by its unique ID.
+     * Gets the conversation of an owner by its ID.
      *
-     * @param id the unique identifier of the conversation
-     * @param createIfMissing whether to create a conversation with the provided <code>id</code> if none exists
-     * @return the conversation
+     * @param id the identifier of the conversation; a blank ID gives a new conversation that is not stored
+     * @param owner the owner of the conversation, or null for a conversation without an owner
+     * @param createIfMissing whether to create a conversation for the owner with the provided <code>id</code> if none
+     *            exists
+     * @return the conversation, or null if none exists and <code>createIfMissing</code> is <code>false</code>
      * @throws IllegalArgumentException if <code>createIfMissing</code> is <code>true</code> and the non-blank
-     *             <code>id</code> does not match {@link #CONVERSATION_ID_REGEX}, e.g. because it is longer than
-     *             {@link #MAX_CONVERSATION_ID_LENGTH}
+     *             <code>id</code> does not match {@link #CONVERSATION_ID_REGEX}
+     * @since 5.3.1
      */
     @Nullable
-    Conversation getConversation(String id, boolean createIfMissing);
+    Conversation getConversation(String id, @Nullable ConversationOwner owner, boolean createIfMissing);
 
     /**
-     * Explicitly removes a conversation storage.
+     * Removes the conversation of an owner.
      *
-     * @param id the conversation identifier
+     * @param id the identifier of the conversation
+     * @param owner the owner of the conversation, or null for a conversation without an owner
+     * @return true if the conversation existed and was removed
+     * @since 5.3.1
      */
-    void removeConversation(String id);
+    boolean removeConversation(String id, @Nullable ConversationOwner owner);
 
     /**
-     * Returns all currently active or stored conversations.
+     * Returns all currently active or stored conversations of every owner, see {@link Conversation#getOwner()}.
      *
      * @return a collection of all conversations
      */

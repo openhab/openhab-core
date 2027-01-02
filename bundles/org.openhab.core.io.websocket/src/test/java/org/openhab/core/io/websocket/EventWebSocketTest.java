@@ -98,7 +98,7 @@ public class EventWebSocketTest {
     @BeforeEach
     public void setup() throws ItemNotFoundException {
         itemEventUtility = new ItemEventUtility(gson, itemRegistry);
-        eventWebSocket = new EventWebSocket(gson, servlet, itemEventUtility, eventPublisher, false);
+        eventWebSocket = new EventWebSocket(gson, servlet, itemEventUtility, eventPublisher, false, null);
 
         when(session.getRemoteSocketAddress()).thenReturn(new InetSocketAddress(47115));
 
@@ -589,7 +589,7 @@ public class EventWebSocketTest {
     }
 
     private EventWebSocket openWebSocket(boolean admin) {
-        EventWebSocket webSocket = new EventWebSocket(gson, servlet, itemEventUtility, eventPublisher, admin);
+        EventWebSocket webSocket = new EventWebSocket(gson, servlet, itemEventUtility, eventPublisher, admin, null);
         webSocket.onOpen(session);
         return webSocket;
     }

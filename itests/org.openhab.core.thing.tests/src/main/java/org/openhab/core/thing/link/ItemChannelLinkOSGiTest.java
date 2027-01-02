@@ -27,6 +27,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.common.registry.AbstractRegistry;
 import org.openhab.core.items.ManagedItemProvider;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.items.ColorItem;
@@ -77,7 +78,7 @@ public class ItemChannelLinkOSGiTest extends JavaOSGiTest {
         itemChannelLinkRegistry = getService(ItemChannelLinkRegistry.class);
         // the registry is reactivated with the managed provider of the new storage service and starts tracking its
         // providers asynchronously, links added before that has completed can get lost
-        itemChannelLinkRegistry.waitForCompletedAsyncActivationTasks();
+        ((AbstractRegistry<?, ?, ?>) itemChannelLinkRegistry).waitForCompletedAsyncActivationTasks();
         managedItemChannelLinkProvider = getService(ManagedItemChannelLinkProvider.class);
         assertNotNull(managedItemChannelLinkProvider);
     }

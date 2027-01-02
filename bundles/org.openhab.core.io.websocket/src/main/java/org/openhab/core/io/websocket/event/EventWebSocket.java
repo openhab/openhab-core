@@ -63,6 +63,7 @@ public class EventWebSocket implements Callback {
     private final EventPublisher eventPublisher;
     private final ItemEventUtility itemEventUtility;
     private final boolean admin;
+    private final @Nullable String userName;
 
     // All access must be guarded by "this"
     private @Nullable Session session;
@@ -83,12 +84,13 @@ public class EventWebSocket implements Callback {
     private @Nullable EventFilter topicExcludeFilter = null;
 
     public EventWebSocket(Gson gson, EventWebSocketAdapter wsAdapter, ItemEventUtility itemEventUtility,
-            EventPublisher eventPublisher, boolean admin) {
+            EventPublisher eventPublisher, boolean admin, @Nullable String userName) {
         this.wsAdapter = wsAdapter;
         this.gson = gson;
         this.itemEventUtility = itemEventUtility;
         this.eventPublisher = eventPublisher;
         this.admin = admin;
+        this.userName = userName;
     }
 
     @OnWebSocketClose
@@ -287,7 +289,7 @@ public class EventWebSocket implements Callback {
             logger.warn("Could not determine session for event '{}'", event);
             return;
         }
-        if (!EventStreamAccess.mayReceive(event.getType(), admin)) {
+        if (!EventStreamAccess.mayReceive(event, admin, userName)) {
             return;
         }
         String source = event.getSource();

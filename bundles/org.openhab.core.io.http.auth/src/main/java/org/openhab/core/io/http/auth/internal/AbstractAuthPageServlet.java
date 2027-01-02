@@ -18,19 +18,17 @@ import java.io.Serial;
 import java.io.UncheckedIOException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.Map;
 import java.util.ResourceBundle;
 import java.util.ResourceBundle.Control;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
+import org.openhab.core.auth.LoginLimiter;
+import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.auth.UsernamePasswordCredentials;
@@ -47,6 +45,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * Abstract class for servlets to perform sensible operations requiring user authentication.
  *
  * @author Yannick Schaus - initial contribution
+ * @author Dan Cunningham - Failed logins limited per client and user name
  *
  */
 @NonNullByDefault
@@ -62,18 +61,19 @@ public abstract class AbstractAuthPageServlet extends HttpServlet {
     protected UserRegistry userRegistry;
     protected AuthenticationProvider authProvider;
     protected LocaleProvider localeProvider;
-    protected @Nullable Instant lastAuthenticationFailure;
-    protected int authenticationFailureCount = 0;
+    private final LoginLimiter loginLimiter;
 
-    protected Map<String, Instant> csrfTokens = new ConcurrentHashMap<>();
+    protected CsrfTokens csrfTokens = new CsrfTokens();
 
     protected String pageTemplate;
 
     protected AbstractAuthPageServlet(BundleContext bundleContext, @Reference UserRegistry userRegistry,
-            @Reference AuthenticationProvider authProvider, @Reference LocaleProvider localeProvider) {
+            @Reference AuthenticationProvider authProvider, @Reference LocaleProvider localeProvider,
+            @Reference LoginLimiter loginLimiter) {
         this.userRegistry = userRegistry;
         this.authProvider = authProvider;
         this.localeProvider = localeProvider;
+        this.loginLimiter = loginLimiter;
 
         pageTemplate = "";
         URL resource = bundleContext.getBundle().getResource("pages/authorize.html");
@@ -108,32 +108,11 @@ public abstract class AbstractAuthPageServlet extends HttpServlet {
 
     protected abstract String getFormFields(Map<String, String[]> params);
 
-    protected String addCsrfToken() {
-        String csrfToken = UUID.randomUUID().toString().replace("-", "");
-        csrfTokens.put(csrfToken, Instant.now());
-        // remove old tokens (created earlier than 10 minutes ago) - this gives users a 10-minute window to sign in
-        csrfTokens.entrySet().removeIf(e -> e.getValue().isBefore(Instant.now().minus(Duration.ofMinutes(10))));
-        return csrfToken;
-    }
-
-    protected void removeCsrfToken(String csrfToken) {
-        csrfTokens.remove(csrfToken);
-    }
-
-    protected User login(String username, String password) throws AuthenticationException {
-        // Enforce a dynamic cooldown period after a failed authentication attempt: the number of
-        // consecutive failures in seconds
-        if (lastAuthenticationFailure != null && lastAuthenticationFailure
-                .isAfter(Instant.now().minus(Duration.ofSeconds(authenticationFailureCount)))) {
-            throw new AuthenticationException("Too many consecutive login attempts");
-        }
-
-        // Authenticate the user with the supplied credentials
+    protected User login(String clientAddress, String username, String password) throws AuthenticationException {
         UsernamePasswordCredentials credentials = new UsernamePasswordCredentials(username, password);
-        Authentication auth = authProvider.authenticate(credentials);
+        Authentication auth = loginLimiter.check(clientAddress, username, password,
+                () -> authProvider.authenticate(credentials));
         logger.debug("Login successful: {}", auth.getUsername());
-        lastAuthenticationFailure = null;
-        authenticationFailureCount = 0;
         User user = userRegistry.get(auth.getUsername());
         if (user == null) {
             throw new AuthenticationException("User not found");
@@ -143,8 +122,6 @@ public abstract class AbstractAuthPageServlet extends HttpServlet {
 
     protected void processFailedLogin(HttpServletResponse resp, String remoteAddr, Map<String, String[]> params,
             @Nullable String message) throws IOException {
-        lastAuthenticationFailure = Instant.now();
-        authenticationFailureCount += 1;
         resp.setContentType("text/html;charset=UTF-8");
         logger.warn("Authentication failed from {}: {}", remoteAddr, message);
         resp.getWriter().append(getPageBody(params, getFailedLoginMessage(params), false));
@@ -159,5 +136,13 @@ public abstract class AbstractAuthPageServlet extends HttpServlet {
         ResourceBundle rb = ResourceBundle.getBundle(MESSAGES_BUNDLE_NAME, localeProvider.getLocale(),
                 Control.getNoFallbackControl(Control.FORMAT_PROPERTIES));
         return rb.getString(messageKey);
+    }
+
+    /**
+     * Returns the stored password hash of a user. Read before the password is checked, it lets the registry refuse to
+     * store what the check allows if the password was changed, or the user removed, in the meantime.
+     */
+    protected @Nullable String storedPasswordHash(String username) {
+        return userRegistry.get(username) instanceof ManagedUser user ? user.getPasswordHash() : null;
     }
 }

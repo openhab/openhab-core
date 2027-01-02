@@ -20,6 +20,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.auth.AuthenticatedUser;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
+import org.openhab.core.auth.LoginLimiter;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.i18n.LocaleProvider;
@@ -56,8 +57,9 @@ public class CreateAPITokenPageServlet extends AbstractAuthPageServlet {
 
     @Activate
     public CreateAPITokenPageServlet(BundleContext bundleContext, @Reference UserRegistry userRegistry,
-            @Reference AuthenticationProvider authProvider, @Reference LocaleProvider localeProvider) {
-        super(bundleContext, userRegistry, authProvider, localeProvider);
+            @Reference AuthenticationProvider authProvider, @Reference LocaleProvider localeProvider,
+            @Reference LoginLimiter loginLimiter) {
+        super(bundleContext, userRegistry, authProvider, localeProvider, loginLimiter);
     }
 
     @Override
@@ -92,18 +94,18 @@ public class CreateAPITokenPageServlet extends AbstractAuthPageServlet {
             if (!params.containsKey("token_name")) {
                 throw new AuthenticationException("no token name");
             }
-            if (!params.containsKey("csrf_token") || !csrfTokens.containsKey(params.get("csrf_token")[0])) {
+            if (!params.containsKey("csrf_token") || !csrfTokens.use(params.get("csrf_token")[0])) {
                 throw new AuthenticationException("CSRF check failed");
             }
 
-            removeCsrfToken(params.get("csrf_token")[0]);
-
             String username = params.get("username")[0];
             String password = params.get("password")[0];
+            String checkedPasswordHash = storedPasswordHash(username);
             String tokenName = params.get("token_name")[0];
-            String tokenScope = params.get("token_scope")[0];
+            // scopes are not supported yet, the form always sends an empty one
+            String tokenScope = params.containsKey("token_scope") ? params.get("token_scope")[0] : "";
 
-            User user = login(username, password);
+            User user = login(req.getRemoteAddr(), username, password);
             String newApiToken;
 
             if (user instanceof AuthenticatedUser authenticatedUser) {
@@ -124,7 +126,7 @@ public class CreateAPITokenPageServlet extends AbstractAuthPageServlet {
                     return;
                 }
                 try {
-                    newApiToken = userRegistry.addUserApiToken(user, tokenName, tokenScope);
+                    newApiToken = userRegistry.addUserApiToken(user, tokenName, tokenScope, checkedPasswordHash);
                 } catch (IllegalArgumentException e) {
                     logger.debug("API token for user {} refused: {}", username, e.getMessage());
                     resp.setContentType("text/html;charset=UTF-8");
@@ -183,7 +185,7 @@ public class CreateAPITokenPageServlet extends AbstractAuthPageServlet {
     @Override
     protected String getFormFields(Map<String, String[]> params) {
         String hiddenFormFields = "";
-        String csrfToken = addCsrfToken();
+        String csrfToken = csrfTokens.create();
         hiddenFormFields += "<input type=\"hidden\" name=\"csrf_token\" value=\"" + csrfToken + "\">";
 
         return hiddenFormFields;

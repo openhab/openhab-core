@@ -13,9 +13,13 @@
 package org.openhab.core.io.rest.core.item;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -28,10 +32,16 @@ import org.openhab.core.items.GroupItem;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.StringItem;
+import org.openhab.core.library.types.StringType;
 import org.openhab.core.service.StateDescriptionService;
 import org.openhab.core.test.java.JavaTest;
+import org.openhab.core.transform.TransformationException;
+import org.openhab.core.transform.TransformationHelper;
+import org.openhab.core.transform.TransformationService;
 import org.openhab.core.types.StateDescription;
 import org.openhab.core.types.StateDescriptionFragmentBuilder;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.ServiceReference;
 
 /**
  * @author Kai Kreuzer - Initial contribution
@@ -131,6 +141,38 @@ public class EnrichedItemDTOMapperTest extends JavaTest {
 
         dto = (EnrichedGroupItemDTO) EnrichedItemDTOMapper.map(group, true, null, null, null, null, true);
         assertThat(getPattern(dto.members[0]), is(INLINE_SCRIPT_PATTERN));
+    }
+
+    @Test
+    public void testTransformedStateIsLeftOutWhenItsFormatExceedsTheLimits() throws TransformationException {
+        BundleContext bundleContext = mock(BundleContext.class);
+        TransformationService transformationService = mock(TransformationService.class);
+        when(transformationService.transform(anyString(), anyString()))
+                .thenAnswer(invocation -> "mapped " + invocation.getArgument(1));
+        @SuppressWarnings("unchecked")
+        ServiceReference<TransformationService> serviceReference = mock(ServiceReference.class);
+        when(serviceReference.getProperty(TransformationService.SERVICE_PROPERTY_NAME)).thenReturn("MAP");
+        when(bundleContext.getService(serviceReference)).thenReturn(transformationService);
+        TransformationHelper transformationHelper = new TransformationHelper(bundleContext);
+        transformationHelper.setTransformationService(serviceReference);
+        try {
+            StringItem item = createItem("parcel", "MAP(x.map):%3s");
+            item.setState(new StringType("x"));
+            assertThat(EnrichedItemDTOMapper.map(item, false, null, null, null, null).transformedState,
+                    is("mapped   x"));
+
+            StringItem itemWithHugeWidth = createItem("parcel2", "MAP(x.map):%101s");
+            itemWithHugeWidth.setState(new StringType("x"));
+            assertThat(EnrichedItemDTOMapper.map(itemWithHugeWidth, false, null, null, null, null).transformedState,
+                    is(nullValue()));
+
+            verify(transformationService).transform("x.map", "  x");
+            verifyNoMoreInteractions(transformationService);
+            assertLogMessage(EnrichedItemDTOMapper.class, LogLevel.WARN,
+                    "Not transforming the state of item 'parcel2': its format pattern is longer or uses more conversions or a larger width or precision than supported");
+        } finally {
+            transformationHelper.deactivate();
+        }
     }
 
     private static StringItem createItem(String name, String pattern) {

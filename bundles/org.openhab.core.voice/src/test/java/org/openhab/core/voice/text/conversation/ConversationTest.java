@@ -15,6 +15,7 @@ package org.openhab.core.voice.text.conversation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Clock;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,7 +34,7 @@ import org.junit.jupiter.api.Test;
 public class ConversationTest {
     @Test
     public void addMessageRespectsHistoryLimit() throws ConversationException {
-        Conversation conversation = new Conversation("conversation");
+        Conversation conversation = new Conversation("conversation", null, Clock.systemUTC());
         conversation.setMaxMessages(5);
 
         conversation.addMessage(ConversationRole.USER, "1");
@@ -51,7 +52,7 @@ public class ConversationTest {
 
     @Test
     public void concurrentAddsWithSamePreviousMessageIdAllowOnlyOneAppend() throws Exception {
-        Conversation conversation = new Conversation("conversation");
+        Conversation conversation = new Conversation("conversation", null, Clock.systemUTC());
         int previousMessageId = conversation.addMessage(ConversationRole.USER, "question");
         int attempts = 20;
         CountDownLatch ready = new CountDownLatch(attempts);

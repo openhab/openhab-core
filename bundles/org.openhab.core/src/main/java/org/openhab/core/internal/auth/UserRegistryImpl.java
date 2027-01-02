@@ -19,11 +19,16 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import javax.crypto.SecretKeyFactory;
@@ -36,6 +41,7 @@ import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.Credentials;
 import org.openhab.core.auth.ManagedUser;
+import org.openhab.core.auth.PendingToken;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserApiToken;
 import org.openhab.core.auth.UserApiTokenCredentials;
@@ -61,6 +67,7 @@ import org.slf4j.LoggerFactory;
  *
  * @author Yannick Schaus - initial contribution
  * @author Dan Cunningham - Limit sessions and API tokens, expire idle sessions, remember that accounts have existed
+ * @author Dan Cunningham - Change each user's record under a lock of that user
  */
 @NonNullByDefault
 @Component(service = UserRegistry.class, immediate = true)
@@ -89,7 +96,9 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
             .comparing(UserSession::getLastUsedTime);
 
     private final @Nullable Storage<String> stateStorage;
-    private final Object userRecordLock = new Object();
+    // Every change to a user's record, and removing the user, holds the lock of that user name. The names come from
+    // existing users and from administrators removing users, so this stays small.
+    private final Map<String, Object> userLocks = new ConcurrentHashMap<>();
 
     @Activate
     public UserRegistryImpl(BundleContext context, Map<String, Object> properties,
@@ -175,7 +184,7 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
             if (user instanceof AuthenticatedUser authenticatedUser) {
                 // A broken stored user must not stop the registry from starting, since every sign-in needs it.
                 try {
-                    synchronized (userRecordLock) {
+                    synchronized (lockFor(user.getName())) {
                         List<UserSession> sessions = authenticatedUser.getSessions();
                         List<UserApiToken> apiTokens = authenticatedUser.getApiTokens();
                         int sessionsBefore = sessions.size();
@@ -244,6 +253,13 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
         return user;
     }
 
+    @Override
+    public @Nullable User remove(String username) {
+        synchronized (lockFor(username)) {
+            return super.remove(username);
+        }
+    }
+
     private Optional<String> generateSalt(final int length) {
         if (length < 1) {
             logger.error("error in generateSalt: length must be > 0");
@@ -256,7 +272,7 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
         return Optional.of(Base64.getEncoder().encodeToString(salt));
     }
 
-    private Optional<String> hash(String password, String salt, int iterations) {
+    Optional<String> hash(String password, String salt, int iterations) {
         char[] chars = password.toCharArray();
         byte[] bytes = salt.getBytes();
 
@@ -328,54 +344,175 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
             throw new IllegalArgumentException("User is not managed: " + user.getName());
         }
 
-        ManagedUser managedUser = (ManagedUser) user;
         String passwordSalt = generateSalt(KEY_LENGTH / 8).get();
         String passwordHash = hash(newPassword, passwordSalt, PASSWORD_ITERATIONS).get();
-        managedUser.setPasswordSalt(passwordSalt);
-        managedUser.setPasswordHash(passwordHash);
-        update(user);
+        if (!changeUser(user, current -> {
+            if (!(current instanceof ManagedUser managedUser)) {
+                return false;
+            }
+            setPassword(managedUser, passwordSalt, passwordHash);
+            return true;
+        })) {
+            throw new IllegalArgumentException("User not found: " + user.getName());
+        }
+    }
+
+    @Override
+    public void changePassword(User user, String currentPassword, String newPassword) throws AuthenticationException {
+        String checkedSalt;
+        String checkedHash;
+        synchronized (lockFor(user.getName())) {
+            if (!(get(user.getName()) instanceof ManagedUser managedUser)) {
+                throw new AuthenticationException("User not found: " + user.getName());
+            }
+            checkedSalt = managedUser.getPasswordSalt();
+            checkedHash = managedUser.getPasswordHash();
+        }
+        if (!hash(currentPassword, checkedSalt, PASSWORD_ITERATIONS).get().equals(checkedHash)) {
+            throw new AuthenticationException("Wrong password for user " + user.getName());
+        }
+
+        String passwordSalt = generateSalt(KEY_LENGTH / 8).get();
+        String passwordHash = hash(newPassword, passwordSalt, PASSWORD_ITERATIONS).get();
+        // Hashing takes a while, and the checked password only allows this change if it is still the stored one.
+        if (!changeUser(user, current -> {
+            if (!(current instanceof ManagedUser managedUser) || !checkedHash.equals(managedUser.getPasswordHash())) {
+                return false;
+            }
+            setPassword(managedUser, passwordSalt, passwordHash);
+            return true;
+        })) {
+            throw new AuthenticationException(
+                    "The password of user " + user.getName() + " was changed, or the user removed, in the meantime");
+        }
+    }
+
+    // A password change is how an account is taken back, so what was obtained with the old password ends too.
+    private static void setPassword(ManagedUser user, String passwordSalt, String passwordHash) {
+        user.setPasswordSalt(passwordSalt);
+        user.setPasswordHash(passwordHash);
+        user.getSessions().clear();
+        user.setPendingToken(null);
+    }
+
+    @Override
+    public boolean setPendingToken(User user, PendingToken pendingToken, @Nullable String checkedPasswordHash) {
+        if (!(user instanceof AuthenticatedUser)) {
+            throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
+        }
+
+        return changeUser(user, current -> {
+            if (!Objects.equals(passwordHash(current), checkedPasswordHash)) {
+                return false;
+            }
+            current.setPendingToken(pendingToken);
+            return true;
+        });
+    }
+
+    @Override
+    public boolean exchangePendingToken(User user, String authorizationCode, UserSession session) {
+        if (!(user instanceof AuthenticatedUser)) {
+            throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
+        }
+
+        Instant now = Instant.now();
+        return changeUser(user, current -> {
+            PendingToken pendingToken = current.getPendingToken();
+            if (pendingToken == null || !pendingToken.getAuthorizationCode().equals(authorizationCode)
+                    || pendingToken.isExpired(now)) {
+                return false;
+            }
+            current.setPendingToken(null);
+            pruneSessions(current.getSessions(), now, MAX_SESSIONS - 1);
+            current.getSessions().add(session);
+            return true;
+        });
     }
 
     @Override
     public void addUserSession(User user, UserSession session) {
-        if (!(user instanceof AuthenticatedUser authenticatedUser)) {
+        if (!(user instanceof AuthenticatedUser)) {
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
         }
 
-        synchronized (userRecordLock) {
-            pruneSessions(authenticatedUser.getSessions(), Instant.now(), MAX_SESSIONS - 1);
-            authenticatedUser.getSessions().add(session);
-            update(user);
+        if (!changeUser(user, current -> {
+            pruneSessions(current.getSessions(), Instant.now(), MAX_SESSIONS - 1);
+            current.getSessions().add(session);
+            return true;
+        })) {
+            throw new IllegalArgumentException("User not found: " + user.getName());
         }
+    }
+
+    @Override
+    public boolean refreshUserSession(User user, UserSession session) {
+        if (!(user instanceof AuthenticatedUser)) {
+            throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
+        }
+
+        Instant now = Instant.now();
+        return changeUser(user, current -> {
+            Optional<UserSession> currentSession = current.getSessions().stream().filter(s -> isSameSession(s, session))
+                    .findAny();
+            if (currentSession.isEmpty() || currentSession.get().isExpired(now)) {
+                return false;
+            }
+            currentSession.get().setLastRefreshTime(Date.from(now));
+            return true;
+        });
     }
 
     @Override
     public void removeUserSession(User user, UserSession session) {
-        if (!(user instanceof AuthenticatedUser authenticatedUser)) {
+        if (!(user instanceof AuthenticatedUser)) {
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
         }
 
-        synchronized (userRecordLock) {
-            authenticatedUser.getSessions().remove(session);
-            update(user);
-        }
+        changeUser(user, current -> current.getSessions().removeIf(s -> isSameSession(s, session)));
     }
 
     @Override
     public void clearSessions(User user) {
-        if (!(user instanceof AuthenticatedUser authenticatedUser)) {
+        if (!(user instanceof AuthenticatedUser)) {
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
         }
 
-        synchronized (userRecordLock) {
-            authenticatedUser.getSessions().clear();
-            update(user);
-        }
+        changeUser(user, current -> {
+            current.getSessions().clear();
+            current.setPendingToken(null);
+            return true;
+        });
     }
 
     @Override
     public String addUserApiToken(User user, String name, String scope) {
-        if (!(user instanceof AuthenticatedUser authenticatedUser)) {
+        String token = addApiToken(user, name, scope, current -> true);
+        if (token == null) {
+            throw new IllegalArgumentException("User not found: " + user.getName());
+        }
+        return token;
+    }
+
+    @Override
+    public String addUserApiToken(User user, String name, String scope, @Nullable String checkedPasswordHash)
+            throws AuthenticationException {
+        String token = addApiToken(user, name, scope,
+                current -> Objects.equals(passwordHash(current), checkedPasswordHash));
+        if (token == null) {
+            throw new AuthenticationException(
+                    "The password of user " + user.getName() + " was changed, or the user removed, in the meantime");
+        }
+        return token;
+    }
+
+    /**
+     * Adds an API token, if the user still exists and the current record is allowed to get it.
+     *
+     * @return the new API token, or null if it was not added
+     */
+    private @Nullable String addApiToken(User user, String name, String scope, Predicate<AuthenticatedUser> allowed) {
+        if (!(user instanceof AuthenticatedUser)) {
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
         }
         if (name.length() > MAX_API_TOKEN_NAME_LENGTH) {
@@ -399,43 +536,94 @@ public class UserRegistryImpl extends AbstractRegistry<User, String, UserProvide
 
         UserApiToken userApiToken = new UserApiToken(name, tokenHash + ":" + tokenSalt, scope);
 
-        synchronized (userRecordLock) {
-            if (authenticatedUser.getApiTokens().size() >= MAX_API_TOKENS) {
+        return changeUser(user, current -> {
+            if (!allowed.test(current)) {
+                return false;
+            }
+            if (current.getApiTokens().size() >= MAX_API_TOKENS) {
                 throw new IllegalArgumentException(
                         "Too many API tokens, at most " + MAX_API_TOKENS + " per user, remove unused ones first");
             }
-            authenticatedUser.getApiTokens().add(userApiToken);
-            update(user);
-        }
+            current.getApiTokens().add(userApiToken);
+            return true;
+        }) ? token : null;
+    }
 
-        return token;
+    private static @Nullable String passwordHash(AuthenticatedUser user) {
+        return user instanceof ManagedUser managedUser ? managedUser.getPasswordHash() : null;
     }
 
     @Override
     public void removeUserApiToken(User user, UserApiToken userApiToken) {
-        if (!(user instanceof AuthenticatedUser authenticatedUser)) {
+        if (!(user instanceof AuthenticatedUser)) {
             throw new IllegalArgumentException("User authentication is not managed by openHAB: " + user.getName());
         }
 
-        synchronized (userRecordLock) {
-            authenticatedUser.getApiTokens().remove(userApiToken);
-            update(user);
+        changeUser(user, current -> current.getApiTokens()
+                .removeIf(apiToken -> Objects.equals(apiToken.getName(), userApiToken.getName())));
+    }
+
+    // The given session can be a copy of the stored one, so it is compared by its ID.
+    private static boolean isSameSession(UserSession session, UserSession other) {
+        return Objects.equals(session.getSessionId(), other.getSessionId());
+    }
+
+    /**
+     * Updates the record of a user, if the given element is the registry's current record of that user. An older copy,
+     * for example one read before the user was removed, or removed and added again, is not stored.
+     */
+    @Override
+    @SuppressWarnings("PMD.CompareObjectsWithEquals")
+    public @Nullable User update(User element) {
+        synchronized (lockFor(element.getName())) {
+            if (get(element.getName()) != element) {
+                logger.debug("Not updating user {}, as the given record is no longer the current one",
+                        element.getName());
+                return null;
+            }
+            return store(element);
         }
     }
 
-    @Override
-    public @Nullable User update(User element) {
-        synchronized (userRecordLock) {
-            String key = element.getName();
-            Provider<User> provider = getProvider(key);
-            // If the provider of this element is a ManagedProvider,
-            // invoke the update method of that provider instead of the default one
-            // This allows for registering additional ManagedProviders, e.g., for providing LDAP users
-            if (provider instanceof ManagedProvider<User, ?> managedProvider) {
-                return managedProvider.update(element);
+    /**
+     * Changes the record of a user and stores it, holding that user's lock. The change is made to the registry's
+     * current record of the user, not to the given object, which can be an older copy. Before the change, its session
+     * and API token lists are replaced by copy-on-write copies, so a thread that reads them without the lock gets
+     * either an old list, which no longer changes, or a copy-on-write list, which it can go through while it changes.
+     *
+     * @param change changes the record and returns true, or returns false to leave it as it is
+     * @return true if the user exists and the change was made and stored
+     */
+    private boolean changeUser(User user, Predicate<AuthenticatedUser> change) {
+        synchronized (lockFor(user.getName())) {
+            if (!(get(user.getName()) instanceof AuthenticatedUser current)) {
+                return false;
             }
-            return super.update(element);
+            if (current instanceof ManagedUser managedUser) {
+                managedUser.setSessions(new CopyOnWriteArrayList<>(managedUser.getSessions()));
+                managedUser.setApiTokens(new CopyOnWriteArrayList<>(managedUser.getApiTokens()));
+            }
+            if (!change.test(current)) {
+                return false;
+            }
+            store(current);
+            return true;
         }
+    }
+
+    private @Nullable User store(User element) {
+        Provider<User> provider = getProvider(element.getName());
+        // If the provider of this element is a ManagedProvider,
+        // invoke the update method of that provider instead of the default one
+        // This allows for registering additional ManagedProviders, e.g., for providing LDAP users
+        if (provider instanceof ManagedProvider<User, ?> managedProvider) {
+            return managedProvider.update(element);
+        }
+        return super.update(element);
+    }
+
+    private Object lockFor(String username) {
+        return Objects.requireNonNull(userLocks.computeIfAbsent(username, name -> new Object()));
     }
 
     @Override

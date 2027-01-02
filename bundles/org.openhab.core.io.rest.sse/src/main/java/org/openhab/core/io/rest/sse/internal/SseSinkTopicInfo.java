@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.function.Predicate;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.events.Event;
 import org.openhab.core.io.rest.EventStreamAccess;
 import org.openhab.core.io.rest.sse.internal.util.SseUtil;
 
@@ -29,17 +31,19 @@ public class SseSinkTopicInfo {
 
     private final List<String> topicFilters;
     private final boolean admin;
+    private final @Nullable String userName;
 
-    public SseSinkTopicInfo(String topicFilter, boolean admin) {
+    public SseSinkTopicInfo(String topicFilter, boolean admin, @Nullable String userName) {
         this.topicFilters = SseUtil.splitTopicFilter(topicFilter);
         this.admin = admin;
+        this.userName = userName;
     }
 
     public static Predicate<SseSinkTopicInfo> matchesTopic(final String topic) {
         return info -> info.topicFilters.stream().anyMatch(filter -> SseUtil.matchesTopicFilter(filter, topic));
     }
 
-    public static Predicate<SseSinkTopicInfo> mayReceive(final String eventType) {
-        return info -> EventStreamAccess.mayReceive(eventType, info.admin);
+    public static Predicate<SseSinkTopicInfo> mayReceive(final Event event) {
+        return info -> EventStreamAccess.mayReceive(event, info.admin, info.userName);
     }
 }

@@ -17,7 +17,6 @@ import java.net.URISyntaxException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.Date;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -79,6 +78,7 @@ import jakarta.ws.rs.core.SecurityContext;
  * @author Wouter Born - Migrated to OpenAPI annotations
  * @author Yannick Schaus - Add API token operations
  * @author Dan Cunningham - Add sessions through the user registry, refuse expired sessions
+ * @author Dan Cunningham - Refuse expired authorization codes and use them only once
  */
 @Component(service = { RESTResource.class, TokenResource.class })
 @JakartarsResource
@@ -321,6 +321,10 @@ public class TokenResource implements RESTResource {
         if (pendingToken == null) {
             throw new TokenEndpointException(ErrorType.INVALID_GRANT);
         }
+        if (pendingToken.isExpired(Instant.now())) {
+            logger.warn("The authorization code of user '{}' has expired", user.getName());
+            throw new TokenEndpointException(ErrorType.INVALID_GRANT);
+        }
         if (!pendingToken.getClientId().equals(clientId)) {
             logger.warn("client_id '{}' doesn't match pending token information '{}'", clientId,
                     pendingToken.getClientId());
@@ -388,8 +392,12 @@ public class TokenResource implements RESTResource {
             }
         }
 
-        authenticatedUser.setPendingToken(null);
-        userRegistry.addUserSession(authenticatedUser, newSession);
+        // The code may have been used, replaced or cancelled since it was read, for example by a request sent at once.
+        if (!userRegistry.exchangePendingToken(authenticatedUser, code, newSession)) {
+            logger.warn("The authorization code of user '{}' was used, replaced or cancelled in the meantime",
+                    user.getName());
+            throw new TokenEndpointException(ErrorType.INVALID_GRANT);
+        }
 
         return response.build();
     }
@@ -446,6 +454,12 @@ public class TokenResource implements RESTResource {
                     refreshTokenAuthenticatedUser.getName(), clientId, sessionClientId);
             throw new TokenEndpointException(ErrorType.INVALID_GRANT);
         }
+        // The session may have been removed since it was looked up, by signing out or removing the user.
+        if (!userRegistry.refreshUserSession(refreshTokenAuthenticatedUser, session)) {
+            logger.warn("Not refreshing token for session {} of user {}, the session no longer exists",
+                    session.getSessionId(), refreshTokenAuthenticatedUser.getName());
+            throw new TokenEndpointException(ErrorType.INVALID_GRANT);
+        }
 
         // issue a new access token
         String refreshedAccessToken = jwtHelper.getJwtAccessToken(refreshTokenAuthenticatedUser, sessionClientId,
@@ -456,10 +470,6 @@ public class TokenResource implements RESTResource {
 
         ResponseBuilder refreshResponse = Response.ok(new TokenResponseDTO(refreshedAccessToken, "bearer",
                 TOKEN_LIFETIME * 60, refreshToken, session.getScope(), refreshTokenAuthenticatedUser));
-
-        // update the last refresh time of the session in the user's profile
-        session.setLastRefreshTime(new Date());
-        userRegistry.update(refreshTokenAuthenticatedUser);
 
         return refreshResponse.build();
     }

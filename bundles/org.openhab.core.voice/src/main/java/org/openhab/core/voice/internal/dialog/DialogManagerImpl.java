@@ -76,7 +76,7 @@ import org.slf4j.LoggerFactory;
  */
 @Component(service = DialogManager.class, configurationPid = VoiceConfigurationConstants.CONFIGURATION_PID)
 @NonNullByDefault
-public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogEventListener {
+public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogCoordinator {
 
     private final Logger logger = LoggerFactory.getLogger(DialogManagerImpl.class);
 
@@ -312,7 +312,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
         return new DialogContext.Builder(config.getKeyword(), localeProvider.getLocale()) //
                 .withSink(audioManager.getSink()) //
                 .withSource(audioManager.getSource()) //
-                .withConversation(conversationManager.getConversation("")) //
+                .withConversation(conversationManager.getConversation("", null)) //
                 .withKS(voiceServiceResolver.getKS()) //
                 .withSTT(voiceServiceResolver.getSTT()) //
                 .withTTS(voiceServiceResolver.getTTS()) //
@@ -579,7 +579,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
             }
             try {
                 Conversation conversation = conversationManager
-                        .getConversation(Objects.requireNonNullElse(dr.conversationId, ""));
+                        .getConversation(Objects.requireNonNullElse(dr.conversationId, ""), null);
                 startDialog(getDialogContextBuilder() //
                         .withSink(audioManager.getSink(dr.sinkId)) //
                         .withSource(audioManager.getSource(dr.sourceId)) //

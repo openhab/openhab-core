@@ -26,6 +26,10 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 10
     labels: [ ]
+    groups:
+      plexus-compiler:
+        patterns:
+          - "org.codehaus.plexus:plexus-compiler-*"
     registries: "*"
     allow:
       - dependency-name: "*"

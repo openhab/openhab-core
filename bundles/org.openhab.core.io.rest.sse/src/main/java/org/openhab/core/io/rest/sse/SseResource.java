@@ -15,6 +15,7 @@ package org.openhab.core.io.rest.sse;
 import static org.openhab.core.io.rest.sse.internal.SseSinkItemInfo.*;
 import static org.openhab.core.io.rest.sse.internal.SseSinkTopicInfo.*;
 
+import java.security.Principal;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -167,7 +168,7 @@ public class SseResource implements RESTResource, SsePublisher {
 
     @GET
     @Produces(MediaType.SERVER_SENT_EVENTS)
-    @Operation(operationId = "getEvents", summary = "Get events.", description = "Clients without the administrator role only receive Item, web audio, chat conversation and Channel trigger events.", responses = {
+    @Operation(operationId = "getEvents", summary = "Get events.", description = "Clients without the administrator role only receive Item, web audio and Channel trigger events, and the events of their own chat conversations and those of clients without credentials.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "400", description = "Topic is empty or contains invalid characters") })
     public void listen(@Context final SseEventSink sseEventSink, @Context final HttpServletRequest request,
@@ -178,8 +179,9 @@ public class SseResource implements RESTResource, SsePublisher {
             return;
         }
 
-        topicBroadcaster.add(sseEventSink, new SseSinkTopicInfo(eventFilter, securityContext.isUserInRole(Role.ADMIN)),
-                request);
+        Principal principal = securityContext.getUserPrincipal();
+        topicBroadcaster.add(sseEventSink, new SseSinkTopicInfo(eventFilter, securityContext.isUserInRole(Role.ADMIN),
+                principal != null ? principal.getName() : null), request);
 
         addCommonResponseHeaders(response);
 
@@ -192,7 +194,7 @@ public class SseResource implements RESTResource, SsePublisher {
         final EventDTO eventDTO = SseUtil.buildDTO(event);
         final OutboundSseEvent sseEvent = SseUtil.buildEvent(sse.newEventBuilder(), eventDTO);
 
-        topicBroadcaster.sendIf(sseEvent, matchesTopic(eventDTO.topic).and(mayReceive(eventDTO.type)));
+        topicBroadcaster.sendIf(sseEvent, matchesTopic(eventDTO.topic).and(mayReceive(event)));
     }
 
     /**

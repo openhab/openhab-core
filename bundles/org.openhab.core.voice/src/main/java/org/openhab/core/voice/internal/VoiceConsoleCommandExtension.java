@@ -51,6 +51,7 @@ import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
+import org.openhab.core.voice.text.conversation.ConversationOwner;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
@@ -67,6 +68,7 @@ import org.osgi.service.component.annotations.Reference;
  * @author Laurent Garnier - Added sub-commands startdialog and stopdialog
  * @author Miguel Álvarez Díez - Add transcribe command
  * @author Miguel Álvarez Díez - Add conversation command
+ * @author Dan Cunningham - Add conversation owners
  */
 @Component(service = ConsoleCommandExtension.class)
 @NonNullByDefault
@@ -149,9 +151,11 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
                 buildCommandUsage(SUBCMD_LLM_TOOLS, "lists the LLM tools"),
                 buildCommandUsage(SUBCMD_ITEMS + " [--all]",
                         "lists the Items that the voice system has access to, optionally list all Items"),
-                buildCommandUsage(SUBCMD_CONVERSATIONS, "lists all conversations"),
-                buildCommandUsage(SUBCMD_CONVERSATION + " [--uid] <conversationId>", "Displays conversation messages"),
-                buildCommandUsage(SUBCMD_CONVERSATION_REMOVE + " [--message-id <message-id>] <conversationId>",
+                buildCommandUsage(SUBCMD_CONVERSATIONS, "lists all conversations and their owners"),
+                buildCommandUsage(SUBCMD_CONVERSATION + " [--uid] [--owner <owner>] <conversationId>",
+                        "Displays conversation messages; the owner is none (the default, for rules, the console and dialogs), anonymous (clients without credentials) or user:<userName>"),
+                buildCommandUsage(
+                        SUBCMD_CONVERSATION_REMOVE + " [--message-id <message-id>] [--owner <owner>] <conversationId>",
                         "Remove Conversation"));
     }
 
@@ -600,10 +604,13 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
     private void listConversations(Console console) {
         Collection<Conversation> conversations = conversationManager.getConversations();
         if (!conversations.isEmpty()) {
-            conversations.stream().sorted(comparing(Conversation::getId)).forEach(c -> {
-                console.println(String.format("  %s (Messages: %d, Created: %s, Last Updated: %s)", c.getId(),
-                        c.getMessages().size(), c.getCreated(), c.getLastUpdated()));
-            });
+            conversations.stream()
+                    .sorted(comparing(Conversation::getId).thenComparing(c -> ConversationOwner.format(c.getOwner())))
+                    .forEach(c -> {
+                        console.println(String.format("  %s (Owner: %s, Messages: %d, Created: %s, Last Updated: %s)",
+                                c.getId(), ConversationOwner.format(c.getOwner()), c.getMessages().size(),
+                                c.getCreated(), c.getLastUpdated()));
+                    });
         } else {
             console.println("No conversations found.");
         }
@@ -612,6 +619,17 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
     private void printConversationMessages(String[] args, Console console) {
         List<String> argList = new ArrayList<>(Arrays.asList(args));
         boolean uid = argList.remove("--uid");
+        ConversationOwner owner = null;
+        int ownerIndex = argList.indexOf("--owner");
+        if (ownerIndex >= 0) {
+            try {
+                owner = ConversationOwner.parse(ownerIndex + 1 < argList.size() ? argList.get(ownerIndex + 1) : "");
+            } catch (IllegalArgumentException e) {
+                console.println(Objects.requireNonNullElse(e.getMessage(), "Invalid owner"));
+                return;
+            }
+            argList.subList(ownerIndex, ownerIndex + 2).clear();
+        }
         if (argList.isEmpty()) {
             console.println("Missing conversation ID.");
             return;
@@ -622,7 +640,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
             return;
         }
 
-        Conversation conversation = conversationManager.getConversation(conversationId, false);
+        Conversation conversation = conversationManager.getConversation(conversationId, owner, false);
         if (conversation == null) {
             console.println("Conversation not found.");
             return;
@@ -655,11 +673,19 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         }
         @Nullable
         String rawMessageID = parameters.remove("message-id");
+        String rawOwner = parameters.remove("owner");
         if (!parameters.isEmpty()) {
             console.println("Argument " + parameters.keySet().stream().findAny().orElse("") + " is not supported");
             return;
         }
-        Conversation conversation = conversationManager.getConversation(arguments[0], false);
+        ConversationOwner owner;
+        try {
+            owner = rawOwner != null ? ConversationOwner.parse(rawOwner) : null;
+        } catch (IllegalArgumentException e) {
+            console.println(Objects.requireNonNullElse(e.getMessage(), "Invalid owner"));
+            return;
+        }
+        Conversation conversation = conversationManager.getConversation(arguments[0], owner, false);
         if (conversation == null) {
             console.println("Conversation not found.");
             return;
@@ -738,7 +764,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         Conversation conversation;
         try {
             conversation = conversationManager
-                    .getConversation(Objects.requireNonNullElse(parameters.remove("conversation"), ""));
+                    .getConversation(Objects.requireNonNullElse(parameters.remove("conversation"), ""), null);
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException(e.getMessage(), e);
         }

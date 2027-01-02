@@ -19,6 +19,7 @@ import java.util.Map;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
+import org.openhab.core.auth.LoginLimiter;
 import org.openhab.core.auth.ManagedUser;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserRegistry;
@@ -54,8 +55,9 @@ public class ChangePasswordPageServlet extends AbstractAuthPageServlet {
 
     @Activate
     public ChangePasswordPageServlet(BundleContext bundleContext, @Reference UserRegistry userRegistry,
-            @Reference AuthenticationProvider authProvider, @Reference LocaleProvider localeProvider) {
-        super(bundleContext, userRegistry, authProvider, localeProvider);
+            @Reference AuthenticationProvider authProvider, @Reference LocaleProvider localeProvider,
+            @Reference LoginLimiter loginLimiter) {
+        super(bundleContext, userRegistry, authProvider, localeProvider, loginLimiter);
     }
 
     @Override
@@ -90,11 +92,9 @@ public class ChangePasswordPageServlet extends AbstractAuthPageServlet {
             if (!params.containsKey("new_password")) {
                 throw new AuthenticationException("no new password");
             }
-            if (!params.containsKey("csrf_token") || !csrfTokens.containsKey(params.get("csrf_token")[0])) {
+            if (!params.containsKey("csrf_token") || !csrfTokens.use(params.get("csrf_token")[0])) {
                 throw new AuthenticationException("CSRF check failed");
             }
-
-            removeCsrfToken(params.get("csrf_token")[0]);
 
             String username = params.get("username")[0];
             String password = params.get("password")[0];
@@ -107,10 +107,10 @@ public class ChangePasswordPageServlet extends AbstractAuthPageServlet {
                 return;
             }
 
-            User user = login(username, password);
+            User user = login(req.getRemoteAddr(), username, password);
 
             if (user instanceof ManagedUser) {
-                userRegistry.changePassword(user, newPassword);
+                userRegistry.changePassword(user, password, newPassword);
             } else {
                 throw new AuthenticationException("User is not managed");
             }
@@ -155,7 +155,7 @@ public class ChangePasswordPageServlet extends AbstractAuthPageServlet {
     @Override
     protected String getFormFields(Map<String, String[]> params) {
         String hiddenFormFields = "";
-        String csrfToken = addCsrfToken();
+        String csrfToken = csrfTokens.create();
         hiddenFormFields += "<input type=\"hidden\" name=\"csrf_token\" value=\"" + csrfToken + "\">";
 
         return hiddenFormFields;

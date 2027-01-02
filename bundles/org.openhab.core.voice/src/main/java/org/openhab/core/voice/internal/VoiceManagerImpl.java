@@ -239,7 +239,7 @@ public class VoiceManagerImpl implements VoiceManager {
             }
             Conversation conversation;
             try {
-                conversation = conversationManager.getConversation(nullSafeArgs.conversationId());
+                conversation = conversationManager.getConversation(nullSafeArgs.conversationId(), nullSafeArgs.owner());
             } catch (IllegalArgumentException e) {
                 throw new InterpretationException(Objects.requireNonNullElse(e.getMessage(), "Invalid conversation id"),
                         e);

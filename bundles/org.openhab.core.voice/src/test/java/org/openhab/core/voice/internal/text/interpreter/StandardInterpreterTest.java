@@ -28,6 +28,7 @@ import static org.openhab.core.voice.text.interpreter.rulebased.AbstractRuleBase
 import static org.openhab.core.voice.text.interpreter.rulebased.AbstractRuleBasedInterpreter.IS_SILENT_CONFIGURATION;
 import static org.openhab.core.voice.text.interpreter.rulebased.AbstractRuleBasedInterpreter.IS_TEMPLATE_CONFIGURATION;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -194,7 +195,7 @@ public class StandardInterpreterTest {
         lenient().when(itemRegistryMock.get("livingRoom")).thenReturn(livingRoom);
 
         // Match light1 by location context kitchen
-        Conversation conversation1 = new Conversation("c1");
+        Conversation conversation1 = new Conversation("c1", null, Clock.systemUTC());
         conversation1.addMessage(ConversationRole.USER, "turn on light");
         InterpreterContext context1 = new InterpreterContext(conversation1, llmTools, "kitchen", null);
         assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context1));
@@ -202,7 +203,7 @@ public class StandardInterpreterTest {
 
         reset(eventPublisherMock);
         // Match light2 by location context livingRoom
-        Conversation conversation2 = new Conversation("c2");
+        Conversation conversation2 = new Conversation("c2", null, Clock.systemUTC());
         conversation2.addMessage(ConversationRole.USER, "turn on light");
         InterpreterContext context2 = new InterpreterContext(conversation2, llmTools, "livingRoom", null);
         assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context2));
@@ -828,7 +829,7 @@ public class StandardInterpreterTest {
         List<Item> items = List.of(lightItem);
         lenient().when(itemRegistryMock.getAll()).thenReturn(items);
 
-        Conversation conversation = new Conversation("c_state");
+        Conversation conversation = new Conversation("c_state", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "turn on light");
         assertEquals(ConversationRole.USER, conversation.getMessages().getFirst().role());
         InterpreterContext context = new InterpreterContext(conversation, llmTools, null, null);
@@ -859,7 +860,7 @@ public class StandardInterpreterTest {
         List<Item> items = List.of(lightItem);
         lenient().when(itemRegistryMock.getAll()).thenReturn(items);
 
-        Conversation conversation = new Conversation("c_state");
+        Conversation conversation = new Conversation("c_state", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "turn on light");
         InterpreterContext context = new InterpreterContext(conversation, llmTools, null, null);
 
@@ -879,7 +880,7 @@ public class StandardInterpreterTest {
         List<Item> items = List.of(lightItem);
         lenient().when(itemRegistryMock.getAll()).thenReturn(items);
 
-        Conversation conversation = new Conversation("c_no_tool");
+        Conversation conversation = new Conversation("c_no_tool", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "turn on light");
         InterpreterContext context = new InterpreterContext(conversation, List.of(), null, null);
 
