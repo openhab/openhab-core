@@ -206,8 +206,13 @@ public class JsonAddonService extends AbstractRemoteAddonService {
             logger.debug("Failed to determine compatibility for addon {}: {}", addonEntry.id, e.getMessage());
         }
 
-        Version v = addonEntry.version == null || addonEntry.version.isBlank() ? null
-                : Version.valueOf(addonEntry.version);
+        Version v;
+        try {
+            v = addonEntry.version == null || addonEntry.version.isBlank() ? null : Version.valueOf(addonEntry.version);
+        } catch (IllegalArgumentException e) {
+            logger.debug("Failed to parse version from \"{}\": {}", addonEntry.version, e.getMessage());
+            v = null;
+        }
         return Addon.create(uid).withType(addonEntry.type).withId(addonEntry.id).withInstalled(installed)
                 .withDetailedDescription(addonEntry.description).withContentType(addonEntry.contentType)
                 .withAuthor(addonEntry.author).withVersion(v).withLabel(addonEntry.title).withCompatible(compatible)

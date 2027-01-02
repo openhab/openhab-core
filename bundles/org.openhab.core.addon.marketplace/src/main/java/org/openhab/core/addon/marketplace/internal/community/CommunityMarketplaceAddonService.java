@@ -457,8 +457,13 @@ public class CommunityMarketplaceAddonService extends AbstractRemoteAddonService
         boolean compatible = true;
         matcher = VersionRange.RANGE_PATTERN.matcher(title);
         if (matcher.find()) {
-            compatible = VersionRange.valueOf(matcher.group().trim()).includes(coreVersion);
-            title = matcher.replaceFirst("").trim();
+            try {
+                compatible = VersionRange.valueOf(matcher.group().trim()).includes(coreVersion);
+                title = matcher.replaceFirst("").trim();
+            } catch (IllegalArgumentException e) {
+                logger.debug("Failed to determine compatibility for add-on {}: {}", topic.title, e.getMessage());
+                compatible = true;
+            }
         }
 
         Addon.Builder builder = Addon.create(uid).withType(type).withId(id).withContentType(contentType)

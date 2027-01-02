@@ -266,7 +266,15 @@ public class AbstractRemoteAddonServiceTest {
         List<Addon> actual = Stream.of(addon1, addon2, addon3, addon4)
                 .sorted(AbstractRemoteAddonService.BY_COMPATIBLE_AND_VERSION).toList();
         List<Addon> expected = List.of(addon4, addon2, addon3, addon1);
+        assertThat(actual, is(equalTo(expected)));
 
+        Addon unversioned = mock(Addon.class);
+        when(unversioned.getVersion()).thenReturn(null);
+        when(unversioned.getCompatible()).thenReturn(true);
+        when(unversioned.toString()).thenReturn("unversioned");
+        actual = Stream.of(addon1, addon2, unversioned, addon3, addon4)
+                .sorted(AbstractRemoteAddonService.BY_COMPATIBLE_AND_VERSION).toList();
+        expected = List.of(unversioned, addon4, addon2, addon3, addon1);
         assertThat(actual, is(equalTo(expected)));
     }
 
@@ -286,6 +294,7 @@ public class AbstractRemoteAddonServiceTest {
         Addon addon = mock(Addon.class);
         when(addon.getVersion()).thenReturn(Version.valueOf(version));
         when(addon.getCompatible()).thenReturn(compatible);
+        when(addon.toString()).thenReturn(version);
         return addon;
     }
 

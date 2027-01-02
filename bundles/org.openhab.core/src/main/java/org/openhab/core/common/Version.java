@@ -234,7 +234,7 @@ public class Version implements Comparable<Version> {
             return 0;
         }
         if (other == null) {
-            return 1;
+            return -1;
         }
 
         int result = major - other.major;
@@ -275,15 +275,15 @@ public class Version implements Comparable<Version> {
         boolean oms = omsMatcher.matches();
         if (rc && orc) {
             // Both are release candidates
-            int n = Integer.valueOf(rcMatcher.group(1));
-            int on = Integer.valueOf(orcMatcher.group(1));
-            return Integer.compare(n, on);
+            long n = Long.valueOf(rcMatcher.group(1));
+            long on = Long.valueOf(orcMatcher.group(1));
+            return Long.compare(n, on);
         }
         if (ms && oms) {
             // Both are milestones
-            int n = Integer.valueOf(msMatcher.group(1));
-            int on = Integer.valueOf(omsMatcher.group(1));
-            return Integer.compare(n, on);
+            long n = Long.valueOf(msMatcher.group(1));
+            long on = Long.valueOf(omsMatcher.group(1));
+            return Long.compare(n, on);
         }
 
         if (rc && oms) {
@@ -316,11 +316,11 @@ public class Version implements Comparable<Version> {
         boolean oss = SNAPSHOT_PATTERN.matcher(other.qualifier).matches();
         if (ql < 0 && oql < 0) {
             // Both aren't positive integers, snapshots are newer, otherwise do a simple string comparison
-            if (ss) {
+            if (ss && !oss) {
                 // Snapshots are newer
                 return 1;
             }
-            if (oss) {
+            if (oss && !ss) {
                 // Non-snapshots are older
                 return -1;
             }
@@ -351,112 +351,7 @@ public class Version implements Comparable<Version> {
      *         the specified {@link org.osgi.framework.Version}.
      */
     public int compareTo(org.osgi.framework.Version other) {
-        int result = major - other.getMajor();
-        if (result != 0) {
-            return result;
-        }
-
-        result = minor - other.getMinor();
-        if (result != 0) {
-            return result;
-        }
-
-        result = micro - other.getMicro();
-        if (result != 0) {
-            return result;
-        }
-
-        String oq = other.getQualifier();
-
-        if (qualifier.equals(oq)) {
-            // Includes if both are empty
-            return 0;
-        }
-        if (qualifier.isEmpty()) {
-            // Release is newer
-            return 1;
-        }
-        if (oq.isEmpty()) {
-            // Release is newer
-            return -1;
-        }
-
-        Matcher rcMatcher = RC_PATTERN.matcher(qualifier);
-        Matcher orcMatcher = RC_PATTERN.matcher(oq);
-        Matcher msMatcher = MILESTONE_PATTERN.matcher(qualifier);
-        Matcher omsMatcher = MILESTONE_PATTERN.matcher(oq);
-        boolean rc = rcMatcher.matches();
-        boolean orc = orcMatcher.matches();
-        boolean ms = msMatcher.matches();
-        boolean oms = omsMatcher.matches();
-        if (rc && orc) {
-            // Both are release candidates
-            int n = Integer.valueOf(rcMatcher.group(1));
-            int on = Integer.valueOf(orcMatcher.group(1));
-            return Integer.compare(n, on);
-        }
-        if (ms && oms) {
-            // Both are milestones
-            int n = Integer.valueOf(msMatcher.group(1));
-            int on = Integer.valueOf(omsMatcher.group(1));
-            return Integer.compare(n, on);
-        }
-
-        if (rc && oms) {
-            // Release candidate is newer than milestone
-            return 1;
-        }
-        if (ms && orc) {
-            // Milestone is older than release candidate
-            return -1;
-        }
-
-        long ql, oql;
-        try {
-            ql = Long.parseLong(qualifier);
-        } catch (NumberFormatException e) {
-            ql = Long.MIN_VALUE;
-        }
-        try {
-            oql = Long.parseLong(oq);
-        } catch (NumberFormatException e) {
-            oql = Long.MIN_VALUE;
-        }
-
-        if (ql >= 0 && oql >= 0) {
-            // Both are positive integers, compare numerically
-            return Long.compare(ql, oql);
-        }
-
-        boolean ss = SNAPSHOT_PATTERN.matcher(qualifier).matches();
-        boolean oss = SNAPSHOT_PATTERN.matcher(oq).matches();
-        if (ql < 0 && oql < 0) {
-            // Both aren't positive integers, snapshots are newer, otherwise do a simple string comparison
-            if (ss) {
-                // Snapshots are newer
-                return 1;
-            }
-            if (oss) {
-                // Non-snapshots are older
-                return -1;
-            }
-
-            // If both are snapshots but have different case, compare them to remain consistent with equals()
-            return qualifier.compareTo(oq);
-        }
-
-        if (ss) {
-            // Snapshots are newer than numbers
-            return 1;
-        }
-
-        if (oss) {
-            // Numbers are older than snapshots
-            return -1;
-        }
-
-        // Numbers are newer than non-numbers
-        return ql >= 0 ? 1 : -1;
+        return compareTo(Version.valueOf(other));
     }
 
     /**

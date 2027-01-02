@@ -78,7 +78,7 @@ public class VersionRange {
 
     /** The {@link Pattern} used to parse version range strings */
     public static final Pattern RANGE_PATTERN = Pattern.compile(
-            "\\s*(?<leftType>[\\[\\(])(?<left>\\d+(\\.\\d+(\\.\\d+(\\.[^\\)\\]]+)?)?)?)(?:,|;|\\.\\.)(?<right>\\d+(\\.\\d+(\\.\\d+(\\.[^\\)\\]]+)?)?)?)?(?<rightType>[\\]\\)])\\s*");
+            "\\s*(?<leftType>[\\[\\(])(?<left>\\d+(\\.\\d+(\\.\\d+(\\.[^\\)\\]]+)?)?)?)(?:,|;|\\.\\.)(?<right>\\d+(\\.\\d+(\\.\\d+(\\.[^\\)\\]]+)?)?)?)?(?<rightType>[\\]\\)])\\s*$");
 
     protected static final Pattern WHITESPACE = Pattern.compile("\\s+");
     protected static final Pattern SEPARATORS = Pattern.compile(":|;|\\.\\.");

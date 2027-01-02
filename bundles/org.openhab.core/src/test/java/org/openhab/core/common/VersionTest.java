@@ -33,7 +33,7 @@ import org.mockito.quality.Strictness;
 /**
  * The {@link VersionTest} contains tests for the {@link Version} class
  *
- * @author - Initial contribution
+ * @author Ravi Nadahar - Initial contribution
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -44,6 +44,7 @@ public class VersionTest {
         return Stream.of( //
                 Arguments.of(null, null, Result.EQUAL), // same versions are equal
                 Arguments.of(null, "4.3.0", Result.OLDER), // null is older than everything
+                Arguments.of("0.0.1", null, Result.NEWER), // null is older than everything
                 Arguments.of("3.1.0", "3.1.0", Result.EQUAL), // same versions are equal
                 Arguments.of("3.1.0", "3.0.2", Result.NEWER), // minor version is more important than micro
                 Arguments.of("3.7.0", "4.0.1.202105311711", Result.OLDER), // major version is more important than minor
@@ -63,12 +64,15 @@ public class VersionTest {
                 Arguments.of("5.0.0-SNAPSHOT", "5.0.0-alpha", Result.NEWER),
                 Arguments.of("5.0.0-alpha", "5.0.0-beta", Result.OLDER),
                 Arguments.of("5.0.0_snapshot", "5.0.0-SNAPSHOT", Result.NEWER),
+                Arguments.of("5.0.0-SNAPSHOT", "5.0.0-snapshot", Result.OLDER),
                 Arguments.of("5.0.0_SNAPSHOT", "5.0.0-SNAPSHOT", Result.EQUAL),
                 Arguments.of("5.0.0-SNAPSHOT", "5.0.0-SNAPSHOT", Result.EQUAL),
                 Arguments.of("5.0.0.M2", "5.0.0-SNAPSHOT", Result.OLDER), Arguments.of("5", "5.0.0", Result.EQUAL),
                 Arguments.of("5.0.0", "5.0", Result.EQUAL),
                 Arguments.of("3.3.0.202305201715", "3.3.0.alpha", Result.NEWER),
-                Arguments.of("5.0.0_202501132145", "5.0.0.snapshot", Result.OLDER));
+                Arguments.of("5.0.0_202501132145", "5.0.0.snapshot", Result.OLDER),
+                Arguments.of("5.3.0.M1", "5.3.0.0", Result.OLDER), Arguments.of("5.3.0.RC1", "5.3.0.0", Result.OLDER),
+                Arguments.of("6.0.0.RC1", "6.0.0.0", Result.OLDER), Arguments.of("6.0.0.M1", "6.0.0.0", Result.OLDER));
     }
 
     @ParameterizedTest
@@ -132,6 +136,9 @@ public class VersionTest {
         assertEquals(0, v.compareTo(ov));
         v2 = Version.valueOf(ov);
         assertEquals(v, v2);
+        assertEquals(-1, v.compareTo((Version) null));
+        v = Version.valueOf((String) null);
+        assertEquals(-1, v.compareTo((Version) null));
     }
 
     private enum Result {

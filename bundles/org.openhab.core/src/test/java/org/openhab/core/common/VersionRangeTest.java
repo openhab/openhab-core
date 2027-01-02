@@ -32,7 +32,7 @@ import org.mockito.quality.Strictness;
 /**
  * The {@link VersionRangeTest} contains tests for the {@link VersionRange} class
  *
- * @author - Initial contribution
+ * @author Ravi Nadahar - Initial contribution
  */
 @NonNullByDefault
 @ExtendWith(MockitoExtension.class)
@@ -97,7 +97,13 @@ public class VersionRangeTest {
                 Arguments.of("2.0.0.M2", "[2.0.0.M1;2.0.0.RC1)", true), Arguments.of("5.2.0-RC1", "[5.2.0.M3;6)", true),
                 Arguments.of("5.2.0-SNAPSHOT", "[5.2.0.M3;6)", true), Arguments.of("5.2.0.M1", "[5.2.0.M3;6)", false),
                 Arguments.of("6.0.0.M1", "[5.2.0.M3;6)", false),
-                Arguments.of("3.3.0", "  [ 3 .  3   .0.   alpha;)", true));
+                Arguments.of("3.3.0", "  [ 3 .  3   .0.   alpha;)", true),
+                Arguments.of("5.3.0.M1", "[5.3.0.0;6.0.0.0)", false),
+                Arguments.of("5.3.0.RC1", "[5.3.0.0;6.0.0.0)", false),
+                Arguments.of("5.3.0.M1", "[5.0.0.0;5.3.0.0)", true),
+                Arguments.of("5.3.0.RC1", "[5.0.0.0;5.3.0.0)", true),
+                Arguments.of("6.0.0.M1", "[5.3.0.0;6.0.0.0)", true),
+                Arguments.of("6.0.0.RC1", "[5.3.0.0;6.0.0.0)", true));
     }
 
     @ParameterizedTest
